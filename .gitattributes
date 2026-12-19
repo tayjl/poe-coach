@@ -1,0 +1,2 @@
+# Hash-pinned file: must stay byte for byte (see engine/pin.toml).
+src/poecoach/engine/_SimpleGraphic.def.lua -text

@@ -42,7 +42,20 @@ def ok(kind: str = "upgrade", **kw: Any) -> CardResult:
     return CardResult("verdict", verdict(kind, **kw))
 
 
+@dataclass(frozen=True)
+class FakeEngineStatus:
+    state: str = "not_installed"
+    active_version: str | None = None
+    pinned_version: str = "v0.15.0"
+    download_bytes: int = 402 * 1024 * 1024
+    previous_version: str | None = None
+    message: str = "Exact numbers are off."
+
+
 class FakeServices:
+    def engine_status(self) -> FakeEngineStatus:
+        return FakeEngineStatus()
+
     def __init__(self) -> None:
         self.settings: dict[str, Any] = {}
         self.live = LiveState()

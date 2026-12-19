@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import pytest
-from conftest import engine
+from conftest import FakeEngineStatus, engine
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QLabel
 
@@ -86,8 +86,9 @@ def test_engine_off_message_and_button(window):
     assert window.now.engine_button.text() == "Open Engine settings"
 
 
-def test_engine_on_message(window):
-    window.refresh(full_state(engine=engine("ready", "0.9.1")))
+def test_engine_on_message(window, services):
+    services.engine_status = lambda: FakeEngineStatus("ready", "0.9.1")
+    window.refresh(full_state())
     assert window.now.engine_text.text() == "✓ Exact numbers on · Path of Building 2 0.9.1"
     assert not window.now.engine_button.isVisibleTo(window.now)
 

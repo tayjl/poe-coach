@@ -398,3 +398,13 @@ def test_cache_not_reused_after_guides_signature_change(qtbot, controller, card,
     controller._last = ("", -1e9)
     controller.on_clipboard_changed(text)
     qtbot.waitUntil(lambda: len(services.evaluated) == 2, timeout=1000)
+
+
+def test_quit_cancels_engine_download(qtbot, services, win32, hotkeys, monkeypatch):
+    monkeypatch.setattr(QApplication, "quit", staticmethod(lambda: None))
+    app = PoeCoachApp(services, win32=win32, hotkeys=hotkeys)
+    qtbot.addWidget(app.card)
+    qtbot.addWidget(app.window)
+    assert not app.window.settings._engine_cancel.is_set()
+    app.quit()
+    assert app.window.settings._engine_cancel.is_set()

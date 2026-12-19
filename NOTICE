@@ -11,7 +11,14 @@ Third-party software and data
   PoB bundles base64.lua (LGPL 2.0) and lua-utf8 (MIT, starwing); both are
   downloaded unmodified at runtime and keep their own licence in the engine's
   LICENSE.md.
-  The one exception is data: src/poecoach/data/mods.json is derived from the PoB2
+  LuaJIT 2.1 (MIT, Mike Pall; includes Lua 5.1, MIT) is the lua51.dll inside the
+  PoB release. lua-utf8 (MIT, starwing) is its lua-utf8.dll. base64.lua (LGPL 2.0)
+  stays unmodified in the engine's lua/ folder with LICENSE.md next to it.
+  The exceptions are:
+  src/poecoach/engine/_SimpleGraphic.def.lua is a byte-for-byte copy of src/_SimpleGraphic.def.lua
+  at PoB2 tag v0.26.0 (not in the release asset), distributed under PoB's MIT licence and
+  copyright above.
+  src/poecoach/data/mods.json is derived from the PoB2
   v0.26.0 Data files (mod and base-type tables) by scripts/gen_mods.py, and is
   distributed with poe-coach under PoB's MIT licence and copyright above.
 

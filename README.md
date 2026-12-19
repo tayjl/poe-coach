@@ -82,6 +82,7 @@ uv run ruff format --check .
 
 - Design and roadmap: [docs/design/architecture.md](docs/design/architecture.md)
 - Decisions: [docs/adr/](docs/adr/)
+- Status, unverified items and next steps: [docs/STATUS.md](docs/STATUS.md)
 
 ## Licence
 

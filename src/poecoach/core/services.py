@@ -10,7 +10,9 @@ import dataclasses
 import hashlib
 import json
 import os
+import sqlite3
 import threading
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from enum import StrEnum
@@ -18,7 +20,9 @@ from pathlib import Path
 from typing import Any
 
 from poecoach.calc.heuristic import is_gear
-from poecoach.core.models import EngineState, EngineStatus, LiveState, Verdict
+from poecoach.core.models import EngineState, LiveState, Verdict
+from poecoach.core.models import EngineStatus as EngineLiveStatus
+from poecoach.engine.manager import EngineManager, EngineStatus
 from poecoach.guide.stages import Family, Stage, group_families, pick_stage
 from poecoach.ingest import clientlog
 from poecoach.ingest.buildfile import scan_folder
@@ -104,10 +108,12 @@ class Services:
         client_log: str | Path | None = None,
         config_ini: str | Path | None = None,
         buildplanner: str | Path | None = None,
+        engine_root: str | Path | None = None,
     ) -> None:
         self._lock = threading.RLock()  # the UI calls in from a worker thread and the UI thread
         self._db = db.open(db_path if db_path is not None else db.default_db_path())
         db.migrate(self._db)
+        self._engine = EngineManager(Path(engine_root) if engine_root else None)
         self._config_ini = Path(config_ini) if config_ini else config_ini_path()
         self._buildplanner = Path(buildplanner) if buildplanner else buildplanner_dir()
         log = Path(client_log) if client_log else find_client_log()
@@ -185,6 +191,54 @@ class Services:
                 "ON CONFLICT(key) DO UPDATE SET json = excluded.json",
                 (key, json.dumps(value)),
             )
+
+    def engine_status(self) -> EngineStatus:
+        """Fast, no network."""
+        return self._engine.status()
+
+    def install_engine(
+        self,
+        progress: Callable[[int, int], None] | None = None,
+        cancel: threading.Event | None = None,
+    ) -> EngineStatus:
+        """Download and activate the pinned engine. Blocking: call it off the UI thread."""
+        before = self._engine.status().active_version
+        status = self._engine.install(progress, cancel)
+        if status.active_version != before:
+            self._record_engine(status.active_version)
+        return status
+
+    def rollback_engine(self) -> EngineStatus:
+        before = self._engine.status().active_version
+        status = self._engine.rollback()
+        if status.active_version != before:
+            self._record_engine(status.active_version)
+        return status
+
+    def _record_engine(self, active: str | None) -> None:
+        # The hashes are the current pin's. That is right for an install (only the pinned version
+        # is ever installed); a rollback finds its row already written by the earlier install,
+        # so the ON CONFLICT branch leaves those hashes alone.
+        pin = self._engine.pin
+        try:
+            with self._lock:
+                self._db.execute("UPDATE engine_installs SET active = 0")
+                if active is None:
+                    return
+                self._db.execute(
+                    "INSERT INTO engine_installs (version, path, sha256, runtime_sha256, "
+                    "installed_at, active) VALUES (?, ?, ?, ?, ?, 1) ON CONFLICT(version) "
+                    "DO UPDATE SET path = excluded.path, active = 1",
+                    (
+                        active,
+                        str(self._engine.version_dir(active)),
+                        pin.sha256,
+                        pin.dll_sha256,
+                        datetime.now(UTC).isoformat(timespec="seconds"),
+                    ),
+                )
+        except sqlite3.ProgrammingError:
+            pass  # an install finished after close() during quit: the disk state is what counts
 
     def close(self) -> None:
         with self._lock:
@@ -388,7 +442,9 @@ class Services:
             act=s.get("act"),
             zone=s.get("zone"),
             deaths_session=self._deaths,
-            engine=EngineState(version=None, status=EngineStatus.OFF),  # no PoB engine in Phase 1
+            engine=EngineState(
+                version=None, status=EngineLiveStatus.OFF
+            ),  # no PoB engine in Phase 1
         )
         stage = self._current_stage(base)
         if stage is None:

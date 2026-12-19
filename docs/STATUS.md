@@ -30,7 +30,26 @@ Last updated: 2026-12-19. Source of truth for the plan: [docs/design/architectur
   - `--json` uses schema `poecoach/1`.
   - Exit codes: 0 ok, 1 no data, 2 usage, 3 DB busy.
 
+- **Phase 2 step 2.1** (engine manager): suite green, reviewed. Not committed yet; commit hash to be added.
+  - `src/poecoach/engine/manager.py`; `pin.toml` pins PoB2 v0.26.0; `_SimpleGraphic.def.lua` shipped in the repo, hash-checked.
+  - Downloads the 402 MiB release only on a click. Checks size and SHA-256.
+  - Extracts an allow-list (~92 MB). Checks the two DLL hashes.
+  - Switches the active version atomically (`active.json`). Keeps the previous version for rollback.
+  - Sweeps crash leftovers. Free-disk check.
+  - Settings → Engine page: download, update, re-download, progress with Cancel, rollback.
+  - Now panel engine line follows the engine status.
+  - Quit cancels a running download (waits up to 3 s).
+  - NOTICE updated (PoB2, LuaJIT, lua-utf8, base64.lua LGPL note).
+  - `.gitattributes` keeps the def file's bytes.
+  - Release zip layout checked by reading its central directory with HTTP Range requests: flat (no wrapper folder); every allow-list entry present.
+
 ## Not verified (needs the user in-game)
+
+- Step 2.1: a real 402 MiB download and install end to end.
+- Step 2.1: Defender / SmartScreen on a clean machine.
+- Step 2.1: locked-file cases.
+- Step 2.1: quit mid-download in the real app.
+- Step 2.1: the Engine page has not been looked at by a human.
 
 - The card does not steal focus from PoE2.
 - Esc capture feels right. Fallback: set `card.esc_closes` to `false`.
@@ -47,10 +66,15 @@ Last updated: 2026-12-19. Source of truth for the plan: [docs/design/architectur
 - No comparison against worn gear yet.
 - The guide's named unique gets no boost.
 - The CLI "database is busy" message also covers other SQLite operational errors.
+- Two app instances installing the engine at once can collide (install lock is per process).
+- Engine status checks that files exist but does not re-hash them.
 
 ## Next
 
-- **Phase 2**: headless PoB engine.
+- **Phase 2 step 2.2**: headless worker.
+  - `headless.lua` (own file); `worker.py` with stdout protection.
+  - Smoke test on `tests/fixtures/pob/jane_lich.xml`: Life 585, ES 704, CombinedDPS 665.917 (within 1%).
+  - Full DPS via `calcFunc`. Weapon and ring swaps. Rough fallback.
   - Open: Windows Defender / SmartScreen behaviour with unsigned PoB DLLs is untested.
 - Before 3.2: verify the trade link format.
 - Before 5.3: verify the Hermes stream-json format.

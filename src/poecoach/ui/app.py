@@ -376,7 +376,8 @@ class PoeCoachApp(QObject):
     def quit(self) -> None:
         self.timer.stop()
         self.card.close_card()
-        QThreadPool.globalInstance().waitForDone(2000)
+        self.window.settings.shutdown()  # cancel a running engine download first
+        QThreadPool.globalInstance().waitForDone(3000)  # bounded, never blocks quit forever
         self.hotkeys.close()
         self.tray.hide()
         self.services.close()

@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import logging
+import threading
 from collections.abc import Callable
 from typing import Any
 
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import QObject, QRunnable, Qt, QThreadPool, Signal
 from PySide6.QtGui import QCloseEvent, QKeySequence
 from PySide6.QtWidgets import (
     QCheckBox,
@@ -18,6 +20,7 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QListWidget,
     QMainWindow,
+    QProgressBar,
     QPushButton,
     QRadioButton,
     QStackedWidget,
@@ -26,7 +29,6 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from poecoach.core.models import EngineStatus
 from poecoach.ui.theme import QSS
 
 HOTKEY_ROW_HEIGHT = 28
@@ -41,6 +43,13 @@ PLACEHOLDERS = {
 }
 NO_KEY = "Record a hotkey. Until then the card shows when you copy an item."
 ENGINE_OFF = "◆ Exact numbers are off. Go to Settings → Engine to download."
+ENGINE_NOTE = (
+    "MIT licence. Downloaded from the official PoB2 GitHub release and checked before use. "
+    "Updates only when you click."
+)
+ENGINE_FAILED = "The engine step stopped unexpectedly. Try again."
+MIB = 1024 * 1024
+log = logging.getLogger(__name__)
 NEEDS_MODIFIER = (
     "Add Ctrl, Alt or Shift so the key doesn't clash with the game. F-keys work on their own."
 )
@@ -79,6 +88,28 @@ def _label(text: str, role: str | None = None, wrap: bool = False) -> QLabel:
 def _repolish(widget: QWidget) -> None:
     widget.style().unpolish(widget)
     widget.style().polish(widget)
+
+
+class _EngineSignals(QObject):
+    progress = Signal(int, int)
+    done = Signal(object)  # the returned EngineStatus, or None if the job raised
+
+
+class _EngineJob(QRunnable):
+    """Runs a blocking facade call (install/rollback) off the UI thread."""
+
+    def __init__(self, work: Callable[[], Any], signals: _EngineSignals) -> None:
+        super().__init__()
+        self._work = work
+        self._signals = signals
+
+    def run(self) -> None:
+        try:
+            result = self._work()
+        except Exception:  # expected failures come back as a status; never crash the pool
+            log.exception("engine job failed")
+            result = None
+        self._signals.done.emit(result)
 
 
 class NowPanel(QWidget):
@@ -164,9 +195,11 @@ class NowPanel(QWidget):
         self._set_value("Zone", live.zone)
         self._set_value("Guide stage", getattr(live, "stage_label", None))
         self._set_value("Deaths this session", str(live.deaths_session))
-        engine = live.engine
-        if engine.status == EngineStatus.READY:
-            text = f"✓ Exact numbers on · Path of Building 2 {engine.version or ''}"
+
+    def set_engine(self, status: Any) -> None:
+        """The engine line comes only from the facade's engine_status, never the live tick."""
+        if status.state in ("ready", "update_available"):
+            text = f"✓ Exact numbers on · Path of Building 2 {status.active_version or ''}"
             self.engine_text.setText(text.strip())
             self.engine_button.setVisible(False)
         else:
@@ -178,6 +211,7 @@ class SettingsPanel(QWidget):
     """Left list + pages. Only Card trigger has content in Phase 1."""
 
     settings_changed = Signal()
+    engine_changed = Signal(object)  # the facade's EngineStatus after any refresh
 
     SECTIONS = ("Card trigger", "Engine", "Prices", "AI")
 
@@ -199,7 +233,8 @@ class SettingsPanel(QWidget):
         self.sections.addItems(self.SECTIONS)
         self.pages = QStackedWidget()
         self.pages.addWidget(self._build_card_trigger())
-        for _ in self.SECTIONS[1:]:
+        self.pages.addWidget(self._build_engine())
+        for _ in self.SECTIONS[2:]:
             page = QWidget()
             QVBoxLayout(page).addWidget(_label(LATER, "secondary"), 0, Qt.AlignmentFlag.AlignTop)
             self.pages.addWidget(page)
@@ -293,6 +328,128 @@ class SettingsPanel(QWidget):
         QWidget.setTabOrder(self.clear_button, self.esc_check)
         return page
 
+    # -- Engine -------------------------------------------------------------------------------
+
+    def _build_engine(self) -> QWidget:
+        page = QWidget()
+        outer = QVBoxLayout(page)
+        outer.setContentsMargins(0, 0, 0, 0)
+        group = QGroupBox("Path of Building 2 engine")
+        g = QVBoxLayout(group)
+        g.setSpacing(6)
+        self.engine_name = _label("", "lg")
+        self.engine_state = _label("", "secondary", True)
+        self.engine_note = _label(ENGINE_NOTE, "help", True)
+        g.addWidget(self.engine_name)
+        g.addWidget(self.engine_state)
+        row = QHBoxLayout()
+        self.engine_primary = QPushButton("Download")
+        self.engine_rollback = QPushButton("Roll back")
+        row.addWidget(self.engine_primary)
+        row.addWidget(self.engine_rollback)
+        row.addStretch(1)
+        g.addLayout(row)
+        self.engine_progress_row = QWidget()
+        pr = QHBoxLayout(self.engine_progress_row)
+        pr.setContentsMargins(0, 0, 0, 0)
+        self.engine_bar = QProgressBar()
+        self.engine_bar.setAccessibleName("Engine download progress")
+        self.engine_bar.setTextVisible(False)
+        self.engine_progress_text = _label("", "secondary")
+        self.engine_cancel = QPushButton("Cancel")
+        pr.addWidget(self.engine_bar, 1)
+        pr.addWidget(self.engine_progress_text)
+        pr.addWidget(self.engine_cancel)
+        self.engine_progress_row.setVisible(False)
+        g.addWidget(self.engine_progress_row)
+        g.addWidget(self.engine_note)
+        outer.addWidget(group)
+        outer.addStretch(1)
+
+        self._engine_cancel = threading.Event()
+        self._engine_busy = False
+        self._engine_signals = _EngineSignals()
+        self._engine_signals.progress.connect(self._on_engine_progress)
+        self._engine_signals.done.connect(self._on_engine_done)
+        self.engine_primary.clicked.connect(self._on_engine_install)
+        self.engine_rollback.clicked.connect(self._on_engine_rollback)
+        self.engine_cancel.clicked.connect(self._engine_cancel.set)
+        QWidget.setTabOrder(self.engine_primary, self.engine_rollback)
+        QWidget.setTabOrder(self.engine_rollback, self.engine_cancel)
+        self.refresh_engine()
+        return page
+
+    def refresh_engine(self, status: Any = None) -> None:
+        """Re-render the Engine section from the facade (or from a status just returned)."""
+        if status is None:
+            status = self._services.engine_status()
+        self.engine_status = status
+        state = status.state
+        self.engine_name.setText(
+            f"Path of Building 2 · {status.active_version}"
+            if status.active_version
+            else "Path of Building 2 · Not installed"
+        )
+        self.engine_state.setText(status.message)
+        label, enabled = {
+            "not_installed": (f"Download ({status.download_bytes / MIB:.0f} MiB)", True),
+            "update_available": (f"Update to {status.pinned_version}", True),
+            "broken": ("Re-download", True),
+        }.get(state, ("Up to date", False))
+        self.engine_primary.setText(label)
+        self.engine_primary.setEnabled(enabled and not self._engine_busy)
+        self.engine_rollback.setText(f"Roll back to {status.previous_version}")
+        self.engine_rollback.setVisible(bool(status.previous_version))
+        self.engine_rollback.setEnabled(not self._engine_busy)
+        self.engine_changed.emit(status)
+
+    def _on_engine_install(self) -> None:
+        self._engine_cancel.clear()
+        self._set_engine_busy(True)
+        self.engine_bar.setRange(0, 0)  # busy until the first progress report
+        self.engine_progress_text.setText("")
+        self.engine_cancel.setFocus()
+        sig, cancel, s = self._engine_signals, self._engine_cancel, self._services
+        self._start_engine_job(
+            lambda: s.install_engine(lambda done, total: sig.progress.emit(done, total), cancel)
+        )
+
+    def _on_engine_rollback(self) -> None:
+        self._set_engine_busy(True)
+        self.engine_bar.setRange(0, 0)
+        self.engine_progress_text.setText("")
+        self._start_engine_job(self._services.rollback_engine)
+
+    def shutdown(self) -> None:
+        """App quit: stop a running download so the pool can drain."""
+        self._engine_cancel.set()
+
+    def _start_engine_job(self, work: Callable[[], Any]) -> None:
+        QThreadPool.globalInstance().start(_EngineJob(work, self._engine_signals))
+
+    def _set_engine_busy(self, busy: bool) -> None:
+        self._engine_busy = busy
+        self.engine_progress_row.setVisible(busy)
+        self.engine_primary.setEnabled(not busy)
+        self.engine_rollback.setEnabled(not busy)
+
+    def _on_engine_progress(self, done: int, total: int) -> None:
+        if total > 0:
+            self.engine_bar.setRange(0, total)
+            self.engine_bar.setValue(min(done, total))
+            self.engine_progress_text.setText(f"{done / MIB:.0f} / {total / MIB:.0f} MiB")
+
+    def _on_engine_done(self, status: Any) -> None:
+        had_focus = self.engine_cancel.hasFocus()
+        self._set_engine_busy(False)
+        if status is None:
+            self.refresh_engine()
+            self.engine_state.setText(ENGINE_FAILED)
+        else:
+            self.refresh_engine(status)
+        if had_focus:
+            self.engine_primary.setFocus()
+
     def _show_status(self, saved: str, error: str | None) -> None:
         hotkey_mode = self.hotkey_radio.isChecked()
         if error is None and hotkey_mode and not saved:
@@ -373,6 +530,8 @@ class MainWindow(QMainWindow):
         self.tabs.addTab(self.settings, "Settings")
         self.setCentralWidget(self.tabs)
         self.now.open_engine_settings.connect(lambda: self.show_settings("Engine"))
+        self.settings.engine_changed.connect(self.now.set_engine)
+        self.now.set_engine(services.engine_status())
 
     def show_settings(self, section: str = "Card trigger") -> None:
         self.tabs.setCurrentWidget(self.settings)
@@ -383,6 +542,7 @@ class MainWindow(QMainWindow):
 
     def refresh(self, live: Any, log_found: bool = True) -> None:
         self.now.update_state(live, log_found)
+        self.now.set_engine(self._services.engine_status())  # no network; picks up broken/rollback
 
     def closeEvent(self, event: QCloseEvent) -> None:
         event.ignore()

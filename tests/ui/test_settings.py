@@ -170,7 +170,7 @@ def test_later_sections_say_so(panel):
         "Prices",
         "AI",
     ]
-    for row in (1, 2, 3):
+    for row in (2, 3):
         panel.sections.setCurrentRow(row)
         labels = [lab.text() for lab in panel.pages.currentWidget().findChildren(QLabel)]
         assert labels == ["These settings come in a later version."]
