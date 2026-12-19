@@ -1,0 +1,106 @@
+{
+ "item_class": "Sceptres",
+ "rarity": "Rare",
+ "name": "Skull Song",
+ "base": "Shrine Sceptre",
+ "slot": "weapon",
+ "item_level": 79,
+ "quality": null,
+ "requirements": {
+  "level": 72,
+  "str": 39,
+  "int": 98
+ },
+ "sockets": 1,
+ "properties": {
+  "Spirit": "152"
+ },
+ "grants_skill": "Level 17 Purity of Lightning",
+ "implicits": [],
+ "enchants": [],
+ "runes": [],
+ "explicits": [
+  {
+   "text": "52% increased Spirit",
+   "stat_key": "stat_3984865854",
+   "values": [
+    52
+   ],
+   "ranges": [
+    [
+     51,
+     55
+    ]
+   ],
+   "tier": 3,
+   "affix": "prefix",
+   "affix_name": "Duke's",
+   "fractured": false,
+   "desecrated": false,
+   "crafted": false
+  },
+  {
+   "text": "+83 to maximum Mana",
+   "stat_key": "stat_1050105434",
+   "values": [
+    83
+   ],
+   "ranges": [
+    [
+     80,
+     89
+    ]
+   ],
+   "tier": 5,
+   "affix": "prefix",
+   "affix_name": "Opalescent",
+   "fractured": false,
+   "desecrated": false,
+   "crafted": false
+  },
+  {
+   "text": "18% increased Mana Regeneration Rate",
+   "stat_key": "stat_789117908",
+   "values": [
+    18
+   ],
+   "ranges": [
+    [
+     10,
+     19
+    ]
+   ],
+   "tier": 6,
+   "affix": "suffix",
+   "affix_name": "of Excitement",
+   "fractured": false,
+   "desecrated": false,
+   "crafted": false
+  },
+  {
+   "text": "+27 to Intelligence",
+   "stat_key": "stat_328541901",
+   "values": [
+    27
+   ],
+   "ranges": [
+    [
+     25,
+     27
+    ]
+   ],
+   "tier": 3,
+   "affix": "suffix",
+   "affix_name": "of the Sage",
+   "fractured": false,
+   "desecrated": false,
+   "crafted": false
+  }
+ ],
+ "description": [],
+ "corrupted": false,
+ "unidentified": false,
+ "mirrored": false,
+ "fractured": false,
+ "advanced": true
+}

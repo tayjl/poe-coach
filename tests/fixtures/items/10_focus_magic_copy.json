@@ -1,0 +1,43 @@
+{
+ "item_class": "Foci",
+ "rarity": "Magic",
+ "name": "Mystic Plumed Focus of the Sage",
+ "base": "Plumed Focus",
+ "slot": "offhand",
+ "item_level": 30,
+ "quality": null,
+ "requirements": {
+  "level": 24,
+  "int": 30
+ },
+ "sockets": 0,
+ "properties": {
+  "Energy Shield": "31"
+ },
+ "grants_skill": null,
+ "implicits": [],
+ "enchants": [],
+ "runes": [],
+ "explicits": [
+  {
+   "text": "+22 to Intelligence",
+   "stat_key": "stat_328541901",
+   "values": [
+    22
+   ],
+   "ranges": [],
+   "tier": null,
+   "affix": null,
+   "affix_name": null,
+   "fractured": false,
+   "desecrated": false,
+   "crafted": false
+  }
+ ],
+ "description": [],
+ "corrupted": false,
+ "unidentified": false,
+ "mirrored": false,
+ "fractured": false,
+ "advanced": false
+}

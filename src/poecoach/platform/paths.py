@@ -1,0 +1,125 @@
+"""Locate the PoE2 files we read. Every function returns None instead of raising."""
+
+from __future__ import annotations
+
+import os
+import re
+import sys
+from collections.abc import Iterable
+from pathlib import Path
+
+POE2_STEAM_APP_ID = "2694490"
+_DEFAULT_INSTALLDIR = "Path of Exile 2"
+_FOLDERID_DOCUMENTS = "{FDD39AD0-238F-46AF-ADB4-6C85480369C7}"
+
+
+def _program_files_dirs() -> list[Path]:
+    names = ("ProgramFiles(x86)", "ProgramFiles")
+    return [Path(v) for n in names if (v := os.environ.get(n))]
+
+
+def _library_paths(vdf: Path) -> list[Path]:
+    try:
+        text = vdf.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return []
+    # VDF escapes backslashes: "C:\\Program Files (x86)\\Steam"
+    return [Path(m.replace("\\\\", "\\")) for m in re.findall(r'"path"\s+"([^"]+)"', text)]
+
+
+def find_client_log(
+    steam_roots: Iterable[Path] | None = None,
+    standalone_dirs: Iterable[Path] | None = None,
+) -> Path | None:
+    """Client.txt via Steam libraries with appmanifest_2694490.acf, then the standalone install."""
+    try:
+        roots = (
+            list(steam_roots)
+            if steam_roots is not None
+            else [p / "Steam" for p in _program_files_dirs()]
+        )
+        libraries: list[Path] = []
+        for root in roots:
+            libraries.append(root)
+            libraries.extend(_library_paths(root / "steamapps" / "libraryfolders.vdf"))
+        for lib in libraries:
+            manifest = lib / "steamapps" / f"appmanifest_{POE2_STEAM_APP_ID}.acf"
+            if not manifest.is_file():
+                continue
+            m = re.search(
+                r'"installdir"\s+"([^"]+)"',
+                manifest.read_text(encoding="utf-8", errors="replace"),
+            )
+            installdir = m.group(1) if m else _DEFAULT_INSTALLDIR
+            log = lib / "steamapps" / "common" / installdir / "logs" / "Client.txt"
+            if log.is_file():
+                return log
+        dirs = (
+            list(standalone_dirs)
+            if standalone_dirs is not None
+            else [p / "Grinding Gear Games" / _DEFAULT_INSTALLDIR for p in _program_files_dirs()]
+        )
+        for d in dirs:
+            log = d / "logs" / "Client.txt"
+            if log.is_file():
+                return log
+    except (OSError, ValueError):
+        return None
+    return None
+
+
+def _known_folder_documents() -> Path | None:
+    """The shell's Documents folder; follows OneDrive redirection."""
+    if sys.platform != "win32":
+        return None
+    import ctypes
+    from ctypes import wintypes
+
+    class GUID(ctypes.Structure):
+        _fields_ = [
+            ("Data1", wintypes.DWORD),
+            ("Data2", wintypes.WORD),
+            ("Data3", wintypes.WORD),
+            ("Data4", ctypes.c_ubyte * 8),
+        ]
+
+    ole32 = ctypes.OleDLL("ole32")
+    shell32 = ctypes.OleDLL("shell32")
+    guid = GUID()
+    ole32.CLSIDFromString(_FOLDERID_DOCUMENTS, ctypes.byref(guid))
+    out = ctypes.c_wchar_p()
+    try:
+        shell32.SHGetKnownFolderPath(ctypes.byref(guid), 0, None, ctypes.byref(out))
+        return Path(out.value) if out.value else None
+    finally:
+        ole32.CoTaskMemFree(out)
+
+
+def documents_dir() -> Path | None:
+    try:
+        folder = _known_folder_documents()
+    except (OSError, AttributeError):
+        folder = None
+    if folder is None:
+        folder = Path.home() / "Documents"
+    return folder if folder.is_dir() else None
+
+
+def poe2_docs_dir(documents: Path | None = None) -> Path | None:
+    docs = documents if documents is not None else documents_dir()
+    if docs is None:
+        return None
+    d = docs / "My Games" / "Path of Exile 2"
+    return d if d.is_dir() else None
+
+
+def config_ini_path(poe2_docs: Path | None = None) -> Path | None:
+    d = poe2_docs if poe2_docs is not None else poe2_docs_dir()
+    f = d / "poe2_production_Config.ini" if d else None
+    return f if f is not None and f.is_file() else None
+
+
+def buildplanner_dir(poe2_docs: Path | None = None) -> Path | None:
+    d = poe2_docs if poe2_docs is not None else poe2_docs_dir()
+    b = d / "BuildPlanner" if d else None
+    return b if b is not None and b.is_dir() else None

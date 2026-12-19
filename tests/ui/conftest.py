@@ -1,0 +1,193 @@
+"""Fake services facade and fake Win32 for the UI tests. No real hotkeys, no game, no sqlite."""
+
+from __future__ import annotations
+
+import os
+import threading
+import time
+from dataclasses import dataclass, field
+from typing import Any
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+import pytest  # noqa: E402
+from PySide6.QtCore import QPoint  # noqa: E402
+
+from poecoach.core.models import (  # noqa: E402
+    EngineState,
+    LiveState,
+    Method,
+    Verdict,
+    VerdictKind,
+)
+from poecoach.ui.card import VerdictCard  # noqa: E402
+
+
+@dataclass
+class CardResult:
+    status: str
+    verdict: Verdict | None = None
+    item_name: str | None = None
+    item_base: str | None = None
+    rarity: str | None = None
+
+
+def verdict(kind: str = "upgrade", **kw: Any) -> Verdict:
+    kw.setdefault("method", Method.ROUGH)
+    kw.setdefault("stage_label", "ACT 3")
+    return Verdict(kind=VerdictKind(kind), **kw)
+
+
+def ok(kind: str = "upgrade", **kw: Any) -> CardResult:
+    return CardResult("verdict", verdict(kind, **kw))
+
+
+class FakeServices:
+    def __init__(self) -> None:
+        self.settings: dict[str, Any] = {}
+        self.live = LiveState()
+        self.changed = False
+        self.default = ok("upgrade", slot="Ring", reason="Matches guide priorities 1, 2 and 4")
+        self.results: dict[str, CardResult] = {}
+        self.delay_s = 0.0
+        self.hang = threading.Event()  # set() releases a hanging evaluation
+        self.hanging = False
+        self.evaluated: list[str] = []
+        self.last: CardResult | None = None
+        self.closed = False
+        self.log_found = True
+
+    def tick(self) -> bool:
+        changed, self.changed = self.changed, False
+        return changed
+
+    def live_state(self) -> LiveState:
+        return self.live
+
+    def evaluate_item_text(self, text: str) -> CardResult:
+        self.evaluated.append(text)
+        if self.hanging:
+            self.hang.wait(10)
+        elif self.delay_s:
+            time.sleep(self.delay_s)
+        result = self.results.get(text, self.default)
+        self.last = result
+        return result
+
+    def last_card(self) -> CardResult | None:
+        return self.last
+
+    def get_setting(self, key: str, default: Any = None) -> Any:
+        return self.settings.get(key, default)
+
+    def set_setting(self, key: str, value: Any) -> None:
+        self.settings[key] = value
+
+    def close(self) -> None:
+        self.closed = True
+
+
+class FakeWin32:
+    def __init__(self) -> None:
+        self.poe_foreground = True
+        self.exclusive_fullscreen = False
+        self.taken: set[tuple[int, int]] = set()  # (modifiers, vk) another app already owns
+        self.registered: dict[int, tuple[int, int]] = {}
+
+    def is_poe_foreground(self) -> bool:
+        return self.poe_foreground
+
+    def is_exclusive_fullscreen(self) -> bool:
+        return self.exclusive_fullscreen
+
+    def register_hotkey(self, hotkey_id: int, modifiers: int, vk: int) -> bool:
+        if (modifiers, vk) in self.taken:
+            return False
+        self.registered[hotkey_id] = (modifiers, vk)
+        return True
+
+    def unregister_hotkey(self, hotkey_id: int) -> None:
+        self.registered.pop(hotkey_id, None)
+
+
+class FakeHotkeys:
+    """Same shape as app.HotkeyHub, no Win32 behind it."""
+
+    def __init__(self) -> None:
+        self.callbacks: dict[int, Any] = {}
+        self.chords: dict[int, tuple[int, int]] = {}
+        self.fail = False
+
+    def register(self, hotkey_id: int, modifiers: int, vk: int, callback: Any) -> bool:
+        if self.fail:
+            return False
+        self.callbacks[hotkey_id] = callback
+        self.chords[hotkey_id] = (modifiers, vk)
+        return True
+
+    def unregister(self, hotkey_id: int) -> None:
+        self.callbacks.pop(hotkey_id, None)
+        self.chords.pop(hotkey_id, None)
+
+    def close(self) -> None:
+        self.callbacks.clear()
+
+    def press(self, hotkey_id: int) -> None:
+        self.callbacks[hotkey_id]()
+
+
+@dataclass
+class Clock:
+    now: float = 1_000_000.0
+
+    def __call__(self) -> float:
+        return self.now
+
+
+@dataclass
+class Cursor:
+    pos: QPoint = field(default_factory=lambda: QPoint(400, 300))
+
+    def __call__(self) -> QPoint:
+        return QPoint(self.pos)
+
+
+@pytest.fixture
+def services() -> FakeServices:
+    return FakeServices()
+
+
+@pytest.fixture
+def win32() -> FakeWin32:
+    return FakeWin32()
+
+
+@pytest.fixture
+def hotkeys() -> FakeHotkeys:
+    return FakeHotkeys()
+
+
+@pytest.fixture
+def clock() -> Clock:
+    return Clock()
+
+
+@pytest.fixture
+def cursor() -> Cursor:
+    return Cursor()
+
+
+@pytest.fixture
+def card(qtbot, services, hotkeys, clock, cursor) -> VerdictCard:
+    c = VerdictCard(
+        hotkeys=hotkeys,
+        esc_closes=lambda: bool(services.get_setting("card.esc_closes", True)),
+        cursor_pos=cursor,
+        clock=clock,
+    )
+    qtbot.addWidget(c)
+    return c
+
+
+def engine(status: str = "ready", version: str | None = "0.9") -> EngineState:
+    return EngineState(version=version, status=status)

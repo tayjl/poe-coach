@@ -1,0 +1,17 @@
+Item Class: Boots
+Rarity: Magic
+Slippery Dunerunner Sandals of the Fox
+--------
+Energy Shield: 41 (augmented)
+--------
+Requires: Level 30, 55 Int
+--------
+Item Level: 38
+--------
+{ Implicit Modifier — Speed }
+10% increased Movement Speed
+--------
+{ Prefix Modifier "Slippery" (Tier: 6) — Defences }
++18(16-22) to Evasion Rating
+{ Suffix Modifier "of the Fox" (Tier: 5) — Attribute }
++11(9-12) to Dexterity

@@ -1,0 +1,74 @@
+{
+ "item_class": "Wands",
+ "rarity": "Rare",
+ "name": "Miracle Call",
+ "base": "Attuned Wand",
+ "slot": "weapon",
+ "item_level": 41,
+ "quality": 12,
+ "requirements": {
+  "level": 33,
+  "int": 54
+ },
+ "sockets": 2,
+ "properties": {
+  "Quality": "+12%",
+  "Physical Damage": "6-12",
+  "Critical Hit Chance": "7.00%",
+  "Attacks per Second": "1.50"
+ },
+ "grants_skill": "Level 8 Mana Drain",
+ "implicits": [],
+ "enchants": [],
+ "runes": [],
+ "explicits": [
+  {
+   "text": "Gain 20 Mana per enemy killed",
+   "stat_key": "stat_1368271171",
+   "values": [
+    20
+   ],
+   "ranges": [],
+   "tier": null,
+   "affix": null,
+   "affix_name": null,
+   "fractured": false,
+   "desecrated": false,
+   "crafted": false
+  },
+  {
+   "text": "+19 to Intelligence",
+   "stat_key": "stat_328541901",
+   "values": [
+    19
+   ],
+   "ranges": [],
+   "tier": null,
+   "affix": null,
+   "affix_name": null,
+   "fractured": false,
+   "desecrated": false,
+   "crafted": false
+  },
+  {
+   "text": "19% increased Spell Damage",
+   "stat_key": "stat_2974417149",
+   "values": [
+    19
+   ],
+   "ranges": [],
+   "tier": null,
+   "affix": null,
+   "affix_name": null,
+   "fractured": false,
+   "desecrated": false,
+   "crafted": false
+  }
+ ],
+ "description": [],
+ "corrupted": false,
+ "unidentified": false,
+ "mirrored": false,
+ "fractured": false,
+ "advanced": false
+}

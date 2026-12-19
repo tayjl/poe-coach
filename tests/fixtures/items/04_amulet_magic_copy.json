@@ -1,0 +1,69 @@
+{
+ "item_class": "Amulets",
+ "rarity": "Magic",
+ "name": "Stalwart Gold Amulet of the Brute",
+ "base": "Gold Amulet",
+ "slot": "amulet",
+ "item_level": 12,
+ "quality": null,
+ "requirements": {
+  "level": 8
+ },
+ "sockets": 0,
+ "properties": {},
+ "grants_skill": null,
+ "implicits": [
+  {
+   "text": "18% increased Rarity of Items found",
+   "stat_key": "stat_3917489142",
+   "values": [
+    18
+   ],
+   "ranges": [],
+   "tier": null,
+   "affix": null,
+   "affix_name": null,
+   "fractured": false,
+   "desecrated": false,
+   "crafted": false
+  }
+ ],
+ "enchants": [],
+ "runes": [],
+ "explicits": [
+  {
+   "text": "+15 to maximum Life",
+   "stat_key": "stat_3299347043",
+   "values": [
+    15
+   ],
+   "ranges": [],
+   "tier": null,
+   "affix": null,
+   "affix_name": null,
+   "fractured": false,
+   "desecrated": false,
+   "crafted": false
+  },
+  {
+   "text": "+7 to Strength",
+   "stat_key": "stat_4080418644",
+   "values": [
+    7
+   ],
+   "ranges": [],
+   "tier": null,
+   "affix": null,
+   "affix_name": null,
+   "fractured": false,
+   "desecrated": false,
+   "crafted": false
+  }
+ ],
+ "description": [],
+ "corrupted": false,
+ "unidentified": false,
+ "mirrored": false,
+ "fractured": false,
+ "advanced": false
+}

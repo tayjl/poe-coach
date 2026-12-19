@@ -1,0 +1,22 @@
+Item Class: Body Armours
+Rarity: Rare
+Dread Shell
+Raider Plate
+--------
+Quality: +8% (augmented)
+Armour: 342 (augmented)
+--------
+Requires: Level 16, 28 Str
+--------
+Sockets: S S
+--------
+Item Level: 82
+--------
+{ Prefix Modifier "Stalwart" (Tier: 2) — Defences }
++118(105-130) to Armour
+{ Prefix Modifier "Healthy" (Tier: 2) — Life }
++112(100-119) to maximum Life
+{ Suffix Modifier "of the Volcano" (Tier: 3) — Elemental, Fire, Resistance }
++36(36-40)% to Fire Resistance
+{ Suffix Modifier "of the Bear" (Tier: 4) — Attribute }
++15(13-16) to Strength

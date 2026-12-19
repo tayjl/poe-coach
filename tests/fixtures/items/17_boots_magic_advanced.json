@@ -1,0 +1,82 @@
+{
+ "item_class": "Boots",
+ "rarity": "Magic",
+ "name": "Slippery Dunerunner Sandals of the Fox",
+ "base": "Dunerunner Sandals",
+ "slot": "boots",
+ "item_level": 38,
+ "quality": null,
+ "requirements": {
+  "level": 30,
+  "int": 55
+ },
+ "sockets": 0,
+ "properties": {
+  "Energy Shield": "41"
+ },
+ "grants_skill": null,
+ "implicits": [
+  {
+   "text": "10% increased Movement Speed",
+   "stat_key": "stat_2250533757",
+   "values": [
+    10
+   ],
+   "ranges": [],
+   "tier": null,
+   "affix": "implicit",
+   "affix_name": null,
+   "fractured": false,
+   "desecrated": false,
+   "crafted": false
+  }
+ ],
+ "enchants": [],
+ "runes": [],
+ "explicits": [
+  {
+   "text": "+18 to Evasion Rating",
+   "stat_key": "stat_2144192055",
+   "values": [
+    18
+   ],
+   "ranges": [
+    [
+     16,
+     22
+    ]
+   ],
+   "tier": 6,
+   "affix": "prefix",
+   "affix_name": "Slippery",
+   "fractured": false,
+   "desecrated": false,
+   "crafted": false
+  },
+  {
+   "text": "+11 to Dexterity",
+   "stat_key": "stat_3261801346",
+   "values": [
+    11
+   ],
+   "ranges": [
+    [
+     9,
+     12
+    ]
+   ],
+   "tier": 5,
+   "affix": "suffix",
+   "affix_name": "of the Fox",
+   "fractured": false,
+   "desecrated": false,
+   "crafted": false
+  }
+ ],
+ "description": [],
+ "corrupted": false,
+ "unidentified": false,
+ "mirrored": false,
+ "fractured": false,
+ "advanced": true
+}

@@ -1,0 +1,142 @@
+"""Group parsed `.build` files into guide families and order/pick stages."""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+
+from poecoach.ingest.buildfile import BuildFile
+
+MAX_LEVEL = 100
+
+# Sort ranks: ACT n -> n*10, then interlude, early/mid endgame, endgame, anything unparsed.
+_RANK_INTERLUDE = 100
+_RANK_EARLY = 200
+_RANK_MID = 210
+_RANK_ENDGAME = 300
+_RANK_UNKNOWN = 1000
+
+_ACT = re.compile(r"^act\s*(\d+)(\s*-\s*endgame)?", re.I)
+_INTERLUDE = re.compile(r"^interlude", re.I)
+_EARLY = re.compile(r"^early\s+(endgame|waystones)", re.I)
+_MID = re.compile(r"^mid\s+(endgame|waystones)", re.I)
+_ENDGAME = re.compile(r"^endgame(?:\s*\(([^)]*)\))?", re.I)
+_TRAILING_NUM = re.compile(r"(\d+)\s*$")
+
+
+@dataclass(frozen=True)
+class Stage:
+    ordinal: int
+    label: str
+    act_from: int | None  # None for interlude/endgame stages (no act number)
+    act_to: int | None
+    lvl_min: int
+    lvl_max: int
+    build: BuildFile
+    rank: int = _RANK_UNKNOWN
+    variant: str | None = None  # e.g. "LOW LIFE"; variants are only picked via a pin
+
+
+@dataclass(frozen=True)
+class Family:
+    key: str
+    author: str
+    stages: tuple[Stage, ...]
+
+
+def _classify(text: str) -> tuple[int, str, int | None, str | None] | None:
+    """(rank, label, act, variant) from the text before the build title, or None."""
+    text = text.strip()
+    if m := _ACT.match(text):
+        return int(m[1]) * 10, m[0].strip(), int(m[1]), None
+    if m := _INTERLUDE.match(text):
+        return _RANK_INTERLUDE, m[0], None, None
+    if m := _EARLY.match(text):
+        return _RANK_EARLY, m[0], None, None
+    if m := _MID.match(text):
+        return _RANK_MID, m[0], None, None
+    if m := _ENDGAME.match(text):
+        return _RANK_ENDGAME, m[0].strip(), None, (m[1].strip() or None) if m[1] else None
+    return None
+
+
+def family_key(build: BuildFile) -> str:
+    """Files of one guide share the guide link (titles are truncated differently per file)."""
+    return build.link.strip().lower() or f"{build.author}|{build.ascendancy}".lower()
+
+
+def _lvl_floor(build: BuildFile) -> int:
+    lows = [x.level_interval[0] for x in (*build.skills, *build.passives) if x.level_interval]
+    return max(lows, default=1)
+
+
+def _file_num(build: BuildFile) -> int:
+    m = _TRAILING_NUM.search(build.path.stem)
+    return int(m[1]) if m else 0
+
+
+def build_family(key: str, builds: list[BuildFile]) -> Family:
+    rows = []
+    for b in builds:
+        # The in-file name is the primary source; the filename covers renamed/blank names.
+        info = _classify(b.name) or _classify(b.path.stem)
+        rank, label, act, variant = info or (_RANK_UNKNOWN, b.path.stem, None, None)
+        rows.append(
+            (rank, variant or "", _file_num(b), b.path.name.lower(), b, label, act, variant)
+        )
+    rows.sort(key=lambda r: r[:4])
+
+    floors: list[int] = []
+    running = 1
+    for r in rows:  # level floor never goes down along the progression
+        running = max(running, _lvl_floor(r[4]))
+        floors.append(running)
+
+    stages = []
+    for i, (rank, _v, _n, _f, b, label, act, variant) in enumerate(rows):
+        later = [f for f, r in zip(floors[i + 1 :], rows[i + 1 :], strict=True) if f > floors[i]]
+        lvl_max = later[0] - 1 if later else MAX_LEVEL
+        stages.append(Stage(i, label, act, act, floors[i], lvl_max, b, rank, variant))
+    return Family(key, rows[0][4].author if rows else "", tuple(stages))
+
+
+def group_families(builds: list[BuildFile]) -> list[Family]:
+    groups: dict[str, list[BuildFile]] = {}
+    for b in builds:
+        groups.setdefault(family_key(b), []).append(b)
+    return [build_family(k, v) for k, v in groups.items()]
+
+
+def pick_stage(
+    family: Family, act: int | None, level: int | None, pin: int | str | None = None
+) -> Stage | None:
+    """Choose the stage to compare against.
+
+    pin (ordinal or label, case-insensitive) always wins. Otherwise: the stage for the
+    current act (or the latest earlier act the guide covers), then the highest level
+    floor <= level. With no act, only level decides. A variant is auto-picked only when
+    the family has no base stage of the same rank (e.g. only "ENDGAME (LOW LIFE)").
+    """
+    stages = family.stages
+    if not stages:
+        return None
+    if pin is not None:
+        for s in stages:
+            if s.ordinal == pin or (isinstance(pin, str) and s.label.lower() == pin.lower()):
+                return s
+    base_ranks = {s.rank for s in stages if s.variant is None}
+    pool = [s for s in stages if s.variant is None or s.rank not in base_ranks]
+    if act is not None:
+        acts = [s for s in pool if s.act_from is not None]
+        exact = [s for s in acts if s.act_from == act]
+        earlier = [s for s in acts if s.act_from < act]  # type: ignore[operator]
+        if exact:
+            pool = exact
+        elif earlier:
+            pool = [earlier[-1]]
+        else:
+            pool = pool[:1]
+    if level is None:
+        return pool[0]
+    fit = [s for s in pool if s.lvl_min <= level]
+    return fit[-1] if fit else pool[0]

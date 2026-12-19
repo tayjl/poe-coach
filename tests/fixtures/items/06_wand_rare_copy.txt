@@ -1,0 +1,21 @@
+Item Class: Wands
+Rarity: Rare
+Miracle Call
+Attuned Wand
+--------
+Quality: +12% (augmented)
+Physical Damage: 6-12
+Critical Hit Chance: 7.00%
+Attacks per Second: 1.50
+--------
+Requires: Level 33, 54 (augmented) Int
+--------
+Sockets: S S
+--------
+Item Level: 41
+--------
+Grants Skill: Level 8 Mana Drain
+--------
+Gain 20 Mana per enemy killed
++19 to Intelligence
+19% increased Spell Damage

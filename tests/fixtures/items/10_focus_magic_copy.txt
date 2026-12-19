@@ -1,0 +1,11 @@
+Item Class: Foci
+Rarity: Magic
+Mystic Plumed Focus of the Sage
+--------
+Energy Shield: 31 (augmented)
+--------
+Requires: Level 24, 30 Int
+--------
+Item Level: 30
+--------
++22 to Intelligence

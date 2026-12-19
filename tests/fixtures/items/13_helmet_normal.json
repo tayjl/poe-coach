@@ -1,0 +1,31 @@
+{
+ "item_class": "Helmets",
+ "rarity": "Normal",
+ "name": "Divine Crown",
+ "base": "Divine Crown",
+ "slot": "helmet",
+ "item_level": 81,
+ "quality": 9,
+ "requirements": {
+  "level": 75,
+  "str": 67,
+  "int": 67
+ },
+ "sockets": 0,
+ "properties": {
+  "Quality": "+9%",
+  "Armour": "174",
+  "Energy Shield": "60"
+ },
+ "grants_skill": null,
+ "implicits": [],
+ "enchants": [],
+ "runes": [],
+ "explicits": [],
+ "description": [],
+ "corrupted": false,
+ "unidentified": false,
+ "mirrored": false,
+ "fractured": false,
+ "advanced": false
+}

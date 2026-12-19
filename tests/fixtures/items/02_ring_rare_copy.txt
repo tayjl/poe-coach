@@ -1,0 +1,15 @@
+Item Class: Rings
+Rarity: Rare
+Morbid Whorl
+Ruby Ring
+--------
+Requires: Level 23
+--------
+Item Level: 39
+--------
++27% to Fire Resistance (implicit)
+--------
++33 to Accuracy Rating
++35 to Evasion Rating
++13% to Lightning Resistance
+38% increased Mana Regeneration Rate

@@ -1,0 +1,71 @@
+{
+ "item_class": "Body Armours",
+ "rarity": "Rare",
+ "name": "Doom Shroud",
+ "base": "Sleek Jacket",
+ "slot": "body",
+ "item_level": 75,
+ "quality": null,
+ "requirements": {
+  "level": 60,
+  "dex": 88
+ },
+ "sockets": 0,
+ "properties": {
+  "Evasion Rating": "280"
+ },
+ "grants_skill": null,
+ "implicits": [],
+ "enchants": [],
+ "runes": [],
+ "explicits": [
+  {
+   "text": "+75 to maximum Life",
+   "stat_key": "stat_3299347043",
+   "values": [
+    75
+   ],
+   "ranges": [],
+   "tier": null,
+   "affix": null,
+   "affix_name": null,
+   "fractured": false,
+   "desecrated": false,
+   "crafted": false
+  },
+  {
+   "text": "+14% to Cold Resistance",
+   "stat_key": "stat_4220027924",
+   "values": [
+    14
+   ],
+   "ranges": [],
+   "tier": null,
+   "affix": null,
+   "affix_name": null,
+   "fractured": false,
+   "desecrated": false,
+   "crafted": false
+  },
+  {
+   "text": "+30% to Fire Resistance",
+   "stat_key": "stat_3372524247",
+   "values": [
+    30
+   ],
+   "ranges": [],
+   "tier": null,
+   "affix": null,
+   "affix_name": null,
+   "fractured": false,
+   "desecrated": false,
+   "crafted": false
+  }
+ ],
+ "description": [],
+ "corrupted": true,
+ "unidentified": false,
+ "mirrored": false,
+ "fractured": false,
+ "advanced": false
+}

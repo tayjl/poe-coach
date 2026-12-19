@@ -1,0 +1,88 @@
+{
+ "item_class": "Staves",
+ "rarity": "Rare",
+ "name": "Havoc Spire",
+ "base": "Ashen Staff",
+ "slot": "weapon",
+ "item_level": 58,
+ "quality": 20,
+ "requirements": {
+  "level": 45,
+  "int": 77
+ },
+ "sockets": 2,
+ "properties": {
+  "Quality": "+20%",
+  "Physical Damage": "12-25",
+  "Critical Hit Chance": "7.00%",
+  "Attacks per Second": "1.40"
+ },
+ "grants_skill": null,
+ "implicits": [],
+ "enchants": [],
+ "runes": [],
+ "explicits": [
+  {
+   "text": "Gain 12 Mana per enemy killed",
+   "stat_key": "stat_1368271171",
+   "values": [
+    12
+   ],
+   "ranges": [],
+   "tier": null,
+   "affix": null,
+   "affix_name": null,
+   "fractured": false,
+   "desecrated": false,
+   "crafted": false
+  },
+  {
+   "text": "+31 to maximum Mana",
+   "stat_key": "stat_1050105434",
+   "values": [
+    31
+   ],
+   "ranges": [],
+   "tier": null,
+   "affix": null,
+   "affix_name": null,
+   "fractured": false,
+   "desecrated": false,
+   "crafted": false
+  },
+  {
+   "text": "24% increased Cast Speed",
+   "stat_key": "stat_2891184298",
+   "values": [
+    24
+   ],
+   "ranges": [],
+   "tier": null,
+   "affix": null,
+   "affix_name": null,
+   "fractured": false,
+   "desecrated": false,
+   "crafted": false
+  },
+  {
+   "text": "+23% to Chaos Resistance",
+   "stat_key": "stat_2923486259",
+   "values": [
+    23
+   ],
+   "ranges": [],
+   "tier": null,
+   "affix": null,
+   "affix_name": null,
+   "fractured": false,
+   "desecrated": false,
+   "crafted": false
+  }
+ ],
+ "description": [],
+ "corrupted": false,
+ "unidentified": false,
+ "mirrored": false,
+ "fractured": false,
+ "advanced": false
+}

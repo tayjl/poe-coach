@@ -1,0 +1,14 @@
+Item Class: Belts
+Rarity: Rare
+Beast Cord
+Heavy Belt
+--------
+Requires: Level 8
+--------
+Item Level: 33
+--------
++31 to Strength (implicit)
+--------
++52 to maximum Life
++23% to Lightning Resistance
++34 to maximum Energy Shield

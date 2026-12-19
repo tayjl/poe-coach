@@ -1,0 +1,136 @@
+{
+ "item_class": "Rings",
+ "rarity": "Rare",
+ "name": "Rune Loop",
+ "base": "Prismatic Ring",
+ "slot": "ring",
+ "item_level": 79,
+ "quality": null,
+ "requirements": {
+  "level": 45
+ },
+ "sockets": 0,
+ "properties": {},
+ "grants_skill": null,
+ "implicits": [
+  {
+   "text": "+8% to all Elemental Resistances",
+   "stat_key": "stat_2901986750",
+   "values": [
+    8
+   ],
+   "ranges": [
+    [
+     7,
+     10
+    ]
+   ],
+   "tier": null,
+   "affix": "implicit",
+   "affix_name": null,
+   "fractured": false,
+   "desecrated": false,
+   "crafted": false
+  }
+ ],
+ "enchants": [],
+ "runes": [],
+ "explicits": [
+  {
+   "text": "+143 to Evasion Rating",
+   "stat_key": "stat_2144192055",
+   "values": [
+    143
+   ],
+   "ranges": [
+    [
+     124,
+     151
+    ]
+   ],
+   "tier": 3,
+   "affix": "prefix",
+   "affix_name": "Vaporous",
+   "fractured": false,
+   "desecrated": false,
+   "crafted": false
+  },
+  {
+   "text": "+12 to Strength",
+   "stat_key": "stat_4080418644",
+   "values": [
+    12
+   ],
+   "ranges": [
+    [
+     9,
+     12
+    ]
+   ],
+   "tier": 7,
+   "affix": "suffix",
+   "affix_name": "of the Wrestler",
+   "fractured": false,
+   "desecrated": false,
+   "crafted": false
+  },
+  {
+   "text": "8% increased Mana Regeneration Rate",
+   "stat_key": "stat_789117908",
+   "values": [
+    8
+   ],
+   "ranges": [
+    [
+     8,
+     12
+    ]
+   ],
+   "tier": 3,
+   "affix": "suffix",
+   "affix_name": "of Warmth",
+   "fractured": false,
+   "desecrated": false,
+   "crafted": false
+  },
+  {
+   "text": "5% increased Light Radius",
+   "stat_key": "stat_1263695895",
+   "values": [
+    5
+   ],
+   "ranges": [],
+   "tier": 3,
+   "affix": "suffix",
+   "affix_name": "of Warmth",
+   "fractured": false,
+   "desecrated": false,
+   "crafted": false
+  },
+  {
+   "text": "+15% to Cold Resistance",
+   "stat_key": "stat_4220027924",
+   "values": [
+    15
+   ],
+   "ranges": [
+    [
+     11,
+     15
+    ]
+   ],
+   "tier": 7,
+   "affix": "suffix",
+   "affix_name": "of the Penguin",
+   "fractured": false,
+   "desecrated": false,
+   "crafted": false
+  }
+ ],
+ "description": [],
+ "corrupted": false,
+ "unidentified": false,
+ "mirrored": false,
+ "fractured": false,
+ "advanced": true
+}

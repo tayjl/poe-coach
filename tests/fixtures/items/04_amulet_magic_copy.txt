@@ -1,0 +1,12 @@
+Item Class: Amulets
+Rarity: Magic
+Stalwart Gold Amulet of the Brute
+--------
+Requires: Level 8
+--------
+Item Level: 12
+--------
+18% increased Rarity of Items found (implicit)
+--------
++15 to maximum Life
++7 to Strength

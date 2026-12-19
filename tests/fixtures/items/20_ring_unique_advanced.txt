@@ -1,0 +1,18 @@
+Item Class: Rings
+Rarity: Unique
+Death Rush
+Emerald Ring
+--------
+Requires: Level 26
+--------
+Item Level: 86
+--------
+{ Implicit Modifier — Attack }
++135(120-160) to Accuracy Rating
+--------
+{ Unique Modifier — Life }
++55(40-60) to maximum Life
+{ Unique Modifier }
+You gain Onslaught for 4 seconds on Kill
+--------
+To truly appreciate life you must be there when it ends

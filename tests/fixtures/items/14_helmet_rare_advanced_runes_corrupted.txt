@@ -1,0 +1,23 @@
+Item Class: Helmets
+Rarity: Rare
+Gloom Visage
+Divine Crown
+--------
+Armour: 190 (augmented)
+Energy Shield: 66 (augmented)
+--------
+Requires: Level 75, 67 Str, 67 Int
+--------
+Sockets: S S
+--------
+Item Level: 81
+--------
++10% to Fire Resistance (rune)
++10% to Cold Resistance (rune)
+--------
+{ Prefix Modifier "Healthy" (Tier: 3) — Life }
++95(90-99) to maximum Life
+{ Suffix Modifier "of the Whelpling" (Tier: 4) — Elemental, Resistance }
++27(26-30)% to Lightning Resistance
+--------
+Corrupted

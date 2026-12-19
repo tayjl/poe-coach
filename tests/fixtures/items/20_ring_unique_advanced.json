@@ -1,0 +1,81 @@
+{
+ "item_class": "Rings",
+ "rarity": "Unique",
+ "name": "Death Rush",
+ "base": "Emerald Ring",
+ "slot": "ring",
+ "item_level": 86,
+ "quality": null,
+ "requirements": {
+  "level": 26
+ },
+ "sockets": 0,
+ "properties": {},
+ "grants_skill": null,
+ "implicits": [
+  {
+   "text": "+135 to Accuracy Rating",
+   "stat_key": "stat_691932474",
+   "values": [
+    135
+   ],
+   "ranges": [
+    [
+     120,
+     160
+    ]
+   ],
+   "tier": null,
+   "affix": "implicit",
+   "affix_name": null,
+   "fractured": false,
+   "desecrated": false,
+   "crafted": false
+  }
+ ],
+ "enchants": [],
+ "runes": [],
+ "explicits": [
+  {
+   "text": "+55 to maximum Life",
+   "stat_key": "stat_3299347043",
+   "values": [
+    55
+   ],
+   "ranges": [
+    [
+     40,
+     60
+    ]
+   ],
+   "tier": null,
+   "affix": "unique",
+   "affix_name": null,
+   "fractured": false,
+   "desecrated": false,
+   "crafted": false
+  },
+  {
+   "text": "You gain Onslaught for 4 seconds on Kill",
+   "stat_key": "stat_1195849808",
+   "values": [
+    4
+   ],
+   "ranges": [],
+   "tier": null,
+   "affix": "unique",
+   "affix_name": null,
+   "fractured": false,
+   "desecrated": false,
+   "crafted": false
+  }
+ ],
+ "description": [
+  "To truly appreciate life you must be there when it ends"
+ ],
+ "corrupted": false,
+ "unidentified": false,
+ "mirrored": false,
+ "fractured": false,
+ "advanced": true
+}

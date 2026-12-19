@@ -129,7 +129,7 @@ Import rule: `ui`, `cli` and `ai` import `core.services` only. `core` imports no
 
 **Storage tables (0001):**
 - `schema_version`, `settings(key, json)`, `consents`, `characters`
-- `log_events(ts, character_id, kind, payload, file_offset UNIQUE)`, `zones(area_id, name, act)`
+- `log_events(ts, character_id, kind, payload, file_gen, file_offset UNIQUE(source, file_gen, file_offset))`, `zones(area_id, name, act)`
 - `guides(id, family, path, sha256, author, link)`, `guide_stages(ordinal, label, act_from, act_to, lvl_min, lvl_max)`, `stage_passives`, `stage_skills`, `stage_slots`, `stage_slot_priorities(slot, rank, text_raw, stat_key, weight)`
 - `engine_installs(version, path, sha256, runtime_sha256, installed_at, active, smoke_ok)`
 - `snapshots(character_id, source: code|import|planner, taken_at, engine_version, xml, stats_json)`, `snapshot_items`, `snapshot_passives`, `snapshot_gems`

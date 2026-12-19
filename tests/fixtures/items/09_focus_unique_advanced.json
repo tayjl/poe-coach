@@ -1,0 +1,112 @@
+{
+ "item_class": "Foci",
+ "rarity": "Unique",
+ "name": "The Eternal Spark",
+ "base": "Crystal Focus",
+ "slot": "offhand",
+ "item_level": 81,
+ "quality": null,
+ "requirements": {
+  "level": 26,
+  "int": 43
+ },
+ "sockets": 0,
+ "properties": {
+  "Energy Shield": "44"
+ },
+ "grants_skill": null,
+ "implicits": [],
+ "enchants": [],
+ "runes": [],
+ "explicits": [
+  {
+   "text": "56% increased Energy Shield",
+   "stat_key": "stat_4015621042",
+   "values": [
+    56
+   ],
+   "ranges": [
+    [
+     50,
+     70
+    ]
+   ],
+   "tier": null,
+   "affix": "unique",
+   "affix_name": null,
+   "fractured": false,
+   "desecrated": false,
+   "crafted": false
+  },
+  {
+   "text": "40% increased Mana Regeneration Rate while stationary",
+   "stat_key": "stat_3308030688",
+   "values": [
+    40
+   ],
+   "ranges": [],
+   "tier": null,
+   "affix": "unique",
+   "affix_name": null,
+   "fractured": false,
+   "desecrated": false,
+   "crafted": false
+  },
+  {
+   "text": "+26% to Lightning Resistance",
+   "stat_key": "stat_1671376347",
+   "values": [
+    26
+   ],
+   "ranges": [
+    [
+     20,
+     30
+    ]
+   ],
+   "tier": null,
+   "affix": "unique",
+   "affix_name": null,
+   "fractured": false,
+   "desecrated": false,
+   "crafted": false
+  },
+  {
+   "text": "+5% to Maximum Lightning Resistance",
+   "stat_key": "stat_1011760251",
+   "values": [
+    5
+   ],
+   "ranges": [],
+   "tier": null,
+   "affix": "unique",
+   "affix_name": null,
+   "fractured": false,
+   "desecrated": false,
+   "crafted": false
+  },
+  {
+   "text": "40% increased Mana Regeneration Rate",
+   "stat_key": "stat_789117908",
+   "values": [
+    40
+   ],
+   "ranges": [],
+   "tier": null,
+   "affix": "unique",
+   "affix_name": null,
+   "fractured": false,
+   "desecrated": false,
+   "crafted": false
+  }
+ ],
+ "description": [
+  "A flash of blue, a stormcloud's kiss,",
+  "her motionless dance the pulse of bliss"
+ ],
+ "corrupted": false,
+ "unidentified": false,
+ "mirrored": false,
+ "fractured": false,
+ "advanced": true
+}

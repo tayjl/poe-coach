@@ -1,0 +1,216 @@
+{
+ "item_class": "Crossbows",
+ "rarity": "Rare",
+ "name": "Storm Core",
+ "base": "Gemini Crossbow",
+ "slot": "weapon",
+ "item_level": 80,
+ "quality": 20,
+ "requirements": {
+  "level": 78,
+  "str": 89,
+  "dex": 89
+ },
+ "sockets": 2,
+ "properties": {
+  "Quality": "+20%",
+  "Physical Damage": "74-231",
+  "Lightning Damage": "10-273",
+  "Critical Hit Chance": "5.00%",
+  "Attacks per Second": "1.89",
+  "Reload Time": "0.93"
+ },
+ "grants_skill": "Level 18 Cackling Companions",
+ "implicits": [
+  {
+   "text": "Loads an additional bolt",
+   "stat_key": "stat_1967051901",
+   "values": [],
+   "ranges": [],
+   "tier": null,
+   "affix": "implicit",
+   "affix_name": null,
+   "fractured": false,
+   "desecrated": false,
+   "crafted": false
+  }
+ ],
+ "enchants": [
+  {
+   "text": "45% increased Elemental Damage with Attacks",
+   "stat_key": "stat_387439868",
+   "values": [
+    45
+   ],
+   "ranges": [],
+   "tier": null,
+   "affix": null,
+   "affix_name": null,
+   "fractured": false,
+   "desecrated": false,
+   "crafted": false
+  }
+ ],
+ "runes": [
+  {
+   "text": "18% increased Physical Damage",
+   "stat_key": "stat_1509134228",
+   "values": [
+    18
+   ],
+   "ranges": [],
+   "tier": null,
+   "affix": null,
+   "affix_name": null,
+   "fractured": false,
+   "desecrated": false,
+   "crafted": false
+  },
+  {
+   "text": "Gain 30 Mana per enemy killed",
+   "stat_key": "stat_1368271171",
+   "values": [
+    30
+   ],
+   "ranges": [],
+   "tier": null,
+   "affix": null,
+   "affix_name": null,
+   "fractured": false,
+   "desecrated": false,
+   "crafted": false
+  }
+ ],
+ "explicits": [
+  {
+   "text": "Adds 10 to 273 Lightning Damage",
+   "stat_key": "stat_3336890334",
+   "values": [
+    10,
+    273
+   ],
+   "ranges": [
+    [
+     1,
+     16
+    ],
+    [
+     239,
+     300
+    ]
+   ],
+   "tier": 2,
+   "affix": "prefix",
+   "affix_name": "Electrocuting",
+   "fractured": true,
+   "desecrated": false,
+   "crafted": false
+  },
+  {
+   "text": "Adds 24 to 51 Physical Damage",
+   "stat_key": "stat_1940865751",
+   "values": [
+    24,
+    51
+   ],
+   "ranges": [
+    [
+     23,
+     35
+    ],
+    [
+     39,
+     59
+    ]
+   ],
+   "tier": 3,
+   "affix": "prefix",
+   "affix_name": "Razor-sharp",
+   "fractured": false,
+   "desecrated": false,
+   "crafted": false
+  },
+  {
+   "text": "109% increased Elemental Damage with Attacks",
+   "stat_key": "stat_387439868",
+   "values": [
+    109
+   ],
+   "ranges": [
+    [
+     100,
+     119
+    ]
+   ],
+   "tier": 2,
+   "affix": "prefix",
+   "affix_name": "Overpowering",
+   "fractured": false,
+   "desecrated": false,
+   "crafted": false
+  },
+  {
+   "text": "Leeches 7.59% of Physical Damage as Mana",
+   "stat_key": "stat_669069897",
+   "values": [
+    7.59
+   ],
+   "ranges": [
+    [
+     7,
+     7.9
+    ]
+   ],
+   "tier": 1,
+   "affix": "suffix",
+   "affix_name": "of the Drought",
+   "fractured": false,
+   "desecrated": false,
+   "crafted": false
+  },
+  {
+   "text": "Gain 21 Mana per enemy killed",
+   "stat_key": "stat_1368271171",
+   "values": [
+    21
+   ],
+   "ranges": [
+    [
+     21,
+     27
+    ]
+   ],
+   "tier": 3,
+   "affix": "suffix",
+   "affix_name": "of Siphoning",
+   "fractured": false,
+   "desecrated": true,
+   "crafted": false
+  },
+  {
+   "text": "18% increased Attack Speed",
+   "stat_key": "stat_681332047",
+   "values": [
+    18
+   ],
+   "ranges": [
+    [
+     17,
+     19
+    ]
+   ],
+   "tier": 1,
+   "affix": "suffix",
+   "affix_name": "of Acclaim",
+   "fractured": false,
+   "desecrated": false,
+   "crafted": false
+  }
+ ],
+ "description": [],
+ "corrupted": true,
+ "unidentified": false,
+ "mirrored": false,
+ "fractured": true,
+ "advanced": true
+}

@@ -1,0 +1,106 @@
+{
+ "item_class": "Body Armours",
+ "rarity": "Rare",
+ "name": "Dread Shell",
+ "base": "Raider Plate",
+ "slot": "body",
+ "item_level": 82,
+ "quality": 8,
+ "requirements": {
+  "level": 16,
+  "str": 28
+ },
+ "sockets": 2,
+ "properties": {
+  "Quality": "+8%",
+  "Armour": "342"
+ },
+ "grants_skill": null,
+ "implicits": [],
+ "enchants": [],
+ "runes": [],
+ "explicits": [
+  {
+   "text": "+118 to Armour",
+   "stat_key": "stat_809229260",
+   "values": [
+    118
+   ],
+   "ranges": [
+    [
+     105,
+     130
+    ]
+   ],
+   "tier": 2,
+   "affix": "prefix",
+   "affix_name": "Stalwart",
+   "fractured": false,
+   "desecrated": false,
+   "crafted": false
+  },
+  {
+   "text": "+112 to maximum Life",
+   "stat_key": "stat_3299347043",
+   "values": [
+    112
+   ],
+   "ranges": [
+    [
+     100,
+     119
+    ]
+   ],
+   "tier": 2,
+   "affix": "prefix",
+   "affix_name": "Healthy",
+   "fractured": false,
+   "desecrated": false,
+   "crafted": false
+  },
+  {
+   "text": "+36% to Fire Resistance",
+   "stat_key": "stat_3372524247",
+   "values": [
+    36
+   ],
+   "ranges": [
+    [
+     36,
+     40
+    ]
+   ],
+   "tier": 3,
+   "affix": "suffix",
+   "affix_name": "of the Volcano",
+   "fractured": false,
+   "desecrated": false,
+   "crafted": false
+  },
+  {
+   "text": "+15 to Strength",
+   "stat_key": "stat_4080418644",
+   "values": [
+    15
+   ],
+   "ranges": [
+    [
+     13,
+     16
+    ]
+   ],
+   "tier": 4,
+   "affix": "suffix",
+   "affix_name": "of the Bear",
+   "fractured": false,
+   "desecrated": false,
+   "crafted": false
+  }
+ ],
+ "description": [],
+ "corrupted": false,
+ "unidentified": false,
+ "mirrored": false,
+ "fractured": false,
+ "advanced": true
+}

@@ -1,0 +1,43 @@
+{
+ "item_class": "Rings",
+ "rarity": "Magic",
+ "name": "Sapphire Ring",
+ "base": "Sapphire Ring",
+ "slot": "ring",
+ "item_level": 54,
+ "quality": null,
+ "requirements": {},
+ "sockets": 0,
+ "properties": {},
+ "grants_skill": null,
+ "implicits": [
+  {
+   "text": "+23% to Cold Resistance",
+   "stat_key": "stat_4220027924",
+   "values": [
+    23
+   ],
+   "ranges": [
+    [
+     20,
+     30
+    ]
+   ],
+   "tier": null,
+   "affix": "implicit",
+   "affix_name": null,
+   "fractured": false,
+   "desecrated": false,
+   "crafted": false
+  }
+ ],
+ "enchants": [],
+ "runes": [],
+ "explicits": [],
+ "description": [],
+ "corrupted": false,
+ "unidentified": true,
+ "mirrored": false,
+ "fractured": false,
+ "advanced": true
+}

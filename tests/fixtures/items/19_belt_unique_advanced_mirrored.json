@@ -1,0 +1,84 @@
+{
+ "item_class": "Belts",
+ "rarity": "Unique",
+ "name": "Mageblood",
+ "base": "Utility Belt",
+ "slot": "belt",
+ "item_level": 84,
+ "quality": null,
+ "requirements": {
+  "level": 40
+ },
+ "sockets": 0,
+ "properties": {},
+ "grants_skill": null,
+ "implicits": [
+  {
+   "text": "+41 to maximum Life",
+   "stat_key": "stat_3299347043",
+   "values": [
+    41
+   ],
+   "ranges": [
+    [
+     25,
+     45
+    ]
+   ],
+   "tier": null,
+   "affix": "implicit",
+   "affix_name": null,
+   "fractured": false,
+   "desecrated": false,
+   "crafted": false
+  }
+ ],
+ "enchants": [],
+ "runes": [],
+ "explicits": [
+  {
+   "text": "+97 to maximum Life",
+   "stat_key": "stat_3299347043",
+   "values": [
+    97
+   ],
+   "ranges": [
+    [
+     80,
+     100
+    ]
+   ],
+   "tier": null,
+   "affix": "unique",
+   "affix_name": null,
+   "fractured": false,
+   "desecrated": false,
+   "crafted": false
+  },
+  {
+   "text": "+31% to Fire Resistance",
+   "stat_key": "stat_3372524247",
+   "values": [
+    31
+   ],
+   "ranges": [
+    [
+     25,
+     35
+    ]
+   ],
+   "tier": null,
+   "affix": "unique",
+   "affix_name": null,
+   "fractured": false,
+   "desecrated": false,
+   "crafted": false
+  }
+ ],
+ "description": [],
+ "corrupted": false,
+ "unidentified": false,
+ "mirrored": true,
+ "fractured": false,
+ "advanced": true
+}

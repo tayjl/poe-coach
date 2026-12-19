@@ -1,0 +1,16 @@
+Item Class: Gloves
+Rarity: Rare
+Doom Grip
+Moulded Mitts
+--------
+Armour: 55 (augmented)
+Energy Shield: 20 (augmented)
+--------
+Requires: Level 42, 35 Str, 35 Int
+--------
+Item Level: 55
+--------
++41 to maximum Life
++29% to Fire Resistance
+16% increased Attack Speed
++17 to Dexterity

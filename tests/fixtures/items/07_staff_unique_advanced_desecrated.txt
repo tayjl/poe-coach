@@ -1,0 +1,22 @@
+Item Class: Staves
+Rarity: Unique
+The Unborn Lich
+Ravenous Staff
+--------
+Requires: Level 78, 137 Int
+--------
+Item Level: 84
+--------
+Grants Skill: Level 18 Feast of Flesh
+--------
+{ Prefix Modifier "" — Damage, Chaos — 67% Increased }
+104(80-120)% increased Chaos Damage (desecrated)
+Enemies you Kill have a 8(5-10)% chance to Explode, dealing a quarter of their maximum Life as Chaos Damage (desecrated)
+{ Prefix Modifier "Amanamu's" (Tier: 1) — 67% Increased }
++43(35-50) to Spirit (desecrated)
+{ Unique Modifier }
+67(60-80)% increased Desecrated Modifier magnitudes — Unscalable Value
+{ Suffix Modifier "of Ulaman" (Tier: 1) — Caster, Speed — 67% Increased }
+34(30-40)% increased Cast Speed when on Low Life (desecrated)
+--------
+In ghastly pits beneath the world,

@@ -1,0 +1,87 @@
+{
+ "item_class": "Gloves",
+ "rarity": "Rare",
+ "name": "Doom Grip",
+ "base": "Moulded Mitts",
+ "slot": "gloves",
+ "item_level": 55,
+ "quality": null,
+ "requirements": {
+  "level": 42,
+  "str": 35,
+  "int": 35
+ },
+ "sockets": 0,
+ "properties": {
+  "Armour": "55",
+  "Energy Shield": "20"
+ },
+ "grants_skill": null,
+ "implicits": [],
+ "enchants": [],
+ "runes": [],
+ "explicits": [
+  {
+   "text": "+41 to maximum Life",
+   "stat_key": "stat_3299347043",
+   "values": [
+    41
+   ],
+   "ranges": [],
+   "tier": null,
+   "affix": null,
+   "affix_name": null,
+   "fractured": false,
+   "desecrated": false,
+   "crafted": false
+  },
+  {
+   "text": "+29% to Fire Resistance",
+   "stat_key": "stat_3372524247",
+   "values": [
+    29
+   ],
+   "ranges": [],
+   "tier": null,
+   "affix": null,
+   "affix_name": null,
+   "fractured": false,
+   "desecrated": false,
+   "crafted": false
+  },
+  {
+   "text": "16% increased Attack Speed",
+   "stat_key": "stat_681332047",
+   "values": [
+    16
+   ],
+   "ranges": [],
+   "tier": null,
+   "affix": null,
+   "affix_name": null,
+   "fractured": false,
+   "desecrated": false,
+   "crafted": false
+  },
+  {
+   "text": "+17 to Dexterity",
+   "stat_key": "stat_3261801346",
+   "values": [
+    17
+   ],
+   "ranges": [],
+   "tier": null,
+   "affix": null,
+   "affix_name": null,
+   "fractured": false,
+   "desecrated": false,
+   "crafted": false
+  }
+ ],
+ "description": [],
+ "corrupted": false,
+ "unidentified": false,
+ "mirrored": false,
+ "fractured": false,
+ "advanced": false
+}

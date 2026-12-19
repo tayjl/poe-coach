@@ -1,0 +1,28 @@
+{
+ "item_class": "Stackable Currency",
+ "rarity": "Currency",
+ "name": "Exalted Orb",
+ "base": null,
+ "slot": null,
+ "item_level": null,
+ "quality": null,
+ "requirements": {},
+ "sockets": 0,
+ "properties": {
+  "Stack Size": "3/20"
+ },
+ "grants_skill": null,
+ "implicits": [],
+ "enchants": [],
+ "runes": [],
+ "explicits": [],
+ "description": [
+  "Augments a Rare item with a new random modifier",
+  "Right click this item then left click a Rare item to apply it."
+ ],
+ "corrupted": false,
+ "unidentified": false,
+ "mirrored": false,
+ "fractured": false,
+ "advanced": false
+}

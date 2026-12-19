@@ -1,0 +1,124 @@
+{
+ "item_class": "Staves",
+ "rarity": "Unique",
+ "name": "The Unborn Lich",
+ "base": "Ravenous Staff",
+ "slot": "weapon",
+ "item_level": 84,
+ "quality": null,
+ "requirements": {
+  "level": 78,
+  "int": 137
+ },
+ "sockets": 0,
+ "properties": {},
+ "grants_skill": "Level 18 Feast of Flesh",
+ "implicits": [],
+ "enchants": [],
+ "runes": [],
+ "explicits": [
+  {
+   "text": "104% increased Chaos Damage",
+   "stat_key": "stat_736967255",
+   "values": [
+    104
+   ],
+   "ranges": [
+    [
+     80,
+     120
+    ]
+   ],
+   "tier": null,
+   "affix": "prefix",
+   "affix_name": null,
+   "fractured": false,
+   "desecrated": true,
+   "crafted": false
+  },
+  {
+   "text": "Enemies you Kill have a 8% chance to Explode, dealing a quarter of their maximum Life as Chaos Damage",
+   "stat_key": null,
+   "values": [
+    8
+   ],
+   "ranges": [
+    [
+     5,
+     10
+    ]
+   ],
+   "tier": null,
+   "affix": "prefix",
+   "affix_name": null,
+   "fractured": false,
+   "desecrated": true,
+   "crafted": false
+  },
+  {
+   "text": "+43 to Spirit",
+   "stat_key": "stat_3981240776",
+   "values": [
+    43
+   ],
+   "ranges": [
+    [
+     35,
+     50
+    ]
+   ],
+   "tier": 1,
+   "affix": "prefix",
+   "affix_name": "Amanamu's",
+   "fractured": false,
+   "desecrated": true,
+   "crafted": false
+  },
+  {
+   "text": "67% increased Desecrated Modifier magnitudes",
+   "stat_key": "stat_586037801",
+   "values": [
+    67
+   ],
+   "ranges": [
+    [
+     60,
+     80
+    ]
+   ],
+   "tier": null,
+   "affix": "unique",
+   "affix_name": null,
+   "fractured": false,
+   "desecrated": false,
+   "crafted": false
+  },
+  {
+   "text": "34% increased Cast Speed when on Low Life",
+   "stat_key": "stat_1136768410",
+   "values": [
+    34
+   ],
+   "ranges": [
+    [
+     30,
+     40
+    ]
+   ],
+   "tier": 1,
+   "affix": "suffix",
+   "affix_name": "of Ulaman",
+   "fractured": false,
+   "desecrated": true,
+   "crafted": false
+  }
+ ],
+ "description": [
+  "In ghastly pits beneath the world,"
+ ],
+ "corrupted": false,
+ "unidentified": false,
+ "mirrored": false,
+ "fractured": false,
+ "advanced": true
+}

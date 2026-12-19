@@ -1,0 +1,35 @@
+{
+ "item_class": null,
+ "rarity": "Gem",
+ "name": "Mirage Archer",
+ "base": null,
+ "slot": null,
+ "item_level": null,
+ "quality": null,
+ "requirements": {},
+ "sockets": 0,
+ "properties": {
+  "Level": "14",
+  "Reservation": "60 Spirit",
+  "Requires": "Spear, Bow, Crossbow",
+  "Sockets": "G G G G"
+ },
+ "grants_skill": null,
+ "implicits": [],
+ "enchants": [],
+ "runes": [],
+ "explicits": [],
+ "description": [
+  "Buff, Persistent, Trigger, Duration, Meta",
+  "While active, dodge rolling will create a Mirage that uses socketed ranged Attacks for a short duration, then vanish.",
+  "Support",
+  "Mirages deal 30% less Damage",
+  "Socketed Skills cannot consume Charges",
+  "Place one or more Skill Gems into this Meta Gem's sockets in the Skills Panel."
+ ],
+ "corrupted": false,
+ "unidentified": false,
+ "mirrored": false,
+ "fractured": false,
+ "advanced": false
+}

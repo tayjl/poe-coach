@@ -1,0 +1,83 @@
+{
+ "item_class": "Belts",
+ "rarity": "Rare",
+ "name": "Beast Cord",
+ "base": "Heavy Belt",
+ "slot": "belt",
+ "item_level": 33,
+ "quality": null,
+ "requirements": {
+  "level": 8
+ },
+ "sockets": 0,
+ "properties": {},
+ "grants_skill": null,
+ "implicits": [
+  {
+   "text": "+31 to Strength",
+   "stat_key": "stat_4080418644",
+   "values": [
+    31
+   ],
+   "ranges": [],
+   "tier": null,
+   "affix": null,
+   "affix_name": null,
+   "fractured": false,
+   "desecrated": false,
+   "crafted": false
+  }
+ ],
+ "enchants": [],
+ "runes": [],
+ "explicits": [
+  {
+   "text": "+52 to maximum Life",
+   "stat_key": "stat_3299347043",
+   "values": [
+    52
+   ],
+   "ranges": [],
+   "tier": null,
+   "affix": null,
+   "affix_name": null,
+   "fractured": false,
+   "desecrated": false,
+   "crafted": false
+  },
+  {
+   "text": "+23% to Lightning Resistance",
+   "stat_key": "stat_1671376347",
+   "values": [
+    23
+   ],
+   "ranges": [],
+   "tier": null,
+   "affix": null,
+   "affix_name": null,
+   "fractured": false,
+   "desecrated": false,
+   "crafted": false
+  },
+  {
+   "text": "+34 to maximum Energy Shield",
+   "stat_key": "stat_3489782002",
+   "values": [
+    34
+   ],
+   "ranges": [],
+   "tier": null,
+   "affix": null,
+   "affix_name": null,
+   "fractured": false,
+   "desecrated": false,
+   "crafted": false
+  }
+ ],
+ "description": [],
+ "corrupted": false,
+ "unidentified": false,
+ "mirrored": false,
+ "fractured": false,
+ "advanced": false
+}

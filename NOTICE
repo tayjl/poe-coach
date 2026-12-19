@@ -1,15 +1,26 @@
 poe-coach
 Copyright (c) 2026 Tayler Luke, MIT licence (see LICENSE).
 
-Third-party software
+Third-party software and data
 - Path of Building Community (PoE2), MIT licence.
   https://github.com/PathOfBuildingCommunity/PathOfBuilding-PoE2
-  poe-coach does not bundle it. It downloads a pinned copy at runtime, together
-  with LuaJIT (MIT licence), as recorded in docs/adr/0001-pob-engine.md.
+  Copyright (c) 2016 David Gowor
+  The engine itself is not bundled: poe-coach downloads a pinned copy at runtime,
+  together with LuaJIT (MIT licence), as recorded in docs/adr/0001-pob-engine.md.
   Each keeps its own licence.
   PoB bundles base64.lua (LGPL 2.0) and lua-utf8 (MIT, starwing); both are
   downloaded unmodified at runtime and keep their own licence in the engine's
   LICENSE.md.
+  The one exception is data: src/poecoach/data/mods.json is derived from the PoB2
+  v0.26.0 Data files (mod and base-type tables) by scripts/gen_mods.py, and is
+  distributed with poe-coach under PoB's MIT licence and copyright above.
+
+- Exiled Exchange 2, MIT licence.
+  https://github.com/Kvan7/Exiled-Exchange-2
+  Copyright (c) 2020 Alexander Drozdov
+  The item-text fixtures in tests/fixtures/items/ (01, 03, 07, 09, 13, 16, 20-25, 27, 28;
+  see tests/fixtures/items/SOURCES.md) are adapted from its parser tests, and the item
+  parser (src/poecoach/ingest/itemtext.py) draws on its parsing ideas.
 
 poe-coach is not affiliated with or endorsed by Grinding Gear Games.
 Path of Exile is a trademark of Grinding Gear Games.

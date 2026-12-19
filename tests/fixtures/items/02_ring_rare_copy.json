@@ -1,0 +1,97 @@
+{
+ "item_class": "Rings",
+ "rarity": "Rare",
+ "name": "Morbid Whorl",
+ "base": "Ruby Ring",
+ "slot": "ring",
+ "item_level": 39,
+ "quality": null,
+ "requirements": {
+  "level": 23
+ },
+ "sockets": 0,
+ "properties": {},
+ "grants_skill": null,
+ "implicits": [
+  {
+   "text": "+27% to Fire Resistance",
+   "stat_key": "stat_3372524247",
+   "values": [
+    27
+   ],
+   "ranges": [],
+   "tier": null,
+   "affix": null,
+   "affix_name": null,
+   "fractured": false,
+   "desecrated": false,
+   "crafted": false
+  }
+ ],
+ "enchants": [],
+ "runes": [],
+ "explicits": [
+  {
+   "text": "+33 to Accuracy Rating",
+   "stat_key": "stat_691932474",
+   "values": [
+    33
+   ],
+   "ranges": [],
+   "tier": null,
+   "affix": null,
+   "affix_name": null,
+   "fractured": false,
+   "desecrated": false,
+   "crafted": false
+  },
+  {
+   "text": "+35 to Evasion Rating",
+   "stat_key": "stat_2144192055",
+   "values": [
+    35
+   ],
+   "ranges": [],
+   "tier": null,
+   "affix": null,
+   "affix_name": null,
+   "fractured": false,
+   "desecrated": false,
+   "crafted": false
+  },
+  {
+   "text": "+13% to Lightning Resistance",
+   "stat_key": "stat_1671376347",
+   "values": [
+    13
+   ],
+   "ranges": [],
+   "tier": null,
+   "affix": null,
+   "affix_name": null,
+   "fractured": false,
+   "desecrated": false,
+   "crafted": false
+  },
+  {
+   "text": "38% increased Mana Regeneration Rate",
+   "stat_key": "stat_789117908",
+   "values": [
+    38
+   ],
+   "ranges": [],
+   "tier": null,
+   "affix": null,
+   "affix_name": null,
+   "fractured": false,
+   "desecrated": false,
+   "crafted": false
+  }
+ ],
+ "description": [],
+ "corrupted": false,
+ "unidentified": false,
+ "mirrored": false,
+ "fractured": false,
+ "advanced": false
+}

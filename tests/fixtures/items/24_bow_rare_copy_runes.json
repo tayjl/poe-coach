@@ -1,0 +1,105 @@
+{
+ "item_class": "Bows",
+ "rarity": "Rare",
+ "name": "Oblivion Branch",
+ "base": "Obliterator Bow",
+ "slot": "weapon",
+ "item_level": 80,
+ "quality": 20,
+ "requirements": {
+  "level": 78,
+  "dex": 163
+ },
+ "sockets": 3,
+ "properties": {
+  "Quality": "+20%",
+  "Physical Damage": "288-534",
+  "Fire Damage": "47-92",
+  "Critical Hit Chance": "8.45%",
+  "Attacks per Second": "1.27"
+ },
+ "grants_skill": null,
+ "implicits": [],
+ "enchants": [],
+ "runes": [
+  {
+   "text": "38% increased Physical Damage",
+   "stat_key": "stat_1509134228",
+   "values": [
+    38
+   ],
+   "ranges": [],
+   "tier": null,
+   "affix": null,
+   "affix_name": null,
+   "fractured": false,
+   "desecrated": false,
+   "crafted": false
+  },
+  {
+   "text": "+7% to Fire Resistance",
+   "stat_key": "stat_3372524247",
+   "values": [
+    7
+   ],
+   "ranges": [],
+   "tier": null,
+   "affix": null,
+   "affix_name": null,
+   "fractured": false,
+   "desecrated": false,
+   "crafted": false
+  }
+ ],
+ "explicits": [
+  {
+   "text": "Adds 47 to 92 Fire Damage",
+   "stat_key": "stat_709508406",
+   "values": [
+    47,
+    92
+   ],
+   "ranges": [],
+   "tier": null,
+   "affix": null,
+   "affix_name": null,
+   "fractured": false,
+   "desecrated": false,
+   "crafted": false
+  },
+  {
+   "text": "16% increased Attack Speed",
+   "stat_key": "stat_681332047",
+   "values": [
+    16
+   ],
+   "ranges": [],
+   "tier": null,
+   "affix": null,
+   "affix_name": null,
+   "fractured": false,
+   "desecrated": false,
+   "crafted": false
+  },
+  {
+   "text": "+57 to Accuracy Rating",
+   "stat_key": "stat_691932474",
+   "values": [
+    57
+   ],
+   "ranges": [],
+   "tier": null,
+   "affix": null,
+   "affix_name": null,
+   "fractured": false,
+   "desecrated": false,
+   "crafted": false
+  }
+ ],
+ "description": [],
+ "corrupted": false,
+ "unidentified": false,
+ "mirrored": false,
+ "fractured": false,
+ "advanced": false
+}

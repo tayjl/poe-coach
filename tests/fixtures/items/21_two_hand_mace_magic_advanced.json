@@ -1,0 +1,75 @@
+{
+ "item_class": "Two Hand Maces",
+ "rarity": "Magic",
+ "name": "Crackling Temple Maul of the Brute",
+ "base": "Temple Maul",
+ "slot": "weapon",
+ "item_level": 32,
+ "quality": null,
+ "requirements": {
+  "level": 28,
+  "str": 57
+ },
+ "sockets": 0,
+ "properties": {
+  "Physical Damage": "35-72",
+  "Lightning Damage": "1-50",
+  "Critical Hit Chance": "5.00%",
+  "Attacks per Second": "1.20"
+ },
+ "grants_skill": null,
+ "implicits": [],
+ "enchants": [],
+ "runes": [],
+ "explicits": [
+  {
+   "text": "Adds 1 to 50 Lightning Damage",
+   "stat_key": "stat_3336890334",
+   "values": [
+    1,
+    50
+   ],
+   "ranges": [
+    [
+     1,
+     4
+    ],
+    [
+     46,
+     66
+    ]
+   ],
+   "tier": 7,
+   "affix": "prefix",
+   "affix_name": "Crackling",
+   "fractured": false,
+   "desecrated": false,
+   "crafted": false
+  },
+  {
+   "text": "+8 to Strength",
+   "stat_key": "stat_4080418644",
+   "values": [
+    8
+   ],
+   "ranges": [
+    [
+     5,
+     8
+    ]
+   ],
+   "tier": 8,
+   "affix": "suffix",
+   "affix_name": "of the Brute",
+   "fractured": false,
+   "desecrated": false,
+   "crafted": false
+  }
+ ],
+ "description": [],
+ "corrupted": false,
+ "unidentified": false,
+ "mirrored": false,
+ "fractured": false,
+ "advanced": true
+}

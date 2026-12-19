@@ -1,0 +1,27 @@
+{
+ "item_class": "Boots",
+ "rarity": "Rare",
+ "name": "",
+ "base": "Dunerunner Sandals",
+ "slot": "boots",
+ "item_level": 68,
+ "quality": null,
+ "requirements": {
+  "int": 78
+ },
+ "sockets": 0,
+ "properties": {
+  "Energy Shield": "58"
+ },
+ "grants_skill": null,
+ "implicits": [],
+ "enchants": [],
+ "runes": [],
+ "explicits": [],
+ "description": [],
+ "corrupted": false,
+ "unidentified": true,
+ "mirrored": false,
+ "fractured": false,
+ "advanced": false
+}

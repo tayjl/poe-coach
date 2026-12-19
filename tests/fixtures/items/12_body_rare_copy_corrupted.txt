@@ -1,0 +1,16 @@
+Item Class: Body Armours
+Rarity: Rare
+Doom Shroud
+Sleek Jacket
+--------
+Evasion Rating: 280 (augmented)
+--------
+Requires: Level 60, 88 Dex
+--------
+Item Level: 75
+--------
++75 to maximum Life
++14% to Cold Resistance
++30% to Fire Resistance
+--------
+Corrupted

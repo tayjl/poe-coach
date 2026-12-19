@@ -1,0 +1,168 @@
+{
+ "item_class": "Amulets",
+ "rarity": "Rare",
+ "name": "Brood Locket",
+ "base": "Gold Amulet",
+ "slot": "amulet",
+ "item_level": 81,
+ "quality": null,
+ "requirements": {
+  "level": 60
+ },
+ "sockets": 0,
+ "properties": {},
+ "grants_skill": null,
+ "implicits": [
+  {
+   "text": "18% increased Rarity of Items found",
+   "stat_key": "stat_3917489142",
+   "values": [
+    18
+   ],
+   "ranges": [
+    [
+     12,
+     20
+    ]
+   ],
+   "tier": null,
+   "affix": "implicit",
+   "affix_name": null,
+   "fractured": false,
+   "desecrated": false,
+   "crafted": false
+  }
+ ],
+ "enchants": [
+  {
+   "text": "Allocates Cooked",
+   "stat_key": "allocates",
+   "values": [],
+   "ranges": [],
+   "tier": null,
+   "affix": null,
+   "affix_name": null,
+   "fractured": false,
+   "desecrated": false,
+   "crafted": false
+  }
+ ],
+ "runes": [],
+ "explicits": [
+  {
+   "text": "+30 to Spirit",
+   "stat_key": "stat_3981240776",
+   "values": [
+    30
+   ],
+   "ranges": [
+    [
+     30,
+     33
+    ]
+   ],
+   "tier": 5,
+   "affix": "prefix",
+   "affix_name": "Lady's",
+   "fractured": false,
+   "desecrated": false,
+   "crafted": false
+  },
+  {
+   "text": "+90 to maximum Mana",
+   "stat_key": "stat_1050105434",
+   "values": [
+    90
+   ],
+   "ranges": [
+    [
+     90,
+     104
+    ]
+   ],
+   "tier": 6,
+   "affix": "prefix",
+   "affix_name": "Gentian",
+   "fractured": false,
+   "desecrated": false,
+   "crafted": false
+  },
+  {
+   "text": "29% increased Spell Damage",
+   "stat_key": "stat_2974417149",
+   "values": [
+    29
+   ],
+   "ranges": [
+    [
+     27,
+     30
+    ]
+   ],
+   "tier": 1,
+   "affix": "prefix",
+   "affix_name": "Incanter's",
+   "fractured": false,
+   "desecrated": false,
+   "crafted": false
+  },
+  {
+   "text": "+37% to Cold Resistance",
+   "stat_key": "stat_4220027924",
+   "values": [
+    37
+   ],
+   "ranges": [
+    [
+     36,
+     40
+    ]
+   ],
+   "tier": 2,
+   "affix": "suffix",
+   "affix_name": "of the Ice",
+   "fractured": true,
+   "desecrated": false,
+   "crafted": false
+  },
+  {
+   "text": "+3 to Level of all Spell Skills",
+   "stat_key": "stat_124131830",
+   "values": [
+    3
+   ],
+   "ranges": [],
+   "tier": 1,
+   "affix": "suffix",
+   "affix_name": "of the Sorcerer",
+   "fractured": false,
+   "desecrated": false,
+   "crafted": false
+  },
+  {
+   "text": "+17% to Fire and Chaos Resistances",
+   "stat_key": "stat_378817135",
+   "values": [
+    17
+   ],
+   "ranges": [
+    [
+     13,
+     17
+    ]
+   ],
+   "tier": 1,
+   "affix": "suffix",
+   "affix_name": "of Amanamu",
+   "fractured": false,
+   "desecrated": true,
+   "crafted": false
+  }
+ ],
+ "description": [],
+ "corrupted": false,
+ "unidentified": false,
+ "mirrored": false,
+ "fractured": true,
+ "advanced": true
+}

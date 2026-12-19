@@ -1,0 +1,98 @@
+{
+ "item_class": "Helmets",
+ "rarity": "Rare",
+ "name": "Gloom Visage",
+ "base": "Divine Crown",
+ "slot": "helmet",
+ "item_level": 81,
+ "quality": null,
+ "requirements": {
+  "level": 75,
+  "str": 67,
+  "int": 67
+ },
+ "sockets": 2,
+ "properties": {
+  "Armour": "190",
+  "Energy Shield": "66"
+ },
+ "grants_skill": null,
+ "implicits": [],
+ "enchants": [],
+ "runes": [
+  {
+   "text": "+10% to Fire Resistance",
+   "stat_key": "stat_3372524247",
+   "values": [
+    10
+   ],
+   "ranges": [],
+   "tier": null,
+   "affix": null,
+   "affix_name": null,
+   "fractured": false,
+   "desecrated": false,
+   "crafted": false
+  },
+  {
+   "text": "+10% to Cold Resistance",
+   "stat_key": "stat_4220027924",
+   "values": [
+    10
+   ],
+   "ranges": [],
+   "tier": null,
+   "affix": null,
+   "affix_name": null,
+   "fractured": false,
+   "desecrated": false,
+   "crafted": false
+  }
+ ],
+ "explicits": [
+  {
+   "text": "+95 to maximum Life",
+   "stat_key": "stat_3299347043",
+   "values": [
+    95
+   ],
+   "ranges": [
+    [
+     90,
+     99
+    ]
+   ],
+   "tier": 3,
+   "affix": "prefix",
+   "affix_name": "Healthy",
+   "fractured": false,
+   "desecrated": false,
+   "crafted": false
+  },
+  {
+   "text": "+27% to Lightning Resistance",
+   "stat_key": "stat_1671376347",
+   "values": [
+    27
+   ],
+   "ranges": [
+    [
+     26,
+     30
+    ]
+   ],
+   "tier": 4,
+   "affix": "suffix",
+   "affix_name": "of the Whelpling",
+   "fractured": false,
+   "desecrated": false,
+   "crafted": false
+  }
+ ],
+ "description": [],
+ "corrupted": true,
+ "unidentified": false,
+ "mirrored": false,
+ "fractured": false,
+ "advanced": true
+}

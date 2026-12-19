@@ -1,0 +1,115 @@
+# Area id prefix -> act, from `Generating level N area "<id>"` in Client.txt.
+# The longest matching prefix wins. `act` is only set for campaign areas.
+# kind: campaign | cruel | hideout | endgame | league
+# Entries marked "verified" were seen in a real 1.0 Client.txt (Acts 1-4 areas, 2026-12).
+# Entries marked "unverified" come from web notes (poe2way / poe2-mapstat) and need a real log.
+
+[[area]] # verified: G1_1 .. G1_15, G1_town (Clearfell Encampment)
+prefix = "G1_"
+act = 1
+kind = "campaign"
+name = "Act 1"
+
+[[area]] # verified: G2_1 .. G2_13, G2_town (The Ardura Caravan)
+prefix = "G2_"
+act = 2
+kind = "campaign"
+name = "Act 2"
+
+[[area]] # verified: G3_1 .. G3_17, G3_town (Ziggurat Encampment)
+prefix = "G3_"
+act = 3
+kind = "campaign"
+name = "Act 3"
+
+[[area]] # verified: G4_3_1, G4_3_2, G4_town (Kingsmarch)
+prefix = "G4_"
+act = 4
+kind = "campaign"
+name = "Act 4"
+
+[[area]] # unverified: Act 5 (Oriath, town The Hideaway); id scheme inferred from G1-G4 and poe2-mapstat "G5\G5_1"
+prefix = "G5_"
+act = 5
+kind = "campaign"
+name = "Act 5"
+
+[[area]] # unverified: Act 6 (town All That Remains); same inference as G5
+prefix = "G6_"
+act = 6
+kind = "campaign"
+name = "Act 6"
+
+# unverified: "C_G1_2 -> C_G1" is mentioned by poe2-mapstat; assumed to be the cruel replay of act n.
+[[area]]
+prefix = "C_G1_"
+act = 1
+kind = "cruel"
+name = "Cruel Act 1"
+
+[[area]]
+prefix = "C_G2_"
+act = 2
+kind = "cruel"
+name = "Cruel Act 2"
+
+[[area]]
+prefix = "C_G3_"
+act = 3
+kind = "cruel"
+name = "Cruel Act 3"
+
+[[area]]
+prefix = "C_G4_"
+act = 4
+kind = "cruel"
+name = "Cruel Act 4"
+
+[[area]]
+prefix = "C_G5_"
+act = 5
+kind = "cruel"
+name = "Cruel Act 5"
+
+[[area]]
+prefix = "C_G6_"
+act = 6
+kind = "cruel"
+name = "Cruel Act 6"
+
+# Non-campaign areas. verified: all prefixes below appear in a real log.
+[[area]]
+prefix = "Hideout"
+kind = "hideout"
+name = "Hideout"
+
+[[area]]
+prefix = "MapHideout"
+kind = "hideout"
+name = "Hideout"
+
+[[area]]
+prefix = "Map"
+kind = "endgame"
+name = "Endgame map" # unverified: MapAugury etc. come from poe2-mapstat; no Map* id in the sample log
+
+[[area]]
+prefix = "Sanctum_"
+kind = "endgame"
+name = "Trial of the Sekhemas"
+
+[[area]]
+prefix = "Abyss_"
+kind = "endgame"
+name = "Abyss"
+
+[[area]]
+prefix = "Incursion"
+kind = "endgame"
+name = "Incursion"
+
+# League battle areas (Conquerors of Wraeclast) that appear while levelling; no act of their own.
+[[area]]
+prefix = "Conquerors_"
+kind = "league"
+name = "Conquerors of Wraeclast"

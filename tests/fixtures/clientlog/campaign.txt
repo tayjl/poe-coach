@@ -1,0 +1,21 @@
+2026/01/01 10:00:00 1000 2caa05ff [DEBUG Client 111] Generating level 1 area "G1_1" with seed 11
+2026/01/01 10:00:00 1010 f0c29e1e [INFO Client 111] Tile hash: 1
+2026/01/01 10:00:00 1020 775ae813 [INFO Client 111] [SCENE] Set Source [(null)]
+2026/01/01 10:00:00 1021 775ae813 [INFO Client 111] [SCENE] Set Source [The Riverbank]
+2026/01/01 10:00:05 2000 4cba6a97 [INFO Client 111] [LOADING SCREEN] (The Riverbank) Duration = 1.2 seconds
+2026/01/01 10:05:00 3000 3ef23181 [INFO Client 111] : TestLich (Witch) is now level 2
+2026/01/01 10:05:01 3100 f4ab5b1d [INFO Client 111] Successfully allocated passive skill id: melee17, name: Melee Damage
+2026/01/01 10:05:02 3200 3ef23181 [INFO Client 111] : You have received 2 Passive Skill Points.
+2026/01/01 10:05:02 3201 3ef23181 [INFO Client 111] : You have received 2 Weapon Set Passive Skill Points.
+2026/01/01 10:06:00 4000 3ef23181 [INFO Client 111] : OtherPlayer (Mercenary) is now level 9
+2026/01/01 10:06:30 4100 3ef23181 [INFO Client 111] : OtherPlayer has been slain.
+2026/01/01 10:07:00 5000 3ef23181 [INFO Client 111] #SomeChatter: TestLich has been slain.
+2026/01/01 10:07:10 5100 3ef23181 [INFO Client 111] : TestLich has been slain.
+2026/01/01 10:30:00 6000 2caa05ff [DEBUG Client 111] Generating level 21 area "G2_4_1" with seed 22
+2026/01/01 10:30:00 6010 775ae813 [INFO Client 111] [SCENE] Set Source [(null)]
+2026/01/01 10:30:00 6011 775ae813 [INFO Client 111] [SCENE] Set Source [Keth]
+2026/01/01 10:40:00 7000 3ef23181 [INFO Client 111] : TestLich (Lich) is now level 21
+2026/01/01 10:50:00 8000 2caa05ff [DEBUG Client 111] Generating level 15 area "G1_town" with seed 1
+2026/01/01 10:50:00 8001 775ae813 [INFO Client 111] [SCENE] Set Source [Clearfell Encampment]
+2026/01/01 10:51:00 8100 2caa05ff [DEBUG Client 111] Generating level 65 area "HideoutShoreline" with seed 5
+2026/01/01 10:51:00 8101 775ae813 [INFO Client 111] [SCENE] Set Source [Shoreline Hideout]

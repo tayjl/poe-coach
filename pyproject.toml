@@ -9,13 +9,18 @@ authors = [
     { name = "Tayler Luke" }
 ]
 requires-python = ">=3.11"
-dependencies = []
+dependencies = [
+    "pyside6>=6.12.1",
+]
 
 [project.urls]
 Repository = "https://github.com/tayjl/poe-coach"
 
 [project.scripts]
 poecoach = "poecoach.cli.main:main"
+
+[project.gui-scripts]
+poecoach-app = "poecoach.ui.app:main"
 
 [build-system]
 requires = ["uv_build>=0.12.9,<0.13.0"]
@@ -24,6 +29,7 @@ build-backend = "uv_build"
 [dependency-groups]
 dev = [
     "pytest>=9.2.0",
+    "pytest-qt>=4.5.0",
     "ruff>=0.17.8",
 ]
 

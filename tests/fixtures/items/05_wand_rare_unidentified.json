@@ -1,0 +1,25 @@
+{
+ "item_class": "Wands",
+ "rarity": "Rare",
+ "name": "",
+ "base": "Volatile Wand",
+ "slot": "weapon",
+ "item_level": 69,
+ "quality": null,
+ "requirements": {
+  "int": 113
+ },
+ "sockets": 0,
+ "properties": {},
+ "grants_skill": "Level 15 Volatile Dead",
+ "implicits": [],
+ "enchants": [],
+ "runes": [],
+ "explicits": [],
+ "description": [],
+ "corrupted": false,
+ "unidentified": true,
+ "mirrored": false,
+ "fractured": false,
+ "advanced": false
+}

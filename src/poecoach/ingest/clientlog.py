@@ -1,0 +1,205 @@
+"""Incremental Client.txt tailer. Read-only; emits typed events for the lines we understand.
+
+Real line shapes (PoE2 1.0, English client):
+  2026/12/15 21:29:11 14653062 3ef23181 [INFO Client 3788] : Name (Class) is now level 2
+  ... [INFO Client 3788] : Name has been slain.
+  ... [DEBUG Client 3788] Generating level 15 area "G1_town" with seed 1
+  ... [INFO Client 3788] [SCENE] Set Source [Clearfell Encampment]     (also "(null)"/"(unknown)")
+  ... [INFO Client 3788] Successfully allocated passive skill id: melee17, name: Melee Damage
+  ... [INFO Client 3788] : You have received 2 Passive Skill Points.
+  ... [INFO Client 3788] : You have received 2 Weapon Set Passive Skill Points.
+System messages start with ": "; chat lines start with a channel sigil (# $ & @) and never match.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import os
+import re
+import sys
+import tomllib
+from collections.abc import Iterable
+from dataclasses import dataclass
+from datetime import datetime
+from functools import lru_cache
+from importlib.resources import files
+from pathlib import Path
+
+_PREFIX = r"^(?P<ts>\d{4}/\d\d/\d\d \d\d:\d\d:\d\d) \d+ [0-9a-f]+ \[(?P<lvl>[A-Z]+) Client \d+\] "
+_LINE = re.compile(_PREFIX + r"(?P<msg>.*)$")
+_LEVEL = re.compile(r"^: (?P<name>\S+) \((?P<cls>[^)]+)\) is now level (?P<level>\d+)\s*$")
+_DEATH = re.compile(r"^: (?P<name>\S+) has been slain\.\s*$")
+_GEN = re.compile(r'^Generating level (?P<level>\d+) area "(?P<area>[^"]+)"')
+_SCENE = re.compile(r"^\[SCENE\] Set Source \[(?P<name>[^\]]*)\]")
+_ALLOC = re.compile(r"^Successfully allocated passive skill id: (?P<id>[^,]+), name: (?P<name>.*)$")
+_POINTS = re.compile(r"^: You have received (?P<n>\d+) (?P<ws>Weapon Set )?Passive Skill Points?\.")
+_NO_SCENE = {"(null)", "(unknown)", ""}
+
+
+@dataclass(frozen=True)
+class LevelEvent:
+    ts: datetime
+    character: str
+    char_class: str
+    level: int
+
+
+@dataclass(frozen=True)
+class DeathEvent:
+    ts: datetime
+    character: str
+
+
+@dataclass(frozen=True)
+class ZoneEvent:
+    ts: datetime
+    area_id: str
+    area_level: int
+    zone_name: str | None
+    act: int | None
+    kind: str | None  # campaign | cruel | hideout | endgame | league | None (id not in zones.toml)
+
+
+@dataclass(frozen=True)
+class PassiveAllocEvent:
+    ts: datetime
+    passive_id: str
+    name: str
+
+
+@dataclass(frozen=True)
+class PointsGrantedEvent:
+    ts: datetime
+    points: int
+    weapon_set: bool
+
+
+Event = LevelEvent | DeathEvent | ZoneEvent | PassiveAllocEvent | PointsGrantedEvent
+
+
+@lru_cache(maxsize=1)
+def _area_table() -> tuple[dict, ...]:
+    raw = files("poecoach").joinpath("guide", "data", "zones.toml").read_text(encoding="utf-8")
+    areas = tomllib.loads(raw)["area"]
+    return tuple(sorted(areas, key=lambda a: len(a["prefix"]), reverse=True))
+
+
+def lookup_area(area_id: str) -> dict | None:
+    """The zones.toml entry with the longest prefix matching `area_id`."""
+    return next((a for a in _area_table() if area_id.startswith(a["prefix"])), None)
+
+
+class Tailer:
+    """Poll Client.txt for new complete lines.
+
+    own_characters: names from Config.ini `active_builds`. Level-ups and deaths are only emitted
+    for these. If empty, level-ups (any character) and zones are still emitted, but NO deaths:
+    a "has been slain" line carries no class, so a party member's death cannot be told from ours.
+
+    file_gen identifies the current incarnation of the file (hash of its first line plus the
+    creation time on Windows). It changes when the log is truncated or replaced, so
+    (file_gen, offset) stays unique across rotations. Pass the stored value to resume.
+    """
+
+    def __init__(
+        self,
+        path: Path,
+        offset: int = 0,
+        own_characters: Iterable[str] = (),
+        file_gen: str | None = None,
+    ) -> None:
+        self.path = Path(path)
+        self.offset = offset
+        self.own_characters = set(own_characters)
+        self.active_character: str | None = None
+        self.file_gen = file_gen
+        # Byte offset of the line that produced each event of the last poll(), parallel to its
+        # result; with file_gen it is a stable key for storing events without duplicates.
+        self.event_offsets: list[int] = []
+        self._pending_zone: tuple[datetime, str, int] | None = None
+
+    def _current_gen(self, st: os.stat_result) -> str:
+        with self.path.open("rb") as f:
+            head = f.read(4096).split(b"\n", 1)[0]
+        birth = st.st_ctime_ns if sys.platform == "win32" else getattr(st, "st_birthtime", 0)
+        return hashlib.sha1(head + str(birth).encode()).hexdigest()
+
+    def poll(self) -> list[Event]:
+        self.event_offsets = []
+        try:
+            st = self.path.stat()
+            size = st.st_size
+            gen = self._current_gen(st) if size else self.file_gen
+            if size < self.offset or (self.file_gen and gen != self.file_gen):  # rotated
+                self.offset = 0
+                self._pending_zone = None
+            self.file_gen = gen
+            if size == self.offset:
+                return []
+            with self.path.open("rb") as f:
+                f.seek(self.offset)
+                data = f.read(size - self.offset)
+        except OSError:
+            return []
+        end = data.rfind(b"\n")
+        if end < 0:  # only a partial line so far
+            return []
+        pos = self.offset
+        self.offset += end + 1
+        events: list[Event] = []
+        for raw in data[:end].split(b"\n"):
+            found = self._parse(raw.decode("utf-8", errors="replace").rstrip("\r"))
+            events.extend(found)
+            self.event_offsets.extend([pos] * len(found))
+            pos += len(raw) + 1
+        return events
+
+    def _flush_zone(self, zone_name: str | None) -> list[Event]:
+        if self._pending_zone is None:
+            return []
+        ts, area_id, level = self._pending_zone
+        self._pending_zone = None
+        info = lookup_area(area_id)
+        return [
+            ZoneEvent(
+                ts,
+                area_id,
+                level,
+                zone_name,
+                info.get("act") if info else None,
+                info["kind"] if info else None,
+            )
+        ]
+
+    def _parse(self, line: str) -> list[Event]:
+        m = _LINE.match(line)
+        if not m:
+            return []
+        try:
+            ts = datetime.strptime(m["ts"], "%Y/%m/%d %H:%M:%S")
+        except ValueError:
+            return []
+        msg = m["msg"]
+
+        if g := _GEN.match(msg):
+            out = self._flush_zone(None)  # previous area never got a scene name
+            self._pending_zone = (ts, g["area"], int(g["level"]))
+            return out
+        if s := _SCENE.match(msg):
+            name = s["name"].strip()
+            return [] if name in _NO_SCENE else self._flush_zone(name)
+        if lv := _LEVEL.match(msg):
+            name = lv["name"]
+            if self.own_characters and name not in self.own_characters:
+                return []
+            self.active_character = name
+            return [LevelEvent(ts, name, lv["cls"], int(lv["level"]))]
+        if d := _DEATH.match(msg):
+            if d["name"] not in self.own_characters:  # also true with no roster: see class doc
+                return []
+            return [DeathEvent(ts, d["name"])]
+        if a := _ALLOC.match(msg):
+            return [PassiveAllocEvent(ts, a["id"].strip(), a["name"].strip())]
+        if p := _POINTS.match(msg):
+            return [PointsGrantedEvent(ts, int(p["n"]), bool(p["ws"]))]
+        return []

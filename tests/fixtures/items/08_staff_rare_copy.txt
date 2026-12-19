@@ -1,0 +1,20 @@
+Item Class: Staves
+Rarity: Rare
+Havoc Spire
+Ashen Staff
+--------
+Quality: +20% (augmented)
+Physical Damage: 12-25 (augmented)
+Critical Hit Chance: 7.00%
+Attacks per Second: 1.40
+--------
+Requires: Level 45, 77 Int
+--------
+Sockets: S S
+--------
+Item Level: 58
+--------
+Gain 12 Mana per enemy killed
++31 to maximum Mana
+24% increased Cast Speed
++23% to Chaos Resistance
