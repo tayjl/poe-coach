@@ -1,0 +1,15 @@
+poe-coach
+Copyright (c) 2026 Tayler Luke, MIT licence (see LICENSE).
+
+Third-party software
+- Path of Building Community (PoE2), MIT licence.
+  https://github.com/PathOfBuildingCommunity/PathOfBuilding-PoE2
+  poe-coach does not bundle it. It downloads a pinned copy at runtime, together
+  with LuaJIT (MIT licence), as recorded in docs/adr/0001-pob-engine.md.
+  Each keeps its own licence.
+  PoB bundles base64.lua (LGPL 2.0) and lua-utf8 (MIT, starwing); both are
+  downloaded unmodified at runtime and keep their own licence in the engine's
+  LICENSE.md.
+
+poe-coach is not affiliated with or endorsed by Grinding Gear Games.
+Path of Exile is a trademark of Grinding Gear Games.

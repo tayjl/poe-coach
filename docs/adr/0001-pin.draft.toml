@@ -1,0 +1,33 @@
+# Draft pin data from spike 0.2 (see 0001-pob-engine.md). Step 2.1 turns this into src/poecoach/engine/pin.toml.
+[engine]
+name = "Path of Building Community (PoE2)"
+tag = "v0.26.0"
+commit = "3d6df1a6600976d50131baa5698e606f31e51db5"
+asset = "PathOfBuildingCommunity-PoE2-Portable.zip"
+url = "https://github.com/PathOfBuildingCommunity/PathOfBuilding-PoE2/releases/download/v0.26.0/PathOfBuildingCommunity-PoE2-Portable.zip"
+sha256 = "4dfb354faa4be433d7de7b48478b406c591117d24daab57d10a6db9d0ff96358"
+size = 421640197
+licence = "MIT"
+licence_file = "LICENSE.md"
+
+[runtime]
+# ctypes on the lua51.dll (LuaJIT 2.1, MIT) that ships inside the engine asset: no separate download.
+choice = "ctypes-lua51"
+dll = "lua51.dll"
+dll_sha256 = "b11ad41b03d7aabe379fc38c1a490cfc53d7ab7d4d99c5bfadbbb27c09883e29"
+native_modules = ["lua-utf8.dll"]
+lua_utf8_sha256 = "5f731810915f3ee060ea9de81d128da59130c5b48f2924dbb311ac66607319a3"
+
+# Not in the release asset; taken from the same tag's src/ and kept in the repo.
+[extra_files]
+"_SimpleGraphic.def.lua" = "2466cf30b4ebd7633a499374aacba812dc8093c679c6158e47fa8e023e5957fe"
+
+[extract]
+# Allow-list; everything else in the zip is skipped (92 MB on disk instead of 475 MB).
+include = [
+  "Launch.lua", "manifest.xml", "GameVersions.lua", "UpdateCheck.lua", "LICENSE.md",
+  "Modules/", "Classes/", "Data/", "lua/",
+  "TreeData/1_0/", "TreeData/legion/",
+  "lua51.dll", "lua-utf8.dll",
+]
+extracted_bytes_approx = 96000000
