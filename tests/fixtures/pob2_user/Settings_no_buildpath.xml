@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<PathOfBuilding2>
+	<Misc betaTest="false" buildSortMode="NAME" colorHighlight="^xFF0000" colorNegative="^xDD0022" colorPositive="^x33FF77" connectionProtocol="nil" decimalSeparator="." defaultCharLevel="1" defaultGemQuality="0" defaultItemAffixQuality="0.5" defaultItemQuality="20" disableDevAutoSave="false" disableScrollControlInteraction="false" dpiScaleOverridePercent="0" edgeSearchHighlight="true" invertSliderScrollDirection="false" migrateAugments="true" nodePowerTheme="RED/BLUE" notSupportedModTooltips="true" showAllItemAffixes="true" showAnimations="true" showFlavourText="true" showThousandsSeparators="true" showTitlebarName="true" showWarnings="true" slotOnlyTooltips="true" thousandsSeparator=","/>
+</PathOfBuilding2>

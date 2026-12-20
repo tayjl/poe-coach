@@ -24,3 +24,8 @@ Build XMLs (PoB2 `<PathOfBuilding2>`) for `tests/calc`. The worker needs the man
 - Its saved PlayerStats match the GUI screenshot (Life 693, ES 778, Mana 547, Spirit 100,
   TotalEHP 1306.9, TotalDotDPS 1846.1, Str/Dex/Int 19/24/165). Soul Extraction has `showAverage`, so
   CombinedDPS is 0 by design; the worker's `dps` is TotalDotDPS for it.
+
+## guide_two_sets.xml
+- DERIVED, replace with a real guide export. No real multi-ItemSet PoB2 guide was available (checked the
+  fixtures above and the user's PoB2 Builds folder). It is jane_lich.xml with its ItemSet duplicated as
+  "Act 1-3" (id 1, Weapon 1 emptied) and "Endgame" (id 2, full). Used by `tests/guide/test_pobguide.py`.

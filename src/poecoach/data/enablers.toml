@@ -1,0 +1,18 @@
+# Hand-maintained corrections to the generated enabler flag (data/uniques.json).
+# The generator marks a unique as an enabler when it grants a skill or a keystone;
+# these two tables cover what mod text alone can't tell.
+#   [add]    name = "why it changes the build even without a granted skill/keystone"
+#   [remove] name = "why a granted skill/keystone does not make it build-defining"
+# Keys are unique names exactly as in uniques.json; one line of reason each.
+
+# Skills that come with a weapon or shield class, not with a build choice: a unique that only
+# grants one of these (Raise Shield on shields, Parry on some swords, Spear Throw on spears)
+# is not an enabler. Any other granted skill still is.
+weapon_skills = ["Raise Shield", "Parry", "Spear Throw"]
+
+[add]
+"Blackflame" = "Ignite you inflict deals Chaos instead of Fire Damage: rewrites the damage type"
+"Immaculate Adherence" = "Cannot have Energy Shield; converts maximum ES to Divinity: replaces the defence layer"
+"Original Sin" = "100% of Elemental Damage Converted to Chaos Damage: build must be chaos-based"
+
+[remove]

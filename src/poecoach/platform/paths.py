@@ -7,6 +7,7 @@ import re
 import sys
 from collections.abc import Iterable
 from pathlib import Path
+from xml.etree import ElementTree
 
 POE2_STEAM_APP_ID = "2694490"
 _DEFAULT_INSTALLDIR = "Path of Exile 2"
@@ -123,3 +124,45 @@ def buildplanner_dir(poe2_docs: Path | None = None) -> Path | None:
     d = poe2_docs if poe2_docs is not None else poe2_docs_dir()
     b = d / "BuildPlanner" if d else None
     return b if b is not None and b.is_dir() else None
+
+
+def _settings_build_path(settings: Path) -> Path | None:
+    """`<Misc buildPath>` of PoB2 Settings.xml (Main.lua:609) if set and an existing folder."""
+    try:
+        misc = ElementTree.parse(settings).getroot().find("Misc")
+    except (OSError, ElementTree.ParseError):
+        return None
+    value = misc.get("buildPath") if misc is not None else None
+    if not value:
+        return None
+    try:
+        p = Path(value)
+        return p if p.is_dir() else None
+    except (OSError, ValueError):
+        return None
+
+
+def pob2_builds_dir(override: Path | None = None, documents: Path | None = None) -> Path | None:
+    """Where PoB2 saves builds: override, Settings.xml buildPath, <Documents>/.../Builds, portable.
+
+    PoB2 source: Modules/Main.lua:87-91 (userPath), :609 (buildPath), :884 (defaultBuildPath).
+    """
+    try:
+        if override is not None and override.is_dir():
+            return override
+        docs = documents if documents is not None else documents_dir()
+        if docs is not None:
+            user = docs / "Path of Building (PoE2)"
+            custom = _settings_build_path(user / "Settings.xml")
+            if custom is not None:
+                return custom
+            if (user / "Builds").is_dir():
+                return user / "Builds"
+        appdata = os.environ.get("APPDATA")
+        if appdata:
+            portable = Path(appdata) / "Path of Building Community (PoE2)" / "Builds"
+            if portable.is_dir():
+                return portable
+    except (OSError, ValueError):
+        return None
+    return None

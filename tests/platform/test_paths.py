@@ -5,6 +5,7 @@ from poecoach.platform.paths import (
     config_ini_path,
     documents_dir,
     find_client_log,
+    pob2_builds_dir,
     poe2_docs_dir,
 )
 
@@ -80,3 +81,75 @@ def test_docs_paths_missing_return_none(tmp_path):
 def test_documents_dir_never_raises():
     result = documents_dir()
     assert result is None or result.is_dir()
+
+
+FIXDIR = Path(__file__).parent.parent / "fixtures" / "pob2_user"
+
+
+def _pob_user(docs: Path, fixture: str, build_path: Path | None = None) -> Path:
+    user = docs / "Path of Building (PoE2)"
+    user.mkdir(parents=True)
+    text = (FIXDIR / fixture).read_text(encoding="utf-8")
+    if build_path is not None:
+        text = text.replace("{BUILD_PATH}", str(build_path))
+    (user / "Settings.xml").write_text(text, encoding="utf-8")
+    return user
+
+
+def test_pob2_builds_override_wins(tmp_path):
+    mine, docs = tmp_path / "mine", tmp_path / "docs"
+    mine.mkdir()
+    custom = tmp_path / "custom"
+    custom.mkdir()
+    _pob_user(docs, "Settings_buildpath.xml", custom)
+    assert pob2_builds_dir(mine, documents=docs) == mine
+
+
+def test_pob2_builds_missing_override_falls_through(tmp_path, monkeypatch):
+    monkeypatch.delenv("APPDATA", raising=False)
+    docs = tmp_path / "docs"
+    (docs / "Path of Building (PoE2)" / "Builds").mkdir(parents=True)
+    assert pob2_builds_dir(tmp_path / "gone", documents=docs) == (
+        docs / "Path of Building (PoE2)" / "Builds"
+    )
+
+
+def test_pob2_builds_settings_buildpath_honoured(tmp_path):
+    docs, custom = tmp_path / "docs", tmp_path / "my builds"
+    custom.mkdir()
+    user = _pob_user(docs, "Settings_buildpath.xml", custom)
+    (user / "Builds").mkdir()
+    assert pob2_builds_dir(documents=docs) == custom
+
+
+def test_pob2_builds_settings_buildpath_missing_folder_uses_default(tmp_path, monkeypatch):
+    monkeypatch.delenv("APPDATA", raising=False)
+    docs = tmp_path / "docs"
+    user = _pob_user(docs, "Settings_buildpath.xml", tmp_path / "deleted")
+    (user / "Builds").mkdir()
+    assert pob2_builds_dir(documents=docs) == user / "Builds"
+
+
+def test_pob2_builds_settings_without_buildpath_uses_default(tmp_path):
+    docs = tmp_path / "docs"
+    user = _pob_user(docs, "Settings_no_buildpath.xml")
+    (user / "Builds").mkdir()
+    assert pob2_builds_dir(documents=docs) == user / "Builds"
+
+
+def test_pob2_builds_bad_settings_file_is_ignored(tmp_path):
+    docs = tmp_path / "docs"
+    user = docs / "Path of Building (PoE2)"
+    (user / "Builds").mkdir(parents=True)
+    (user / "Settings.xml").write_text("<oops", encoding="utf-8")
+    assert pob2_builds_dir(documents=docs) == user / "Builds"
+
+
+def test_pob2_builds_portable_then_none(tmp_path, monkeypatch):
+    docs, appdata = tmp_path / "docs", tmp_path / "appdata"
+    docs.mkdir()
+    monkeypatch.setenv("APPDATA", str(appdata))
+    assert pob2_builds_dir(documents=docs) is None
+    portable = appdata / "Path of Building Community (PoE2)" / "Builds"
+    portable.mkdir(parents=True)
+    assert pob2_builds_dir(documents=docs) == portable

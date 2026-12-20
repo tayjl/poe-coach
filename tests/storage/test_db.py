@@ -20,16 +20,16 @@ def conn(tmp_path):
     c.close()
 
 
-def test_empty_db_migrates_to_v1(conn):
+def test_empty_db_migrates_to_latest(conn):
     assert db.current_version(conn) == 0
-    assert db.migrate(conn) == 1
-    assert conn.execute("SELECT version FROM schema_version").fetchall()[0][0] == 1
+    assert db.migrate(conn) == 2
+    assert [r[0] for r in conn.execute("SELECT version FROM schema_version ORDER BY 1")] == [1, 2]
 
 
 def test_migrate_is_idempotent(conn):
     db.migrate(conn)
-    assert db.migrate(conn) == 1
-    assert conn.execute("SELECT COUNT(*) FROM schema_version").fetchone()[0] == 1
+    assert db.migrate(conn) == 2
+    assert conn.execute("SELECT COUNT(*) FROM schema_version").fetchone()[0] == 2
 
 
 def test_pragmas(conn):
