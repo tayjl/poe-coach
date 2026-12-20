@@ -104,6 +104,34 @@ class FakeServices:
             time.sleep(self.check_delay_s)
         return self.checked.get(id(result), result)
 
+    # -- Character tab reads: empty by default (test_character.py fills them in) --
+    def character_slots(self) -> list[Any]:
+        return []
+
+    def guide_view(self) -> Any:
+        return None
+
+    def build_stats(self) -> Any:
+        return None
+
+    def build_stats_error(self) -> str | None:
+        return None
+
+    def refresh_build_stats(self) -> bool:
+        return False
+
+    def calibration_due(self) -> bool:
+        return False
+
+    def mark_calibration_nudged(self) -> None:
+        pass
+
+    def capture_begin(self) -> None:
+        self.settings["capture.active"] = True
+
+    def capture_end(self) -> None:
+        self.settings["capture.active"] = False
+
     def mark_equipped(self, slot: str, item_text: str) -> None:
         self.equipped.append((slot, item_text))
 

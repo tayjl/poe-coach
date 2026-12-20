@@ -130,4 +130,35 @@ QLabel#method {{ font-size: {SIZE_XS}px; color: {MUTED}; border: 1px solid {MUTE
     border-radius: 3px; padding: 0 6px; background: transparent; }}
 QLabel#stage {{ font-size: {SIZE_XS}px; color: {MUTED}; background: transparent; }}
 QFrame#card QToolButton {{ font-size: {SIZE_XS}px; padding: 0 6px; min-height: 0; }}
+
+QFrame#panel {{ background: {RAISED}; border: 1px solid {RULE}; }}
+QFrame#banner {{ background: {CHIP_BG}; border: 2px solid {GILT}; border-radius: 3px; }}
+QPlainTextEdit#well {{ background: {SUNK}; border: 1px solid {RULE}; color: {TEXT2};
+    font-size: {SIZE_SM}px; }}
+QLabel[role="h3"] {{ font-family: {_DISPLAY_STACK}; font-size: {SIZE_LG}px; font-weight: bold;
+    color: {GILT}; }}
+QLabel[role="xs"], QLabel[role="slot"] {{ font-size: {SIZE_XS}px; color: {TEXT2}; }}
+QLabel[role="num"] {{ font-size: {SIZE_LG}px; font-weight: 600; }}
+QLabel[role="bignum"] {{ font-family: {_DISPLAY_STACK}; font-size: {SIZE_XL}px;
+    font-weight: bold; }}
+QLabel[role="tilename"] {{ font-size: {SIZE_MD}px; font-weight: 600; }}
+QLabel[role="cue"] {{ font-size: {SIZE_SM}px; font-weight: bold; color: {GILT}; }}
+QLabel[tone="good"] {{ color: {GOOD}; }}
+QLabel[tone="warn"] {{ color: {WARN}; }}
+QLabel[tone="text2"] {{ color: {TEXT2}; }}
+QLabel[tone="muted"] {{ color: {MUTED}; }}
+QLabel[rarity="normal"] {{ color: {R_NORMAL}; }}
+QLabel[rarity="magic"] {{ color: {R_MAGIC}; }}
+QLabel[rarity="rare"] {{ color: {R_RARE}; }}
+QLabel[rarity="unique"] {{ color: {R_UNIQUE}; }}
+QToolButton#tile {{ background: {SUNK}; border: 1px solid {BORDER}; text-align: left;
+    min-width: 132px; min-height: 100px; padding: 0; }}
+QToolButton#tile[small="true"] {{ min-width: 100px; min-height: 84px; }}
+QToolButton#tile[dimmed="true"] {{ background: {BG}; border: 1px solid {RULE}; }}
+QToolButton#tile[empty="true"] {{ border: 1px dashed {BORDER}; }}
+QToolButton#tile:checked {{ border: 2px solid {GILT}; }}
+QToolButton#tile[capturing="true"] {{ border: 3px solid {GILT}; }}
+QToolButton#tile:focus {{ border: 2px solid {FOCUS}; }}
+QToolButton[seg="true"]:checked {{ background: {CHIP_BG}; border: 1px solid {GILT};
+    color: {GILT}; }}
 """

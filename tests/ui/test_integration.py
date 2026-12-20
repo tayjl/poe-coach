@@ -43,13 +43,13 @@ def test_real_services_drive_window_and_card(qtbot, real_services):
 
     app.tick()
     app._refresh()  # the start state is already current, so tick() reports no change
-    now = app.window.now
-    assert now.name.text() == "TestLich"
-    assert now.sub.text() == "Lich · Level 21"
-    assert now.values["Act"].text() == "Act 1"
-    assert now.values["Guide stage"].text() == "ACT 1"
+    view = app.window.character
+    assert view.name.text() == "TestLich"
+    assert view.sub.text() == "Lich · Level 21"
+    assert view.facts["Act"].text() == "Act 1"
+    assert view.stage.text() == "ACT 1"
     assert real_services.live_state().engine.status == EngineStatus.OFF
-    assert not now.engine_button.isHidden()  # exact numbers are off in Phase 1
+    assert not view.engine_button.isHidden()  # exact numbers are off in Phase 1
 
     item = next((FIX / "items").glob("20_*.txt")).read_text(encoding="utf-8")
     app.controller.on_clipboard_changed(item)

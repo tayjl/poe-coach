@@ -6,7 +6,8 @@ from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QLabel
 
 from poecoach.core.models import LiveState
-from poecoach.ui.main_window import NOT_SEEN, MainWindow
+from poecoach.ui.character import NOT_SEEN
+from poecoach.ui.main_window import MainWindow
 from poecoach.ui.tray import STILL_RUNNING
 
 
@@ -53,67 +54,67 @@ def test_placeholder_tabs_text(window):
             assert texts == [expected[name]]
 
 
-def test_now_panel_renders_live_state(window):
+def test_character_header_renders_live_state(window):
     window.refresh(full_state(stage_label="ACT 3"))
-    now = window.now
-    assert now.name.text() == "TestChar"
-    assert now.sub.text() == "Lich · Level 45"
-    assert {k: v.text() for k, v in now.values.items()} == {
+    view = window.character
+    assert view.name.text() == "TestChar"
+    assert view.sub.text() == "Lich · Level 45"
+    assert {k: v.text() for k, v in view.facts.items()} == {
         "Act": "Act 3",
         "Zone": "Aggorat",
-        "Guide stage": "ACT 3",
-        "Deaths this session": "2",
+        "Deaths": "Deaths this session: 2",
     }
+    assert view.stage.text() == "ACT 3"
 
 
 def test_missing_values_show_not_seen_yet_in_muted(window):
     window.refresh(full_state(act=None, zone=None, class_=None, level=None))
-    now = window.now
-    assert now.values["Act"].text() == NOT_SEEN
-    assert now.values["Zone"].text() == NOT_SEEN
-    assert now.values["Guide stage"].text() == NOT_SEEN  # no stage_label
-    assert now.values["Zone"].property("role") == "muted"
-    assert now.values["Deaths this session"].property("role") == "lg"
-    assert now.sub.text() == NOT_SEEN
+    view = window.character
+    assert view.facts["Act"].text() == NOT_SEEN
+    assert view.facts["Zone"].text() == NOT_SEEN
+    assert view.stage.isHidden()  # no stage_label
+    assert view.facts["Zone"].property("role") == "muted"
+    assert view.facts["Deaths"].property("role") == "lg"
+    assert view.sub.text() == NOT_SEEN
 
 
 def test_engine_off_message_and_button(window):
     window.refresh(full_state())
-    assert window.now.engine_text.text() == (
+    assert window.character.engine_text.text() == (
         "◆ Exact numbers are off. Go to Settings → Engine to download."
     )
-    assert window.now.engine_button.isVisibleTo(window.now)
-    assert window.now.engine_button.text() == "Open Engine settings"
+    assert window.character.engine_button.isVisibleTo(window.character)
+    assert window.character.engine_button.text() == "Open Engine settings"
 
 
 def test_engine_on_message(window, services):
     services.engine_status = lambda: FakeEngineStatus("ready", "0.9.1")
     window.refresh(full_state())
-    assert window.now.engine_text.text() == "✓ Exact numbers on · Path of Building 2 0.9.1"
-    assert not window.now.engine_button.isVisibleTo(window.now)
+    assert window.character.engine_text.text() == "✓ Exact numbers on · Path of Building 2 0.9.1"
+    assert not window.character.engine_button.isVisibleTo(window.character)
 
 
 def test_engine_button_jumps_to_engine_settings(window, qtbot):
     window.show()
     window.refresh(full_state())
-    window.now.engine_button.click()
+    window.character.engine_button.click()
     assert window.tabs.currentWidget() is window.settings
     assert window.settings.sections.currentRow() == 1
 
 
 def test_waiting_empty_state(window):
     window.refresh(LiveState())
-    assert window.now.stack.currentIndex() == 1
-    assert window.now.empty_title.text() == "Waiting for Path of Exile 2"
-    assert window.now.empty_body.text() == (
+    assert window.character.stack.currentIndex() == 1
+    assert window.character.empty_title.text() == "Waiting for Path of Exile 2"
+    assert window.character.empty_body.text() == (
         "Play a character and poe-coach picks it up from the game log. Nothing to set up."
     )
 
 
 def test_log_not_found_empty_state(window):
     window.refresh(full_state(), log_found=False)
-    assert window.now.empty_title.text() == "Can't find the game log"
-    assert window.now.empty_body.text() == (
+    assert window.character.empty_title.text() == "Can't find the game log"
+    assert window.character.empty_body.text() == (
         "poe-coach looks for Client.txt in your Steam or standalone Path of Exile 2 folder. "
         "Start the game once, then restart poe-coach."
     )
@@ -125,7 +126,7 @@ def test_deaths_update_on_event_and_focus_stays(window, qtbot):
     window.refresh(full_state(deaths_session=2))
     focus = window.focusWidget()
     window.refresh(full_state(deaths_session=3))
-    assert window.now.values["Deaths this session"].text() == "3"
+    assert window.character.facts["Deaths"].text() == "Deaths this session: 3"
     assert window.focusWidget() is focus
 
 
@@ -153,14 +154,14 @@ def test_now_tab_shows_the_current_build_and_follows_changes(window):
     from poecoach.core.models import SnapshotRef
 
     window.refresh(full_state())  # a build is not required
-    assert window.now.build.text() == "No build yet. Sync a PoB2 save or paste a PoB code."
+    assert window.character.build.text() == "No build yet. Sync a PoB2 save or paste a PoB code."
     ref = SnapshotRef(source="code", name="Pasted code", level_at=45)
     window.refresh(full_state(gear=ref))
-    assert window.now.build.text() == "Pasted code · Level 45 · from a pasted PoB code"
+    assert window.character.build.text() == "Pasted code · Level 45 · from a pasted PoB code"
     window.refresh(LiveState(gear=ref))  # also while no character is seen yet
-    assert window.now.build.text() == "Pasted code · Level 45 · from a pasted PoB code"
+    assert window.character.build.text() == "Pasted code · Level 45 · from a pasted PoB code"
     window.refresh(full_state(gear=SnapshotRef(source="save", name="Witch", level_at=46)))
-    assert window.now.build.text() == "Witch · Level 46 · from a PoB2 save"
+    assert window.character.build.text() == "Witch · Level 46 · from a PoB2 save"
 
 
 def test_prices_and_ask_tabs_are_gone_and_tree_is_a_placeholder(window):

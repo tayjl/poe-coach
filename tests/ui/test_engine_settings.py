@@ -9,7 +9,8 @@ import pytest
 from conftest import FakeEngineStatus, FakeServices, engine
 
 from poecoach.core.models import LiveState
-from poecoach.ui.main_window import ENGINE_NOTE, ENGINE_OFF, MainWindow
+from poecoach.ui.character import ENGINE_OFF
+from poecoach.ui.main_window import ENGINE_NOTE, MainWindow
 
 MIB = 1024 * 1024
 
@@ -159,33 +160,33 @@ def test_no_rollback_button_without_previous_version(qtbot):
     assert not w.settings.engine_rollback.isVisibleTo(w.settings)
 
 
-def test_now_panel_changes_when_ready(qtbot):
+def test_character_engine_line_changes_when_ready(qtbot):
     w, _ = make(qtbot, FakeEngineStatus())
     w.refresh(LiveState(character="C", engine=engine("unknown", None)))
-    assert w.now.engine_text.text() == ENGINE_OFF
+    assert w.character.engine_text.text() == ENGINE_OFF
     w.settings.engine_primary.click()
-    qtbot.waitUntil(lambda: "Exact numbers on" in w.now.engine_text.text())
-    assert w.now.engine_text.text() == "✓ Exact numbers on · Path of Building 2 v0.15.0"
-    assert not w.now.engine_button.isVisibleTo(w.now)
+    qtbot.waitUntil(lambda: "Exact numbers on" in w.character.engine_text.text())
+    assert w.character.engine_text.text() == "✓ Exact numbers on · Path of Building 2 v0.15.0"
+    assert not w.character.engine_button.isVisibleTo(w.character)
     w.refresh(LiveState(character="C", engine=engine("unknown", None)))  # a tick keeps it
-    assert "Exact numbers on" in w.now.engine_text.text()
+    assert "Exact numbers on" in w.character.engine_text.text()
 
 
-def test_now_panel_follows_facade_after_a_later_broken_state(qtbot):
+def test_character_engine_line_follows_facade_after_a_later_broken_state(qtbot):
     w, svc = make(qtbot, READY)
     live = LiveState(character="C", engine=engine("ready", "v9"))  # the live tick must not matter
     w.refresh(live)
-    assert "v0.15.0" in w.now.engine_text.text()
+    assert "v0.15.0" in w.character.engine_text.text()
     svc.status = replace(READY, state="broken")
     w.refresh(live)
-    assert w.now.engine_text.text() == ENGINE_OFF
-    assert w.now.engine_button.isVisibleTo(w.now)
+    assert w.character.engine_text.text() == ENGINE_OFF
+    assert w.character.engine_button.isVisibleTo(w.character)
 
 
 def test_live_ready_does_not_turn_the_line_on_without_an_install(qtbot):
     w, _ = make(qtbot, FakeEngineStatus())
     w.refresh(LiveState(character="C", engine=engine("ready", "v9")))
-    assert w.now.engine_text.text() == ENGINE_OFF
+    assert w.character.engine_text.text() == ENGINE_OFF
 
 
 def test_shutdown_cancels_a_running_download(qtbot):

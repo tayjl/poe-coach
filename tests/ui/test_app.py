@@ -297,10 +297,10 @@ def test_tick_refreshes_window_only_on_change(qtbot, services, win32, hotkeys):
     qtbot.addWidget(app.window)
     services.live = LiveState(character="TestChar", level=45, deaths_session=0)
     app.tick()
-    assert app.window.now.name.text() == ""  # no change reported, no re-render
+    assert app.window.character.name.text() == ""  # no change reported, no re-render
     services.changed = True
     app.tick()
-    assert app.window.now.name.text() == "TestChar"
+    assert app.window.character.name.text() == "TestChar"
     assert "TestChar" in app.tray.toolTip()
 
 
@@ -311,7 +311,7 @@ def test_log_not_found_flag_shows_problem(qtbot, services, win32, hotkeys):
     qtbot.addWidget(app.window)
     app.start()
     app.timer.stop()
-    assert app.window.now.empty_title.text() == "Can't find the game log"
+    assert app.window.character.empty_title.text() == "Can't find the game log"
     assert app.tray.toolTip() == "poe-coach · Can't find the game log"
 
 
@@ -322,6 +322,43 @@ def test_quit_closes_services(qtbot, services, win32, hotkeys, monkeypatch):
     qtbot.addWidget(app.window)
     app.quit()
     assert services.closed
+
+
+def _capturing_app(qtbot, services, win32, hotkeys):
+    app = PoeCoachApp(services, win32=win32, hotkeys=hotkeys)
+    qtbot.addWidget(app.card)
+    qtbot.addWidget(app.window)
+    app.window.show()
+    app.window.refresh(LiveState(character="TestChar", level=40, deaths_session=0))
+    app.window.character.start_capture()
+    assert app.window.character.capturing
+    return app
+
+
+def test_hiding_the_window_ends_capture_and_copies_reach_the_verdict(
+    qtbot, services, win32, hotkeys
+):
+    app = _capturing_app(qtbot, services, win32, hotkeys)
+    app.window.close()  # hides to the tray
+    assert not app.window.character.capturing
+    assert services.settings["capture.active"] is False
+    app.controller.on_clipboard_data_changed(lambda: "Rarity: Rare\nItem")
+    qtbot.waitUntil(lambda: bool(services.evaluated), timeout=1000)
+    app.card.close_card()
+
+
+def test_hidden_character_view_never_claims_a_copy(qtbot, services, win32, hotkeys):
+    app = _capturing_app(qtbot, services, win32, hotkeys)
+    app.window.character.hide()  # defensive: capture still set but not on screen
+    assert app.window.character.on_clipboard_text("Rarity: Rare\nItem") is False
+
+
+def test_quit_ends_an_active_capture(qtbot, services, win32, hotkeys, monkeypatch):
+    monkeypatch.setattr(QApplication, "quit", staticmethod(lambda: None))
+    app = _capturing_app(qtbot, services, win32, hotkeys)
+    assert services.settings["capture.active"] is True
+    app.quit()
+    assert services.settings["capture.active"] is False
 
 
 def test_poe_exe_names():

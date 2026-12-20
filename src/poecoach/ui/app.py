@@ -182,6 +182,8 @@ class CardController(QObject):
         self._clock = clock
         self._pool = pool or QThreadPool.globalInstance()
         self.paused = False
+        # Capture mode (Character tab) takes the copied text before the verdict card sees it.
+        self.capture_sink: Callable[[str], bool] | None = None
         self._hotkey_active = False
         self._held: tuple[str, float] | None = None
         self._last: tuple[str, float] = ("", -1e9)
@@ -204,6 +206,8 @@ class CardController(QObject):
     def on_clipboard_data_changed(self, read_text: Callable[[], str]) -> None:
         """Clipboard signal entry: the text is only read once PoE is the focused app."""
         if self.paused or not self._win32.is_poe_foreground():
+            return
+        if self.capture_sink is not None and self.capture_sink(read_text()):
             return
         self.on_clipboard_changed(read_text())
 
@@ -415,8 +419,8 @@ class PoeCoachApp(QObject):
         self.window = MainWindow(
             services, self.controller.reload_settings, self.controller.try_hotkey
         )
+        self.controller.capture_sink = self.window.character.on_clipboard_text
         self.tray = Tray()
-
         self.window.settings.settings_changed.connect(self.card.sync_esc)
         self.window.first_hidden_to_tray.connect(lambda: self.tray.tell(STILL_RUNNING))
         self.controller.tip_requested.connect(self.tray.tell)
@@ -466,6 +470,8 @@ class PoeCoachApp(QObject):
     def quit(self) -> None:
         self.timer.stop()
         self.card.close_card()
+        if self.window.character.capturing:
+            self.window.character.end_capture()  # clears the persisted capture.active flag
         self.window.save_geometry()
         self.window.settings.shutdown()  # cancel a running engine download first
         QThreadPool.globalInstance().waitForDone(3000)  # bounded, never blocks quit forever

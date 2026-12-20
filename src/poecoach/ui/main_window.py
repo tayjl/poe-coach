@@ -8,11 +8,9 @@ from collections.abc import Callable
 from typing import Any
 
 from PySide6.QtCore import QByteArray, QObject, QRunnable, Qt, QThreadPool, Signal
-from PySide6.QtGui import QCloseEvent, QKeySequence
+from PySide6.QtGui import QCloseEvent, QHideEvent, QKeySequence
 from PySide6.QtWidgets import (
     QCheckBox,
-    QFormLayout,
-    QFrame,
     QGroupBox,
     QHBoxLayout,
     QKeySequenceEdit,
@@ -30,13 +28,13 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from poecoach.ui.my_build import MyBuildPage, describe_build
+from poecoach.ui.character import CharacterView
+from poecoach.ui.my_build import MyBuildPage
 from poecoach.ui.ornament import OrnamentTabBar
 from poecoach.ui.theme import QSS
 
 HOTKEY_ROW_HEIGHT = 28
 
-NOT_SEEN = "Not seen yet"
 LATER = "These settings come in a later version."
 PLACEHOLDERS = {
     "Tree": "Your passive tree will show here in a later version.",
@@ -46,7 +44,6 @@ PLACEHOLDERS = {
 DEFAULT_SIZE = (1180, 760)
 MIN_SIZE = (960, 640)
 NO_KEY = "Record a hotkey. Until then the card shows when you copy an item."
-ENGINE_OFF = "◆ Exact numbers are off. Go to Settings → Engine to download."
 ENGINE_NOTE = (
     "MIT licence. Downloaded from the official PoB2 GitHub release and checked before use. "
     "Updates only when you click."
@@ -125,105 +122,6 @@ class _EngineJob(QRunnable):
             log.exception("engine job failed")
             result = None
         self._signals.done.emit(result)
-
-
-class NowPanel(QWidget):
-    open_engine_settings = Signal()
-
-    def __init__(self) -> None:
-        super().__init__()
-        outer = QVBoxLayout(self)
-        outer.setContentsMargins(24, 24, 24, 24)
-        outer.setSpacing(12)
-        self.build = _label("", "secondary", wrap=True)  # shown in every state
-        self.build.setAccessibleName("Current build")
-        outer.addWidget(self.build)
-        self.stack = QStackedWidget()
-
-        form_page = QWidget()
-        fl = QVBoxLayout(form_page)
-        fl.setContentsMargins(0, 0, 0, 0)
-        fl.setSpacing(12)
-        self.name = _label("", "xl")
-        self.sub = _label("", "secondary")
-        form = QFormLayout()
-        form.setVerticalSpacing(8)
-        form.setLabelAlignment(Qt.AlignmentFlag.AlignRight)
-        self.values: dict[str, QLabel] = {}
-        for key in ("Act", "Zone", "Guide stage", "Deaths this session"):
-            self.values[key] = _label("", "lg")
-            form.addRow(_label(key, "secondary"), self.values[key])
-        fl.addWidget(self.name)
-        fl.addWidget(self.sub)
-        fl.addLayout(form)
-        self.engine_frame = QFrame()
-        self.engine_frame.setObjectName("engine")
-        el = QHBoxLayout(self.engine_frame)
-        el.setContentsMargins(12, 12, 12, 12)
-        self.engine_text = _label("", wrap=True)
-        self.engine_button = QPushButton("Open Engine settings")
-        self.engine_button.clicked.connect(self.open_engine_settings)
-        el.addWidget(self.engine_text, 1)
-        el.addWidget(self.engine_button)
-        fl.addWidget(self.engine_frame)
-
-        empty_page = QWidget()
-        ell = QVBoxLayout(empty_page)
-        ell.setContentsMargins(0, 0, 0, 0)
-        ell.setSpacing(12)
-        self.empty_title = _label("", "xl")
-        self.empty_body = _label("", "secondary", wrap=True)
-        ell.addWidget(self.empty_title)
-        ell.addWidget(self.empty_body)
-        ell.addStretch(1)
-
-        self.stack.addWidget(form_page)
-        self.stack.addWidget(empty_page)
-        outer.addWidget(self.stack)
-        outer.addStretch(1)  # Phase 4 adds "Next" actions and resist bars here
-
-    def _set_value(self, key: str, text: str | None) -> None:
-        lab = self.values[key]
-        lab.setText(text if text else NOT_SEEN)
-        lab.setProperty("role", "lg" if text else "muted")
-        _repolish(lab)
-
-    def update_state(self, live: Any, log_found: bool = True) -> None:
-        """Re-render from a LiveState. Never touches focus."""
-        self.build.setText(describe_build(getattr(live, "gear", None)))
-        if not log_found:
-            self.empty_title.setText("Can't find the game log")
-            self.empty_body.setText(
-                "poe-coach looks for Client.txt in your Steam or standalone Path of Exile 2 "
-                "folder. Start the game once, then restart poe-coach."
-            )
-            self.stack.setCurrentIndex(1)
-            return
-        if live is None or not live.character:
-            self.empty_title.setText("Waiting for Path of Exile 2")
-            self.empty_body.setText(
-                "Play a character and poe-coach picks it up from the game log. Nothing to set up."
-            )
-            self.stack.setCurrentIndex(1)
-            return
-        self.stack.setCurrentIndex(0)
-        self.name.setText(live.character)
-        sub = [live.class_, f"Level {live.level}" if live.level is not None else None]
-        self.sub.setText(" · ".join(s for s in sub if s) or NOT_SEEN)
-        self._set_value("Act", f"Act {live.act}" if live.act is not None else None)
-        self._set_value("Zone", live.zone)
-        self._set_value("Guide stage", getattr(live, "stage_label", None))
-        self._set_value("Deaths this session", str(live.deaths_session))
-
-    def set_engine(self, status: Any) -> None:
-        """The engine line comes only from the facade's engine_status, never the live tick."""
-        if status.state in ("ready", "update_available"):
-            text = f"✓ Exact numbers on · Path of Building 2 {status.active_version or ''}"
-            self.engine_text.setText(text.strip())
-            self.engine_button.setVisible(False)
-        else:
-            self.engine_text.setText(ENGINE_OFF)
-            self.engine_button.setVisible(True)
 
 
 class SettingsPanel(QWidget):
@@ -674,10 +572,9 @@ class MainWindow(QMainWindow):
         self.setStyleSheet(QSS)
         self.tabs = QTabWidget()
         self.tabs.setTabBar(OrnamentTabBar())
-        # `now` is the Character tab's content until step 3.2 builds the real view.
-        self.now = NowPanel()
+        self.character = CharacterView(services)
         self.settings = SettingsPanel(services, reload_settings, try_hotkey)
-        self.tabs.addTab(self.now, "Character")
+        self.tabs.addTab(self.character, "Character")
         for name, text in PLACEHOLDERS.items():
             page = QWidget()
             label = _label(text, "muted")
@@ -688,9 +585,13 @@ class MainWindow(QMainWindow):
         for i in range(self.tabs.count()):
             self.tabs.tabBar().setAccessibleTabName(i, self.tabs.tabText(i))
         self.setCentralWidget(self.tabs)
-        self.now.open_engine_settings.connect(lambda: self.show_settings("Engine"))
-        self.settings.engine_changed.connect(self.now.set_engine)
-        self.now.set_engine(services.engine_status())
+        self.character.open_engine_settings.connect(lambda: self.show_settings("Engine"))
+        self.character.open_my_build.connect(self.show_my_build)
+        self.settings.engine_changed.connect(self.character.set_engine)
+        self.character.set_engine(services.engine_status())
+
+    def show_my_build(self) -> None:
+        self.show_settings("My build")
 
     def show_settings(self, section: str = "Card trigger") -> None:
         self.tabs.setCurrentWidget(self.settings)
@@ -700,13 +601,22 @@ class MainWindow(QMainWindow):
         self.activateWindow()
 
     def refresh(self, live: Any, log_found: bool = True) -> None:
-        self.now.update_state(live, log_found)
+        self.character.update_state(live, log_found)
         self.settings.my_build.refresh(live)
-        self.now.set_engine(self._services.engine_status())  # no network; picks up broken/rollback
+        self.character.set_engine(
+            self._services.engine_status()
+        )  # no network; picks up broken/rollback
 
     def save_geometry(self) -> None:
         data = bytes(self.saveGeometry().toBase64().data()).decode("ascii")
         self._services.set_setting("ui.main_geometry", data)
+
+    def hideEvent(self, event: QHideEvent) -> None:
+        # Hidden to the tray (close/tray toggle) must not keep swallowing copies; a minimise
+        # is spontaneous and the window stays "visible", so capture survives that.
+        if not event.spontaneous() and self.character.capturing:
+            self.character.end_capture()
+        super().hideEvent(event)
 
     def closeEvent(self, event: QCloseEvent) -> None:
         event.ignore()
