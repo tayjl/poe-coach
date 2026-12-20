@@ -108,6 +108,8 @@ def _legacy_message(e: LegacyTreeError) -> str:
 
 log = logging.getLogger(__name__)
 
+_SIGNAL_KINDS = ("level", "death", "own_chat", "log_opened")  # who-is-playing evidence
+
 
 class CardStatus(StrEnum):
     VERDICT = "verdict"
@@ -151,9 +153,18 @@ def _event_record(ev: clientlog.Event) -> tuple[str, dict[str, Any]] | None:
     """(kind, payload) as stored in log_events; the payload is all the state fold needs."""
     match ev:
         case clientlog.LevelEvent():
-            return "level", {"character": ev.character, "class": ev.char_class, "level": ev.level}
+            return "level", {
+                "character": ev.character,
+                "class": ev.char_class,
+                "level": ev.level,
+                "ascendancy": ev.ascendancy,
+            }
         case clientlog.DeathEvent():
             return "death", {"character": ev.character}
+        case clientlog.OwnChat():
+            return "own_chat", {"character": ev.character}
+        case clientlog.LogOpened():
+            return "log_opened", {}
         case clientlog.ZoneEvent():
             return "zone", {
                 "area_id": ev.area_id,
@@ -163,7 +174,10 @@ def _event_record(ev: clientlog.Event) -> tuple[str, dict[str, Any]] | None:
                 "kind": ev.kind,
             }
         case clientlog.PassiveAllocEvent():
-            return "passive_alloc", {"id": ev.passive_id, "name": ev.name}
+            return (
+                "passive_alloc" if ev.allocated else "passive_unalloc",
+                {"id": ev.passive_id, "name": ev.name},
+            )
         case clientlog.PointsGrantedEvent():
             return "points", {"points": ev.points, "weapon_set": ev.weapon_set}
     return None
@@ -215,6 +229,7 @@ class Services:
         self._refresh_guides()
         self._load_pasted_guide()
         self._tailer = self._make_tailer(log) if log else None
+        self._signal_char = self._last_signal_char()
         self._poll(session=False)
         self._fold_stored_events()
         self._load_mine()
@@ -608,8 +623,12 @@ class Services:
             if rec is None:
                 continue
             kind, payload = rec
+            if kind == "own_chat" and payload["character"] == self._signal_char:
+                continue  # chat is thousands of lines; only a change of character is a signal
             if self._store_event(ev.ts, kind, payload, gen, offset):
                 self._apply(kind, payload, session)
+                if kind in _SIGNAL_KINDS:
+                    self._signal_char = payload.get("character")
         cursor = {"offset": t.offset, "file_gen": t.file_gen}
         if cursor != self._cursor:
             self._cursor = cursor
@@ -624,11 +643,19 @@ class Services:
         if name:
             if kind == "level":
                 self._db.execute(
-                    "INSERT INTO characters (name, class, level, last_seen) VALUES (?, ?, ?, ?) "
+                    "INSERT INTO characters (name, class, ascendancy, level, last_seen) "
+                    "VALUES (?, ?, ?, ?, ?) "
                     "ON CONFLICT(name) DO UPDATE SET class = excluded.class, "
+                    "ascendancy = COALESCE(excluded.ascendancy, ascendancy), "
                     "level = MAX(COALESCE(level, 0), excluded.level), "
                     "last_seen = excluded.last_seen",
-                    (name, payload["class"], payload["level"], ts.isoformat()),
+                    (
+                        name,
+                        payload["class"],
+                        payload.get("ascendancy"),
+                        payload["level"],
+                        ts.isoformat(),
+                    ),
                 )
             row = self._db.execute("SELECT id FROM characters WHERE name = ?", (name,)).fetchone()
             char_id = row["id"] if row else None
@@ -640,6 +667,15 @@ class Services:
         )
         return cur.rowcount == 1
 
+    def _last_signal_char(self) -> str | None:
+        row = self._db.execute(
+            "SELECT kind, payload FROM log_events WHERE kind IN "
+            "('level', 'death', 'own_chat', 'log_opened') ORDER BY id DESC LIMIT 1"
+        ).fetchone()
+        if row is None or row["kind"] == "log_opened":
+            return None
+        return json.loads(row["payload"]).get("character")
+
     def _fold_stored_events(self) -> None:
         rows = self._db.execute(
             "SELECT kind, payload FROM log_events WHERE kind IN ('level', 'zone') ORDER BY ts, id"
@@ -650,7 +686,9 @@ class Services:
     def _apply(self, kind: str, p: dict[str, Any], session: bool) -> None:
         s = self._char
         if kind == "level":
-            s.update(character=p["character"], cls=p["class"], level=p["level"])
+            # LiveState.class_ keeps showing the ascendancy once ascended, as before.
+            s.update(character=p["character"], cls=p.get("ascendancy") or p["class"])
+            s.update(level=p["level"], ascendancy=p.get("ascendancy"))
         elif kind == "zone":
             s["zone"] = p["zone_name"]
             if p["act"] is not None:
@@ -665,6 +703,7 @@ class Services:
         base = LiveState(
             character=s.get("character"),
             class_=s.get("cls"),
+            ascendancy=s.get("ascendancy"),
             level=s.get("level"),
             act=s.get("act"),
             zone=s.get("zone"),

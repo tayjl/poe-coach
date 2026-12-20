@@ -1,0 +1,14 @@
+2026/01/01 09:00:00 ***** LOG FILE OPENING *****
+2026/01/01 09:00:01 1000 2caa05ff [INFO Client 111] Successfully allocated passive skill id: life12, name: Life Mastery
+2026/01/01 09:00:05 1100 3ef23181 [INFO Client 111] : TestLich (Witch) is now level 20
+2026/01/01 09:00:06 1200 f4ab5b1d [INFO Client 111] Successfully allocated passive skill id: intelligence35_, name: Intelligence
+2026/01/01 09:00:07 1201 f4ab5b1d [INFO Client 111] Successfully allocated passive skill id: AscendancyWitch3Notable6_0, name: Example Notable
+2026/01/01 09:00:08 1202 f4ab5b1d [INFO Client 111] Successfully allocated passive skill id: passive_keystone_unwavering_stance_, name: Example Keystone
+2026/01/01 09:00:09 1203 f4ab5b1d [INFO Client 111] Successfully unallocated passive skill id: intelligence35_, name: Intelligence
+2026/01/01 09:00:10 1204 f4ab5b1d [INFO Client 111] Successfully allocated passive skill id: intelligence35_, name: Intelligence
+2026/01/01 09:00:11 1300 3ef23181 [INFO Client 111] : You have received 2 Passive Skill Points.
+2026/01/01 09:00:11 1301 3ef23181 [INFO Client 111] : You have received 2 Weapon Set Passive Skill Points.
+2026/01/01 09:00:20 1400 3ef23181 [INFO Client 111] #TestLich: hello
+2026/01/01 09:00:21 1401 3ef23181 [INFO Client 111] #OtherPlayer: TestLich has been slain.
+2026/01/01 09:00:30 1500 3ef23181 [INFO Client 111] : TestLich has been slain.
+2026/01/01 09:01:00 1600 3ef23181 [INFO Client 111] : TestLich (Lich) is now level 21

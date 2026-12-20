@@ -8,6 +8,9 @@ Real line shapes (PoE2 1.0, English client):
   ... [INFO Client 3788] Successfully allocated passive skill id: melee17, name: Melee Damage
   ... [INFO Client 3788] : You have received 2 Passive Skill Points.
   ... [INFO Client 3788] : You have received 2 Weapon Set Passive Skill Points.
+  ... [INFO Client 3788] Successfully unallocated passive skill id: melee17, name: Melee Damage
+  2026/12/15 21:29:11 ***** LOG FILE OPENING *****     (no normal prefix)
+The bracket of a level line is the class, or the ascendancy once ascended.
 System messages start with ": "; chat lines start with a channel sigil (# $ & @) and never match.
 """
 
@@ -25,13 +28,21 @@ from functools import lru_cache
 from importlib.resources import files
 from pathlib import Path
 
+from poecoach.tree.classes import resolve_class
+
 _PREFIX = r"^(?P<ts>\d{4}/\d\d/\d\d \d\d:\d\d:\d\d) \d+ [0-9a-f]+ \[(?P<lvl>[A-Z]+) Client \d+\] "
 _LINE = re.compile(_PREFIX + r"(?P<msg>.*)$")
 _LEVEL = re.compile(r"^: (?P<name>\S+) \((?P<cls>[^)]+)\) is now level (?P<level>\d+)\s*$")
 _DEATH = re.compile(r"^: (?P<name>\S+) has been slain\.\s*$")
 _GEN = re.compile(r'^Generating level (?P<level>\d+) area "(?P<area>[^"]+)"')
 _SCENE = re.compile(r"^\[SCENE\] Set Source \[(?P<name>[^\]]*)\]")
+# Ids can end in "_" or hold digits ("intelligence35_", "AscendancyWitch3Notable6_0").
 _ALLOC = re.compile(r"^Successfully allocated passive skill id: (?P<id>[^,]+), name: (?P<name>.*)$")
+_UNALLOC = re.compile(
+    r"^Successfully unallocated passive skill id: (?P<id>[^,]+), name: (?P<name>.*)$"
+)
+_CHAT = re.compile(r"^[#$&@%](?P<name>\S+?):")
+_OPENING = re.compile(r"^\d{4}/\d\d/\d\d \d\d:\d\d:\d\d \*{5} LOG FILE OPENING \*{5}\s*$")
 _POINTS = re.compile(r"^: You have received (?P<n>\d+) (?P<ws>Weapon Set )?Passive Skill Points?\.")
 _NO_SCENE = {"(null)", "(unknown)", ""}
 
@@ -40,14 +51,28 @@ _NO_SCENE = {"(null)", "(unknown)", ""}
 class LevelEvent:
     ts: datetime
     character: str
-    char_class: str
+    char_class: str  # base class, resolved from the ascendancy when the line names one
     level: int
+    ascendancy: str | None = None
 
 
 @dataclass(frozen=True)
 class DeathEvent:
     ts: datetime
     character: str
+
+
+@dataclass(frozen=True)
+class OwnChat:
+    ts: datetime
+    character: str
+
+
+@dataclass(frozen=True)
+class LogOpened:
+    """\"LOG FILE OPENING\": the game restarted, so the active character is unknown again."""
+
+    ts: datetime
 
 
 @dataclass(frozen=True)
@@ -65,6 +90,7 @@ class PassiveAllocEvent:
     ts: datetime
     passive_id: str
     name: str
+    allocated: bool = True  # False: a refund
 
 
 @dataclass(frozen=True)
@@ -74,7 +100,15 @@ class PointsGrantedEvent:
     weapon_set: bool
 
 
-Event = LevelEvent | DeathEvent | ZoneEvent | PassiveAllocEvent | PointsGrantedEvent
+Event = (
+    LevelEvent
+    | DeathEvent
+    | ZoneEvent
+    | PassiveAllocEvent
+    | PointsGrantedEvent
+    | OwnChat
+    | LogOpened
+)
 
 
 @lru_cache(maxsize=1)
@@ -172,6 +206,10 @@ class Tailer:
         ]
 
     def _parse(self, line: str) -> list[Event]:
+        if _OPENING.match(line):
+            self.active_character = None
+            self._pending_zone = None
+            return [LogOpened(datetime.strptime(line[:19], "%Y/%m/%d %H:%M:%S"))]
         m = _LINE.match(line)
         if not m:
             return []
@@ -193,13 +231,18 @@ class Tailer:
             if self.own_characters and name not in self.own_characters:
                 return []
             self.active_character = name
-            return [LevelEvent(ts, name, lv["cls"], int(lv["level"]))]
+            cls, asc = resolve_class(lv["cls"])
+            return [LevelEvent(ts, name, cls, int(lv["level"]), asc)]
         if d := _DEATH.match(msg):
             if d["name"] not in self.own_characters:  # also true with no roster: see class doc
                 return []
-            return [DeathEvent(ts, d["name"])]
+            return [DeathEvent(ts, d["name"])]  # death stats and the who-is-playing signal
+        if c := _CHAT.match(msg):
+            return [OwnChat(ts, c["name"])] if c["name"] in self.own_characters else []
         if a := _ALLOC.match(msg):
             return [PassiveAllocEvent(ts, a["id"].strip(), a["name"].strip())]
+        if u := _UNALLOC.match(msg):
+            return [PassiveAllocEvent(ts, u["id"].strip(), u["name"].strip(), allocated=False)]
         if p := _POINTS.match(msg):
             return [PointsGrantedEvent(ts, int(p["n"]), bool(p["ws"]))]
         return []

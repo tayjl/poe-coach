@@ -202,6 +202,70 @@ def test_restart_keeps_the_state(env):
     again.close()
 
 
+def test_death_line_is_stored_as_one_event_with_its_character(svc, env):
+    # One line is one (source, file_gen, file_offset) key, so it can only be one row.
+    conn = sqlite3.connect(env["db_path"])
+    conn.row_factory = sqlite3.Row
+    try:
+        rows = conn.execute(
+            "SELECT e.kind, c.name FROM log_events e JOIN characters c ON c.id = e.character_id "
+            "WHERE e.kind = 'death'"
+        ).fetchall()
+    finally:
+        conn.close()
+    assert [(r["kind"], r["name"]) for r in rows] == [("death", "TestLich")]
+
+
+def test_own_chat_rows_only_when_the_signal_character_changes(svc, env):
+    _append(env["client_log"], *[LINE + "#TestLich: hi"] * 3)
+    svc.tick()
+    assert _count(env["db_path"], "kind = 'own_chat'") == 0  # the level line already said so
+    _append(
+        env["client_log"],
+        "2026/01/02 12:00:00 ***** LOG FILE OPENING *****",
+        *[LINE + "#TestLich: hi again"] * 3,
+    )
+    svc.tick()
+    assert _count(env["db_path"], "kind = 'own_chat'") == 1  # first signal after a restart
+
+
+def test_own_chat_after_a_restart_is_judged_against_the_stored_signal_character(env):
+    env["config_ini"].write_text(
+        '[UI]\nactive_builds=[{"character":"TestLich","path":"file:C:/x/a.build"},'
+        '{"character":"OtherOne","path":"file:C:/x/b.build"}]\n',
+        encoding="utf-8",
+    )
+    Services(**env).close()  # the log's last signal is TestLich's level line
+    again = Services(**env)
+    try:
+        _append(env["client_log"], LINE + "#TestLich: hi")
+        again.tick()
+        assert _count(env["db_path"], "kind = 'own_chat'") == 0  # seeded: same character
+        _append(env["client_log"], LINE + "#OtherOne: hi")
+        again.tick()
+        assert _count(env["db_path"], "kind = 'own_chat'") == 1  # a different own character
+    finally:
+        again.close()
+
+
+def test_ascendancy_is_stored_and_survives_a_rebuild(svc, env):
+    conn = sqlite3.connect(env["db_path"])
+    try:
+        row = conn.execute(
+            "SELECT class, ascendancy FROM characters WHERE name = 'TestLich'"
+        ).fetchone()
+    finally:
+        conn.close()
+    assert row == ("Witch", "Lich")
+    svc.close()
+    again = Services(**env)
+    try:
+        s = again.live_state()
+        assert (s.class_, s.ascendancy) == ("Lich", "Lich")
+    finally:
+        again.close()
+
+
 def test_rotated_log_adds_only_its_own_events(svc, env):
     before = _count(env["db_path"])
     env["client_log"].write_bytes(

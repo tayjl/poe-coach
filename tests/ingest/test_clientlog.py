@@ -3,9 +3,12 @@ from pathlib import Path
 
 import pytest
 
+from poecoach.core.services import _event_record
 from poecoach.ingest.clientlog import (
     DeathEvent,
     LevelEvent,
+    LogOpened,
+    OwnChat,
     PassiveAllocEvent,
     PointsGrantedEvent,
     Tailer,
@@ -13,8 +16,10 @@ from poecoach.ingest.clientlog import (
     lookup_area,
 )
 from poecoach.platform.paths import find_client_log
+from poecoach.tree.classes import resolve_class
 
 FIXTURE = Path(__file__).parents[1] / "fixtures" / "clientlog" / "campaign.txt"
+REPLAY = Path(__file__).parents[1] / "fixtures" / "clientlog" / "replay.txt"
 _env_log = os.environ.get("POECOACH_CLIENT_LOG")
 REAL_LOG = Path(_env_log) if _env_log else find_client_log()
 LINE = "2026/01/01 11:00:00 9000 3ef23181 [INFO Client 111] "
@@ -30,7 +35,8 @@ def test_fixture_events(tmp_path):
     t, _ = _tailer(tmp_path, FIXTURE.read_bytes(), own_characters={"TestLich"})
     ev = t.poll()
     assert [e.level for e in ev if isinstance(e, LevelEvent)] == [2, 21]
-    assert [e.char_class for e in ev if isinstance(e, LevelEvent)] == ["Witch", "Lich"]
+    assert [e.char_class for e in ev if isinstance(e, LevelEvent)] == ["Witch", "Witch"]
+    assert [e.ascendancy for e in ev if isinstance(e, LevelEvent)] == [None, "Lich"]
     assert [e.character for e in ev if isinstance(e, DeathEvent)] == ["TestLich"]
     zones = [e for e in ev if isinstance(e, ZoneEvent)]
     assert [(z.area_id, z.area_level, z.zone_name, z.act, z.kind) for z in zones] == [
@@ -180,3 +186,81 @@ def test_real_log_tail_parses():
     t = Tailer(REAL_LOG, offset=max(0, size - 400_000))
     ev = t.poll()
     assert any(isinstance(e, LevelEvent) for e in ev)
+
+
+def _replay(tmp_path) -> list:
+    t, _ = _tailer(tmp_path, REPLAY.read_bytes(), own_characters={"TestLich"})
+    return t.poll()
+
+
+def test_replay_passive_events_keep_log_order_and_refunds(tmp_path):
+    passives = [
+        (e.passive_id, e.allocated) for e in _replay(tmp_path) if isinstance(e, PassiveAllocEvent)
+    ]
+    assert passives == [
+        ("life12", True),  # before any own signal; attribution is the caller's job
+        ("intelligence35_", True),
+        ("AscendancyWitch3Notable6_0", True),
+        ("passive_keystone_unwavering_stance_", True),
+        ("intelligence35_", False),
+        ("intelligence35_", True),
+    ]
+
+
+def test_replay_weapon_set_points_are_separate(tmp_path):
+    pts = [(e.points, e.weapon_set) for e in _replay(tmp_path) if isinstance(e, PointsGrantedEvent)]
+    assert pts == [(2, False), (2, True)]
+
+
+def test_replay_signals(tmp_path):
+    ev = _replay(tmp_path)
+    assert isinstance(ev[0], LogOpened)
+    assert [e.character for e in ev if isinstance(e, OwnChat)] == ["TestLich"]  # not OtherPlayer's
+    assert [e.character for e in ev if isinstance(e, DeathEvent)] == [
+        "TestLich"
+    ]  # chat is no death
+    lv = [e for e in ev if isinstance(e, LevelEvent)]
+    assert [(e.char_class, e.ascendancy, e.level) for e in lv] == [
+        ("Witch", None, 20),
+        ("Witch", "Lich", 21),
+    ]
+
+
+def test_log_opening_resets_active_character(tmp_path):
+    t, p = _tailer(tmp_path, REPLAY.read_bytes(), own_characters={"TestLich"})
+    t.poll()
+    assert t.active_character == "TestLich"
+    with p.open("ab") as f:
+        f.write(b"2026/01/02 09:00:00 ***** LOG FILE OPENING *****\n")
+    assert [type(e) for e in t.poll()] == [LogOpened]
+    assert t.active_character is None
+
+
+def test_unalloc_line_without_roster(tmp_path):
+    line = LINE + "Successfully unallocated passive skill id: melee17, name: Melee Damage\n"
+    t, _ = _tailer(tmp_path, line.encode())
+    (e,) = t.poll()
+    assert (e.passive_id, e.name, e.allocated) == ("melee17", "Melee Damage", False)
+
+
+@pytest.mark.parametrize(
+    ("label", "expected"),
+    [
+        ("Lich", ("Witch", "Lich")),
+        ("Smith of Kitava", ("Warrior", "Smith of Kitava")),
+        ("Witch", ("Witch", None)),
+        ("Brand New", ("Brand New", None)),
+    ],
+)
+def test_resolve_class(label, expected):
+    assert resolve_class(label) == expected
+
+
+def test_event_records_for_new_events(tmp_path):
+    recs = [_event_record(e) for e in _replay(tmp_path)]
+    kinds = [r[0] for r in recs if r]
+    assert {"log_opened", "passive_unalloc", "own_chat", "death", "points"} <= set(kinds)
+    assert (
+        "level",
+        {"character": "TestLich", "class": "Witch", "level": 21, "ascendancy": "Lich"},
+    ) in recs
