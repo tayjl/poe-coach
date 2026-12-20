@@ -14,6 +14,7 @@ import logging
 import os
 import sqlite3
 import threading
+import uuid
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -29,6 +30,7 @@ from poecoach.calc.heuristic import is_gear
 from poecoach.calc.slots import ITEM_SLOT_BUILD_IDS, POB_GEAR_SLOTS, POB_TO_BUILD, pob_slot
 from poecoach.core.models import (
     BuildStats,
+    CalibrationResult,
     CaptureResult,
     CaptureSlot,
     CardHistoryRow,
@@ -85,6 +87,7 @@ from poecoach.platform.paths import (
 )
 from poecoach.storage import db
 from poecoach.tree.layout import TreeLayout, ensure_layout, layout_path, load_layout
+from poecoach.verdict import calibrate as calibrate_mod
 from poecoach.verdict.decide import decide
 from poecoach.verdict.explain import worn_line
 from poecoach.verdict.score import score_item
@@ -118,6 +121,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "overlay.hotkey": None,  # None = off
     "ui.main_geometry": None,
     "guide.stage_pin": None,  # a stage's ordinal or label: compare against it, not the level's
+    "calibration.nudged_session": None,  # the session that was last asked to calibrate
 }
 
 _CURSOR_KEY = "log.cursor"
@@ -219,6 +223,10 @@ _NOUN = {  # ParsedItem.slot -> "That's ..."
 
 def _label(slot: str) -> str:
     return _LABELS.get(slot, slot)
+
+
+def _clean_pin(pin: Any) -> int | str | None:
+    return pin if isinstance(pin, (int, str)) and not isinstance(pin, bool) else None
 
 
 _ELEMENTS = ("fire", "cold", "lightning", "chaos")
@@ -358,6 +366,7 @@ class Services:
         self._closed = False
         self._gear_rekeyed = False  # 'My character' gear moves to a roster character once a session
         self._started = False
+        self._session = uuid.uuid4().hex  # "once a session" rules (calibration_due)
 
         self._tailer: Tailer | None = None
         self._cursor: dict[str, Any] = {}
@@ -413,8 +422,9 @@ class Services:
     def character_slots(self) -> list[SlotView]:
         """One row per worn slot (G2), no engine. The capture slots are always listed; the
         others (Ring 3, charms, flasks, weapon set 3) only when an item is known. Per slot the
-        newer source wins (plan §1.3): a PoB import deletes the captured rows it supplies, so a
-        captured row is always newer than the build's item in the same slot."""
+        newer source wins (plan §1.3): a PoB import counts as newest by the time it was imported
+        (its `taken_at`, not the save's mtime), so it deletes the captured rows for the slots it
+        supplies; a captured row left is therefore newer than the build's item in its slot."""
         with self._lock:
             captured = self._captured_rows()
             pob = self._pob_slots()
@@ -483,8 +493,7 @@ class Services:
             )
 
     def _stage_pin(self) -> int | str | None:
-        pin = self.get_setting("guide.stage_pin")
-        return pin if isinstance(pin, (int, str)) and not isinstance(pin, bool) else None
+        return _clean_pin(self.get_setting("guide.stage_pin"))
 
     @staticmethod
     def _stage_view(stage: Stage) -> StageView:
@@ -1170,11 +1179,24 @@ class Services:
                     files = [s.build for s in fam.stages]
                     break
         # A .build guide wins; a pasted one fills in when there is none, or when it is pinned.
-        fam = choose_guide(files, self._pasted_guide, self.get_setting("guide.pinned") is True)
+        pinned, pin = self._guide_pins()
+        fam = choose_guide(files, self._pasted_guide, pinned)
         if fam is None:
             return None
-        stage = pick_stage(fam, live.act, live.level, self._stage_pin())
+        stage = pick_stage(fam, live.act, live.level, pin)
         return (fam, stage) if stage else None
+
+    def _guide_pins(self) -> tuple[bool, int | str | None]:
+        """`guide.pinned` (is it True) and `guide.stage_pin`, read with one SELECT: this runs on
+        every overlay tick."""
+        keys = ("guide.pinned", "guide.stage_pin")
+        with self._lock:
+            rows = self._db.execute(
+                "SELECT key, json FROM settings WHERE key IN (?, ?)", keys
+            ).fetchall()
+        stored = {r["key"]: json.loads(r["json"]) for r in rows}
+        pinned, pin = (stored.get(k, DEFAULT_SETTINGS.get(k)) for k in keys)
+        return pinned is True, _clean_pin(pin)
 
     # -- Client.txt ---------------------------------------------------------------------
 
@@ -1742,6 +1764,101 @@ class Services:
             )
         self._live = self._compute_live()
 
+    # -- calibration (I6) ---------------------------------------------------------------
+
+    def calibration_fields(self) -> tuple[str, ...]:
+        return calibrate_mod.FIELDS
+
+    def calibrate(self, readings: dict[str, float]) -> CalibrationResult:
+        """Compare numbers read off the game's character panel (the user types them in; keys
+        from `calibration_fields()`) with the app's, and name the likely causes. Blocking: it
+        loads the build when it isn't the loaded one, so call it off the UI thread. The result
+        is stored for `last_calibration`. Raises ValueError for a bad reading and EngineError
+        when the app has no numbers to compare (no build, or no engine)."""
+        clean = calibrate_mod.clean_readings(readings)
+        self.refresh_build_stats()  # takes the engine lock itself: never call under _lock
+        with self._lock:
+            stats = self._stats
+            if stats is None:
+                raise EngineError(self._stats_error or "The app has no numbers to compare yet.")
+            app = {
+                "life": stats.life,
+                "es": stats.es,
+                "mana": stats.mana,
+                "spirit": stats.spirit,
+                "str": stats.str_,
+                "dex": stats.dex,
+                "int": stats.int_,
+                **stats.res,
+            }
+            # No tree state exists before I10/I11: no unspent points, budget or attribute choices,
+            # so unknown_attributes stays 0 on purpose (the attribute split isn't wired yet).
+            ctx = calibrate_mod.Context(
+                quests=self.quest_rewards(),
+                unknown_slots=tuple(
+                    (p.slot, p.label)
+                    for p in self._plan()
+                    if p.state in ("needed", "skipped") and _WEAPON_SET.get(p.slot, 1) == 1
+                ),
+            )
+            result = calibrate_mod.calibrate(clean, app, ctx)
+            try:
+                xml = self.current_build_xml() or ""
+            except (ComposeError, PobCodeError, ValueError):
+                xml = ""
+            cid = self._character_id(create=True)
+            self._db.execute(
+                "INSERT INTO calibrations (character_id, ts, level, readings, computed, "
+                "build_sha, result) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (
+                    cid,
+                    datetime.now(UTC).isoformat(timespec="seconds"),
+                    self._live.level,
+                    json.dumps(clean),
+                    json.dumps(app),
+                    hashlib.sha256(xml.encode("utf-8")).hexdigest(),
+                    result.to_json(),
+                ),
+            )
+            return result
+
+    def last_calibration(self) -> CalibrationResult | None:
+        """The newest stored result for this character, or None."""
+        with self._lock:
+            cid = self._character_id(create=False)
+            row = (
+                self._db.execute(
+                    "SELECT result FROM calibrations WHERE character_id = ? "
+                    "AND result IS NOT NULL ORDER BY id DESC LIMIT 1",
+                    (cid,),
+                ).fetchone()
+                if cid is not None
+                else None
+            )
+        return CalibrationResult.from_json(row["result"]) if row else None
+
+    def calibration_due(self) -> bool:
+        """Should the app offer a calibration now? A pure read, safe to ask again and again:
+        True once numbers exist and it was never offered (and not already calibrated clean);
+        after that only in a later session and only when the last result had a cause. It stays
+        True until the caller that actually showed the offer calls `mark_calibration_nudged()`."""
+        last = self.last_calibration()
+        with self._lock:
+            if self._stats is None:
+                return False
+            nudged = self.get_setting("calibration.nudged_session")
+            if nudged == self._session:
+                return False
+            if nudged is None:
+                return last is None or bool(last.causes)
+            return bool(last and last.causes)
+
+    def mark_calibration_nudged(self) -> None:
+        """Record that this session was offered a calibration: `calibration_due()` is False
+        for the rest of it."""
+        with self._lock:
+            self.set_setting("calibration.nudged_session", self._session)
+
     def _mine_xml(self) -> str | None:
         if self._mine is None:
             return None
@@ -1816,7 +1933,8 @@ class Services:
                     build.tree_version,
                 ),
             )
-            # The import is newer than every captured item, so it wins the slots it supplies
+            # An import is newest by import time (taken_at = now, whatever the save's own mtime):
+            # the paste is newer than every captured item, so it wins the slots it supplies
             # (plan §1.3, per slot); a slot it leaves empty and the jewels keep their capture.
             cid = self._character_id(create=False)
             if cid is not None and build.slots:

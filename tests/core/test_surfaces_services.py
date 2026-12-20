@@ -310,3 +310,18 @@ def test_build_stats_and_eval_nodes_with_the_real_engine(env):
             s.eval_nodes(add=(999999999,))
     finally:
         s.close()
+
+
+def test_the_guide_pins_are_read_with_one_select_per_stage_lookup(svc):
+    svc.set_setting("guide.pinned", True)
+    svc.set_setting("guide.stage_pin", 2)
+    seen = []
+    svc._db.set_trace_callback(seen.append)
+    assert svc._guide_pins() == (True, 2)
+    svc.overlay_digest()
+    svc._db.set_trace_callback(None)
+    pins = [q for q in seen if "guide.pinned" in q or "guide.stage_pin" in q]
+    assert pins and all("guide.pinned" in q and "guide.stage_pin" in q for q in pins)
+    assert not any("WHERE key = " in q for q in seen)
+    svc.set_setting("guide.stage_pin", True)  # a bool is not a pin
+    assert svc._guide_pins() == (True, None)

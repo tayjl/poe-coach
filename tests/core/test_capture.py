@@ -1,5 +1,6 @@
 """Worn-gear capture (I5): Ctrl+C into captured_gear, with and without a PoB build."""
 
+import os
 from pathlib import Path
 
 import pytest
@@ -399,5 +400,28 @@ def test_the_rekey_happens_once_a_session_the_second_character_does_not_take_it(
         s.tick()
         assert s.live_state().character == "Beta"
         assert sorted(_gear_owners(s)) == [("Alpha", "Helmet"), ("My character", "Ring 1")]
+    finally:
+        s.close()
+
+
+@pytest.mark.parametrize("via", ["code", "save"])
+def test_an_import_counts_as_newest_by_import_time_even_if_its_file_is_older(tmp_path, via):
+    # plan §1.3: the import's own gear wins every slot it supplies, whatever the save's mtime
+    builds = tmp_path / "pob"
+    builds.mkdir()
+    save = builds / "old.xml"
+    save.write_text(JANE, encoding="utf-8")
+    os.utime(save, (1_000_000_000, 1_000_000_000))  # 2001: older than any capture
+    s = Services(db_path=tmp_path / "coach.db", engine_root=tmp_path / "engine", pob_builds=builds)
+    try:
+        s.capture_item(_item("13"), slot="Helmet")
+        assert {v.slot: v.source for v in s.character_slots()}["Helmet"] == "captured"
+        if via == "code":
+            s.paste_pob_code(encode_pob_code(JANE))
+        else:
+            assert s.sync_my_build() == "updated"
+        view = {v.slot: v for v in s.character_slots()}["Helmet"]
+        assert view.source == "pob"
+        assert view.item_text == read_pob_xml(JANE).slots["Helmet"]
     finally:
         s.close()

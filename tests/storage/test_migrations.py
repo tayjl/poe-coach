@@ -36,7 +36,7 @@ def test_v1_db_migrates_to_v2_and_keeps_rows(conn, monkeypatch):
         "VALUES (5, 3, 7, 'rough', 'skip')"
     )
 
-    assert db.migrate(conn) == 4
+    assert db.migrate(conn) == 5
 
     snap = conn.execute("SELECT * FROM snapshots WHERE id = 7").fetchone()
     assert (snap["xml"], snap["source"], snap["role"]) == ("<xml/>", "code", "mine")
@@ -50,9 +50,9 @@ def test_v1_db_migrates_to_v2_and_keeps_rows(conn, monkeypatch):
 
 
 def test_v3_rerun_is_noop(conn):
-    assert db.migrate(conn) == 4
-    assert db.migrate(conn) == 4
-    assert conn.execute("SELECT COUNT(*) FROM schema_version").fetchone()[0] == 4
+    assert db.migrate(conn) == 5
+    assert db.migrate(conn) == 5
+    assert conn.execute("SELECT COUNT(*) FROM schema_version").fetchone()[0] == 5
 
 
 def _apply_v2(conn, monkeypatch):
@@ -86,7 +86,7 @@ def test_v2_gear_overrides_migrate_to_captured_gear(conn, monkeypatch):
         "('t1', NULL, 'log_opened', '{}', 'Client.txt', 'g', 20)"
     )
 
-    assert db.migrate(conn) == 4
+    assert db.migrate(conn) == 5
 
     rows = conn.execute(
         "SELECT character_id, slot, raw, item_hash, ts FROM captured_gear ORDER BY 1, 2"
@@ -107,12 +107,12 @@ def test_v2_gear_overrides_migrate_to_captured_gear(conn, monkeypatch):
         None,
     )
 
-    assert db.migrate(conn) == 4  # a second run changes nothing
+    assert db.migrate(conn) == 5  # a second run changes nothing
     again = conn.execute(
         "SELECT character_id, slot, raw, item_hash, ts FROM captured_gear ORDER BY 1, 2"
     ).fetchall()
     assert [tuple(r) for r in again] == [tuple(r) for r in rows]
-    assert conn.execute("SELECT COUNT(*) FROM schema_version").fetchone()[0] == 4
+    assert conn.execute("SELECT COUNT(*) FROM schema_version").fetchone()[0] == 5
 
 
 def test_v3_adds_tables_and_character_columns(conn):
@@ -210,7 +210,7 @@ def test_v4_carries_newest_mine_overrides_to_my_character(conn, monkeypatch):
         "VALUES ('t0', 'log_opened', '{}', 'Client.txt', 'g', 1)"
     )
 
-    assert db.migrate(conn) == 4
+    assert db.migrate(conn) == 5
     expected = [("Helmet", "new hat", "h3", "t2"), ("Ring 1", "ring", "h4", "t2")]
     assert _gear(conn, "My character") == expected
     for table, n in (
@@ -222,15 +222,15 @@ def test_v4_carries_newest_mine_overrides_to_my_character(conn, monkeypatch):
     ):
         assert conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0] == n, table
 
-    assert db.migrate(conn) == 4  # second run is a no-op
+    assert db.migrate(conn) == 5  # second run is a no-op
     assert _gear(conn, "My character") == expected
-    assert conn.execute("SELECT COUNT(*) FROM schema_version").fetchone()[0] == 4
+    assert conn.execute("SELECT COUNT(*) FROM schema_version").fetchone()[0] == 5
 
 
 def test_v4_without_overrides_creates_no_character(conn, monkeypatch):
     _apply_v2(conn, monkeypatch)
     conn.execute("INSERT INTO snapshots (id, source, taken_at) VALUES (1, 'code', 't')")
-    assert db.migrate(conn) == 4
+    assert db.migrate(conn) == 5
     assert conn.execute("SELECT COUNT(*) FROM characters").fetchone()[0] == 0
 
 
@@ -250,10 +250,27 @@ def test_v4_does_not_overwrite_existing_captured_gear(conn, monkeypatch):
         "VALUES (1, 'Helmet', 'kept hat', 'hk', 't1')"
     )
 
-    assert db.migrate(conn) == 4
+    assert db.migrate(conn) == 5
 
     assert _gear(conn, "My character") == [
         ("Boots", "override boots", "hb", "t2"),
         ("Helmet", "kept hat", "hk", "t1"),  # existing row wins
     ]
     assert conn.execute("SELECT COUNT(*) FROM characters").fetchone()[0] == 1
+
+
+def test_v5_adds_the_calibration_result_column_and_keeps_old_rows(conn, monkeypatch):
+    all_migrations = db._migrations()
+    monkeypatch.setattr(db, "_migrations", lambda: all_migrations[:4])
+    assert db.migrate(conn) == 4
+    monkeypatch.setattr(db, "_migrations", lambda: all_migrations)
+    conn.execute("INSERT INTO characters (id, name) VALUES (1, 'Bob')")
+    conn.execute(
+        "INSERT INTO calibrations (character_id, ts, readings, computed, build_sha) "
+        "VALUES (1, 't', '{}', '{}', 's')"
+    )
+
+    assert db.migrate(conn) == 5
+
+    assert "result" in _cols(conn, "calibrations")
+    assert conn.execute("SELECT result FROM calibrations").fetchone()[0] is None
