@@ -81,6 +81,8 @@ def build_family(key: str, builds: list[BuildFile]) -> Family:
         # The in-file name is the primary source; the filename covers renamed/blank names.
         info = _classify(b.name) or _classify(b.path.stem)
         rank, label, act, variant = info or (_RANK_UNKNOWN, b.path.stem, None, None)
+        if str(b.path).startswith("pob:") and b.name.strip():
+            label = b.name.strip()  # a pasted guide's set titles are the labels ("Act 1-3")
         rows.append(
             (rank, variant or "", _file_num(b), b.path.name.lower(), b, label, act, variant)
         )

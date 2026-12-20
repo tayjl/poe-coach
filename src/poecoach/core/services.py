@@ -20,8 +20,18 @@ from enum import StrEnum
 from pathlib import Path
 from typing import Any
 
+from poecoach.calc.compare import SlotDelta, best, candidate_slots, compare
+from poecoach.calc.engine import EngineClient, EngineError
 from poecoach.calc.heuristic import is_gear
-from poecoach.core.models import EngineState, LiveState, Verdict
+from poecoach.calc.slots import ITEM_SLOT_BUILD_IDS, POB_GEAR_SLOTS
+from poecoach.core.models import (
+    EngineState,
+    GuideRef,
+    LiveState,
+    SnapshotRef,
+    UniqueFacts,
+    Verdict,
+)
 from poecoach.core.models import EngineStatus as EngineLiveStatus
 from poecoach.engine.manager import (
     EngineManager,
@@ -29,15 +39,35 @@ from poecoach.engine.manager import (
     LegacyTreeCancelled,
     LegacyTreeError,
 )
+from poecoach.guide.lookup import guide_status
+from poecoach.guide.pobguide import choose_guide, pob_guide_family
 from poecoach.guide.stages import Family, Stage, group_families, pick_stage
 from poecoach.ingest import clientlog
 from poecoach.ingest.buildfile import scan_folder
 from poecoach.ingest.clientlog import Tailer
 from poecoach.ingest.configini import read_active_builds
+from poecoach.ingest.gearsource import GearXml, PobCodeSource, list_saves
 from poecoach.ingest.itemtext import ParsedItem, parse_item, priority_stat_keys
-from poecoach.platform.paths import buildplanner_dir, config_ini_path, find_client_log
+from poecoach.ingest.pobcode import PobCodeError
+from poecoach.ingest.pobsaves import FILE, NEWEST, SaveWatcher
+from poecoach.ingest.pobxml import (
+    apply_overrides,
+    penalty_for_act,
+    read_pob_xml,
+    set_resistance_penalty,
+)
+from poecoach.platform.paths import (
+    buildplanner_dir,
+    config_ini_path,
+    find_client_log,
+    pob2_builds_dir,
+)
 from poecoach.storage import db
+from poecoach.verdict.decide import decide
+from poecoach.verdict.explain import worn_line
 from poecoach.verdict.score import score_item
+from poecoach.verdict.uniques import is_used_by, to_facts, unique_facts
+from poecoach.verdict.worn import item_hash, match_worn, worn_ref
 
 # On the first run (or after a long gap) only this much of the end of Client.txt is read;
 # the whole file can be hundreds of MB and tick() runs on the UI thread.
@@ -48,6 +78,11 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "card.hotkey": None,
     "card.esc_closes": True,
     "ui.fullscreen_tip_shown": False,
+    "mybuild.mode": "newest",  # newest | file
+    "mybuild.file": None,  # the pinned save when mode is "file"
+    "mybuild.folder": None,  # overrides finding the PoB2 Builds folder
+    "guide.pinned": False,  # True: a pasted guide beats the character's .build files
+    "guide.pob_snapshot_id": None,  # snapshots.id of the pasted guide code (role 'guide')
 }
 
 _CURSOR_KEY = "log.cursor"
@@ -80,6 +115,7 @@ class CardStatus(StrEnum):
     UNREADABLE = "unreadable"
     NOT_GEAR = "not_gear"
     NO_GUIDE = "no_guide"
+    WORN = "worn"
 
 
 @dataclass(frozen=True)
@@ -89,6 +125,12 @@ class CardResult:
     item_name: str | None = None
     item_base: str | None = None
     rarity: str | None = None
+    worn_slot: str | None = None  # PoB slot of the copied item when status is WORN
+    worn_updated: bool = (
+        False  # WORN from a changed copy: show "Updated your {slot} from this copy."
+    )
+    candidate_slots: tuple[str, ...] = ()  # PoB slots the item could go in ("I'm wearing this")
+    lines: tuple[str, ...] = ()  # WORN: the one line to show ("You're wearing this in Ring 2.")
 
 
 def _sig(path: Path | None) -> tuple[int, int] | None:
@@ -135,6 +177,7 @@ class Services:
         config_ini: str | Path | None = None,
         buildplanner: str | Path | None = None,
         engine_root: str | Path | None = None,
+        pob_builds: str | Path | None = None,
     ) -> None:
         self._lock = threading.RLock()  # the UI calls in from a worker thread and the UI thread
         self._db = db.open(db_path if db_path is not None else db.default_db_path())
@@ -153,14 +196,28 @@ class Services:
         self._deaths = 0
         self._char: dict[str, Any] = {}  # character, class, level, zone, act
         self._live = LiveState()
+        self._pob_builds = Path(pob_builds) if pob_builds else None
+        self._saves = SaveWatcher()
+        self._mine: dict[str, Any] | None = None  # newest 'mine' snapshot row (without the xml)
+        self._worn_cache: tuple[int, dict[str, str]] | None = None
+        self._pasted_guide: Family | None = None
+        # The engine: one client, owned here, created on the first PoB check. _engine_lock
+        # serialises load/compare; it is never taken together with _lock held, so a slow PoB
+        # call cannot stall tick() or live_state() on the UI thread.
+        self._engine_lock = threading.Lock()
+        self._client: EngineClient | None = None
+        self._loaded: tuple[str, bool] | None = None  # (sha of the loaded xml, legacy_tree)
+        self._closed = False
 
         self._tailer: Tailer | None = None
         self._cursor: dict[str, Any] = {}
         self._refresh_config()
         self._refresh_guides()
+        self._load_pasted_guide()
         self._tailer = self._make_tailer(log) if log else None
         self._poll(session=False)
         self._fold_stored_events()
+        self._load_mine()
         self._live = self._compute_live()
 
     # -- public API ---------------------------------------------------------------------
@@ -174,6 +231,7 @@ class Services:
         with self._lock:
             self._refresh_config()
             self._refresh_guides()
+            self._refresh_my_build()
             self._poll(session=True)
             new = self._compute_live()
             changed = new != self._live
@@ -199,9 +257,91 @@ class Services:
             return self._last_card
 
     def evaluate_item_text(self, text: str) -> CardResult:
+        """The fast card (no engine): the guide rows of the decision table, else the rough
+        verdict. Call check_item next for the PoB-checked card."""
         with self._lock:
             self._last_card = result = self._evaluate(text)
             return result
+
+    def check_item(self, text: str, result: CardResult) -> CardResult:
+        """Upgrade a VERDICT card from `evaluate_item_text(text)` with PoB's numbers (verdict-
+        engine §2). Blocking (loads the build into the engine on the first call and whenever the
+        build, an override or the act changed): call it off the UI thread, as the card does for
+        evaluate_item_text. It never holds the services lock while PoB works, so tick() and
+        live_state() stay instant. Any engine or build problem gives the Rough verdict with a
+        'PoB check unavailable: ...' warning, never an exception."""
+        item = parse_item(text)
+        if result.status is not CardStatus.VERDICT or not isinstance(item, ParsedItem):
+            return result
+        if item.unidentified:
+            return result
+        with self._lock:
+            found = self._current_family_stage(self._live)
+            if found is None:
+                return result
+            xml, unavailable = self._build_for_engine()
+        slots = candidate_slots(item.item_class) or result.candidate_slots[:1]
+        delta: SlotDelta | None = None
+        legacy = False
+        if unavailable is None and not slots:
+            unavailable = "this kind of item isn't compared in PoB yet."
+        if unavailable is None:
+            assert xml is not None
+            try:
+                delta, legacy = self._run_pob(xml, text, slots)
+            except EngineError as e:
+                unavailable = str(e)
+            except (KeyError, TypeError, ValueError) as e:  # a reply we don't understand
+                log.warning("unexpected PoB reply: %r", e)
+                unavailable = "PoB gave an answer poe-coach can't read."
+        with self._lock:
+            found = self._current_family_stage(self._live) or found
+            verdict = self._judge(item, *found, delta, unavailable, legacy)
+            if delta is not None:
+                verdict = dataclasses.replace(
+                    verdict, engine_version=self._engine.status().active_version
+                )
+            card = dataclasses.replace(result, verdict=verdict)
+            self._remember(text, item, verdict)
+            if self._last_card is result:  # a newer copy may have replaced it meanwhile
+                self._last_card = card
+            return card
+
+    def _build_for_engine(self) -> tuple[str | None, str | None]:
+        """(xml for the engine, None) or (None, why not). Call with the lock held."""
+        xml = self.current_build_xml()
+        if xml is None:
+            return None, (
+                "no gear synced yet. Import your character in Path of Building 2, "
+                "or paste a PoB code (Settings → My build)."
+            )
+        try:
+            return set_resistance_penalty(xml, penalty_for_act(self._live.act)), None
+        except PobCodeError as e:
+            return None, str(e)
+
+    def _engine_client(self) -> EngineClient:
+        if self._closed:
+            raise EngineError("PoB engine is closed")
+        if self._client is None:
+            if self._engine.status().state == "not_installed":
+                raise EngineError("Path of Building isn't installed (Settings → Engine).")
+            self._client = EngineClient.from_manager(self._engine)
+        return self._client
+
+    def _run_pob(self, xml: str, text: str, slots: tuple[str, ...]) -> tuple[SlotDelta, bool]:
+        """Load `xml` if it is not the loaded build, then compare `text` in `slots`; the best slot
+        and whether the build is on the legacy tree. Raises EngineError."""
+        key = hashlib.sha256(xml.encode("utf-8")).hexdigest()
+        with self._engine_lock:
+            client = self._engine_client()
+            if self._loaded is None or self._loaded[0] != key:
+                self._loaded = None
+                stats = client.load(xml)
+                self._loaded = (key, bool(stats.get("legacy_tree")))
+            picked = best(compare(client, text, slots))
+            assert picked is not None  # slots is not empty
+            return picked, self._loaded[1]
 
     def get_setting(self, key: str, default: Any = None) -> Any:
         with self._lock:
@@ -309,6 +449,10 @@ class Services:
             pass  # an install finished after close() during quit: the disk state is what counts
 
     def close(self) -> None:
+        self._closed = True
+        client = self._client
+        if client is not None:  # first, and without _lock: it unblocks a running PoB check
+            client.close()
         with self._lock:
             self._db.close()
 
@@ -422,13 +566,18 @@ class Services:
 
     def _current_family_stage(self, live: LiveState) -> tuple[Family, Stage] | None:
         path = self._roster.get(live.character or "")
-        if path is None:
+        files = []
+        if path is not None:
+            for fam in self._families:
+                if any(_same_file(s.build.path, path) for s in fam.stages):
+                    files = [s.build for s in fam.stages]
+                    break
+        # A .build guide wins; a pasted one fills in when there is none, or when it is pinned.
+        fam = choose_guide(files, self._pasted_guide, self.get_setting("guide.pinned") is True)
+        if fam is None:
             return None
-        for fam in self._families:
-            if any(_same_file(s.build.path, path) for s in fam.stages):
-                stage = pick_stage(fam, live.act, live.level)
-                return (fam, stage) if stage else None
-        return None
+        stage = pick_stage(fam, live.act, live.level)
+        return (fam, stage) if stage else None
 
     # -- Client.txt ---------------------------------------------------------------------
 
@@ -510,6 +659,7 @@ class Services:
             act=s.get("act"),
             zone=s.get("zone"),
             deaths_session=self._deaths,
+            gear=self._gear_ref(self._mine) if self._mine else None,
             engine=EngineState(
                 version=None, status=EngineLiveStatus.OFF
             ),  # no PoB engine in Phase 1
@@ -521,6 +671,211 @@ class Services:
             base, stage_id=self._stage_ids.get(str(stage.build.path)), stage_label=stage.label
         )
 
+    # -- my build (PoB2 saves, pasted code, Ctrl+C overrides) -----------------------------
+
+    def sync_my_build(self) -> str:
+        """Re-read the followed save now. 'updated' | 'unchanged' | 'none' (no readable save)."""
+        with self._lock:
+            return self._refresh_my_build(force=True)
+
+    def paste_pob_code(self, text: str, role: str = "mine") -> SnapshotRef:
+        """Store a pasted PoB code (or XML) as My build, or as the guide (role 'guide': its item
+        sets become the stages). Raises PobCodeError (str(e) is for the user) for links, PoE1
+        builds and anything that isn't a PoB2 code."""
+        if role not in ("mine", "guide"):
+            raise ValueError(f"Unknown role: {role}")
+        gear = PobCodeSource(text).fetch()
+        if gear is None:
+            raise PobCodeError("Paste a PoB code first.")
+        if role == "guide":
+            family = pob_guide_family(gear.xml)
+            if family is None:
+                raise PobCodeError("That PoB build has no item sets to use as a guide.")
+            with self._lock:
+                return self._store_guide(gear, family)
+        with self._lock:
+            self._store_mine(gear, "code", None, None)
+            assert self._mine is not None
+            return self._gear_ref(self._mine)
+
+    def _store_guide(self, gear: GearXml, family: Family) -> SnapshotRef:
+        build = read_pob_xml(gear.xml)
+        row = self._db.execute(
+            "SELECT id, taken_at FROM snapshots WHERE role = 'guide' AND sha256 = ?",
+            (gear.sha256,),
+        ).fetchone()
+        taken = row["taken_at"] if row else datetime.now(UTC).isoformat(timespec="seconds")
+        if row is None:
+            sid = self._db.execute(
+                "INSERT INTO snapshots (source, taken_at, xml, role, sha256, build_name, level, "
+                "tree_version) VALUES ('code', ?, ?, 'guide', ?, ?, ?, ?)",
+                (taken, gear.xml, gear.sha256, "Pasted guide", build.level, build.tree_version),
+            ).lastrowid
+        else:
+            sid = row["id"]
+        self.set_setting("guide.pob_snapshot_id", sid)
+        self._pasted_guide = family
+        self._live = self._compute_live()
+        return SnapshotRef(source="code", name="Pasted guide", taken_at=taken, level_at=build.level)
+
+    def _load_pasted_guide(self) -> None:
+        sid = self.get_setting("guide.pob_snapshot_id")
+        row = (
+            self._db.execute(
+                "SELECT xml FROM snapshots WHERE id = ? AND role = 'guide'", (sid,)
+            ).fetchone()
+            if sid is not None
+            else None
+        )
+        try:
+            self._pasted_guide = pob_guide_family(row["xml"]) if row and row["xml"] else None
+        except PobCodeError:
+            self._pasted_guide = None
+
+    def mark_equipped(self, slot: str, item_text: str) -> None:
+        """Record that `item_text` is now worn in PoB slot `slot` (until the next newer save)."""
+        if slot not in POB_GEAR_SLOTS:
+            raise ValueError(f"Unknown PoB slot: {slot}")
+        with self._lock:
+            if self._mine is None:
+                raise ValueError("No build loaded: sync or paste a PoB build first.")
+            self._set_override(self._mine["id"], slot, item_text)
+
+    def list_my_build_saves(self) -> list[Path]:
+        """The saves the picker offers, newest first."""
+        with self._lock:
+            folder = self._pob_folder()
+        return list_saves(folder) if folder is not None else []
+
+    def current_build_xml(self) -> str | None:
+        """My build's XML with the Ctrl+C overrides applied, or None. The engine load (step 2.9)
+        takes this, off the UI thread."""
+        with self._lock:
+            if self._mine is None:
+                return None
+            row = self._db.execute(
+                "SELECT xml FROM snapshots WHERE id = ?", (self._mine["id"],)
+            ).fetchone()
+            overrides = self._overrides(self._mine["id"])
+        if row is None or row["xml"] is None:
+            return None
+        return apply_overrides(row["xml"], overrides) if overrides else row["xml"]
+
+    def _pob_folder(self) -> Path | None:
+        folder = self.get_setting("mybuild.folder")
+        return pob2_builds_dir(Path(folder) if folder else self._pob_builds)
+
+    def _refresh_my_build(self, force: bool = False) -> str:
+        mode = self.get_setting("mybuild.mode")
+        chosen = self.get_setting("mybuild.file")
+        read = self._saves.poll(
+            self._pob_folder(),
+            FILE if mode == FILE else NEWEST,
+            Path(chosen) if chosen else None,
+            force,
+        )
+        if read is None:
+            return "none" if force else "unchanged"
+        mine = self._mine
+        if not force and mine is not None and mine["source"] == "code":
+            # A pasted code stays until a save newer than the paste appears.
+            taken = datetime.fromisoformat(mine["taken_at"]).timestamp()
+            if read.mtime_ns / 1e9 <= taken:
+                return "unchanged"
+        changed = self._store_mine(read.gear, "import", read.gear.origin, read.mtime_ns)
+        return "updated" if changed else "unchanged"
+
+    def _store_mine(
+        self, gear: GearXml, source: str, origin_path: str | None, mtime_ns: int | None
+    ) -> bool:
+        """Insert a snapshot unless it is the same XML as the current one. True if stored."""
+        if self._mine is not None and self._mine["sha256"] == gear.sha256:
+            return False
+        try:
+            build = read_pob_xml(gear.xml)
+        except PobCodeError as e:
+            log.warning("unreadable PoB build %s: %s", gear.origin, e)
+            return False
+        name = Path(origin_path).stem if origin_path else "Pasted code"
+        taken = datetime.now(UTC).isoformat(timespec="seconds")
+        c = self._db
+        c.execute("BEGIN IMMEDIATE")
+        try:
+            sid = c.execute(
+                "INSERT INTO snapshots (source, taken_at, xml, role, origin_path, origin_mtime_ns, "
+                "sha256, build_name, level, tree_version) "
+                "VALUES (?, ?, ?, 'mine', ?, ?, ?, ?, ?, ?)",
+                (
+                    source,
+                    taken,
+                    gear.xml,
+                    origin_path,
+                    mtime_ns,
+                    gear.sha256,
+                    name,
+                    build.level,
+                    build.tree_version,
+                ),
+            ).lastrowid
+            c.execute("DELETE FROM gear_overrides WHERE snapshot_id != ?", (sid,))
+            c.execute("COMMIT")
+        except BaseException:
+            c.execute("ROLLBACK")
+            raise
+        self._load_mine()
+        return True
+
+    def _load_mine(self) -> None:
+        row = self._db.execute(
+            "SELECT id, sha256, source, taken_at, build_name, level FROM snapshots "
+            "WHERE role = 'mine' ORDER BY id DESC LIMIT 1"
+        ).fetchone()
+        self._mine = dict(row) if row else None
+        self._worn_cache = None
+
+    @staticmethod
+    def _gear_ref(mine: dict[str, Any]) -> SnapshotRef:
+        return SnapshotRef(
+            source="code" if mine["source"] == "code" else "save",
+            name=mine["build_name"],
+            taken_at=mine["taken_at"],
+            level_at=mine["level"],
+        )
+
+    def _overrides(self, snapshot_id: int) -> dict[str, str]:
+        rows = self._db.execute(
+            "SELECT slot, raw FROM gear_overrides WHERE snapshot_id = ?", (snapshot_id,)
+        )
+        return {r["slot"]: r["raw"] for r in rows}
+
+    def _set_override(self, snapshot_id: int, slot: str, item_text: str) -> None:
+        self._db.execute(
+            "INSERT INTO gear_overrides (snapshot_id, slot, raw, item_hash, ts) "
+            "VALUES (?, ?, ?, ?, ?) ON CONFLICT(snapshot_id, slot) DO UPDATE SET "
+            "raw = excluded.raw, item_hash = excluded.item_hash, ts = excluded.ts",
+            (
+                snapshot_id,
+                slot,
+                item_text.strip(),
+                item_hash(item_text),
+                datetime.now(UTC).isoformat(timespec="seconds"),
+            ),
+        )
+
+    def _worn_items(self) -> dict[str, str]:
+        """PoB slot -> raw item text of My build, with the overrides on top."""
+        if self._mine is None:
+            return {}
+        sid = self._mine["id"]
+        if self._worn_cache is None or self._worn_cache[0] != sid:
+            row = self._db.execute("SELECT xml FROM snapshots WHERE id = ?", (sid,)).fetchone()
+            try:
+                slots = read_pob_xml(row["xml"]).slots if row and row["xml"] else {}
+            except PobCodeError:
+                slots = {}
+            self._worn_cache = (sid, slots)
+        return {**self._worn_cache[1], **self._overrides(sid)}
+
     # -- items --------------------------------------------------------------------------
 
     def _evaluate(self, text: str) -> CardResult:
@@ -528,20 +883,88 @@ class Services:
         if not isinstance(item, ParsedItem):
             starts_like_item = text.lstrip().startswith(("Item Class:", "Rarity:"))
             return CardResult(CardStatus.UNREADABLE if starts_like_item else CardStatus.NOT_ITEM)
-        fields = {"item_name": item.name, "item_base": item.base, "rarity": item.rarity}
+        fields: dict[str, Any] = {
+            "item_name": item.name,
+            "item_base": item.base,
+            "rarity": item.rarity,
+        }
         if not is_gear(item):
             self._remember(text, item, None)
             return CardResult(CardStatus.NOT_GEAR, **fields)
-        stage = self._current_stage(self._live)
-        if stage is None:
+        worn = match_worn(text, self._worn_items())
+        fields["candidate_slots"] = worn.candidate_slots
+        if worn.kind != "new" and self._mine is not None:
+            if worn.kind == "changed" and worn.slot is not None:
+                # Decision 4: same item, other mods -> the slot follows the copy.
+                self._set_override(self._mine["id"], worn.slot, text)
+            self._remember(text, item, None)
+            return CardResult(
+                CardStatus.WORN,
+                worn_slot=worn.slot,
+                worn_updated=worn.kind == "changed",
+                lines=(worn_line(worn.slot, worn.kind == "changed"),),
+                **fields,
+            )
+        found = self._current_family_stage(self._live)
+        if found is None:
             self._remember(text, item, None)
             return CardResult(CardStatus.NO_GUIDE, **fields)
-        verdict = dataclasses.replace(
-            score_item(item, stage, self._live.level),
-            created_at=datetime.now(UTC).isoformat(timespec="seconds"),
-        )
+        verdict = self._judge(item, *found)
         self._remember(text, item, verdict)
         return CardResult(CardStatus.VERDICT, verdict, **fields)
+
+    def _judge(
+        self,
+        item: ParsedItem,
+        fam: Family,
+        stage: Stage,
+        delta: SlotDelta | None = None,
+        unavailable: str | None = None,
+        legacy_tree: bool = False,
+    ) -> Verdict:
+        """Gather the inputs of the decision table (cheap, no engine) and apply it. Call with the
+        lock held."""
+        level = self._live.level
+        rough = dataclasses.replace(
+            score_item(item, stage, level),
+            created_at=datetime.now(UTC).isoformat(timespec="seconds"),
+        )
+        guide: GuideRef | None = None
+        unique: UniqueFacts | None = None
+        build_ids = ITEM_SLOT_BUILD_IDS.get(item.slot or "")
+        if item.rarity.upper() == "UNIQUE" and build_ids:
+            guide = guide_status(fam, stage, build_ids[0], item.name, level)
+            if (record := unique_facts(item.name)) is not None:
+                unique = to_facts(record, is_used_by(record, self._build_gem_texts(stage)))
+        compared = None
+        if delta is not None and (raw := self._worn_items().get(delta.slot)):
+            compared = worn_ref(delta.slot, raw)
+        return decide(
+            item,
+            rough,
+            guide=guide,
+            unique=unique,
+            delta=delta,
+            level=level,
+            legacy_tree=legacy_tree,
+            compared=compared,
+            snapshot=self._gear_ref(self._mine) if self._mine else None,
+            unavailable=unavailable,
+        )
+
+    def _build_gem_texts(self, stage: Stage) -> list[str]:
+        """Gem names/ids of My build plus the guide's skill ids: what 'used by your build' means."""
+        texts = [s.id for s in stage.build.skills]
+        if self._mine is not None:
+            row = self._db.execute(
+                "SELECT xml FROM snapshots WHERE id = ?", (self._mine["id"],)
+            ).fetchone()
+            try:
+                gems = read_pob_xml(row["xml"]).gems if row and row["xml"] else ()
+            except PobCodeError:
+                gems = ()
+            texts += [t for g in gems if g.enabled for t in (g.name, g.gem_id)]
+        return texts
 
     def _remember(self, text: str, item: ParsedItem, verdict: Verdict | None) -> None:
         digest = hashlib.sha256(text.strip().encode("utf-8")).hexdigest()

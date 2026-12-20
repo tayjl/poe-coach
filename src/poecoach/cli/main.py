@@ -15,7 +15,7 @@ EXIT_OK, EXIT_NO_DATA, EXIT_USAGE, EXIT_DB_BUSY = 0, 1, 2, 3
 
 def _common() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(add_help=False)
-    p.add_argument("--json", action="store_true", help="print one poecoach/1 JSON object")
+    p.add_argument("--json", action="store_true", help="print one poecoach/2 JSON object")
     p.add_argument("--db", help="SQLite database (default: the app's)")
     p.add_argument("--client-log", help="Client.txt path (default: auto-detect)")
     p.add_argument("--config-ini", help="PoE2 Config.ini path (default: auto-detect)")

@@ -21,6 +21,7 @@ def status(svc: Services) -> dict[str, Any]:
 def evaluate_item(svc: Services, text: str) -> dict[str, Any]:
     """status is a CardStatus value; verdict is a Verdict dict only when status == "verdict"."""
     card = svc.evaluate_item_text(text)
+    card = svc.check_item(text, card)  # PoB numbers; falls back to Rough with a reason
     return {
         "schema": SCHEMA,
         "status": card.status.value,
@@ -28,6 +29,9 @@ def evaluate_item(svc: Services, text: str) -> dict[str, Any]:
         "item_base": card.item_base,
         "rarity": card.rarity,
         "verdict": card.verdict.to_dict() if card.verdict else None,
+        "worn_slot": card.worn_slot,
+        "worn_updated": card.worn_updated,
+        "lines": list(card.lines),
     }
 
 

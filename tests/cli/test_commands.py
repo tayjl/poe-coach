@@ -51,7 +51,7 @@ def _run_json(capsys, argv):
 def test_status_json(capsys, opts):
     code, data = _run_json(capsys, ["status", "--json", *opts])
     assert code == 0
-    assert data["schema"] == SCHEMA
+    assert data["schema"] == SCHEMA == "poecoach/2"
     assert data["log_found"] is True
     live = LiveState.from_dict(data)
     assert (live.character, live.class_, live.level) == ("TestLich", "Lich", 21)

@@ -73,6 +73,11 @@ end
 local STAT_KEYS = {
 	"Life", "EnergyShield", "Mana", "Spirit", "TotalEHP",
 	"TotalDPS", "CombinedDPS", "FullDPS", "TotalDotDPS", "DecayInflictedTotal", "Str", "Dex", "Int",
+	-- Resist is already clamped to the max; MissingXResist = max - Resist is how far under the cap
+	-- it sits (the max itself is not an output key, so callers get the cap as Resist + Missing).
+	"FireResist", "ColdResist", "LightningResist", "ChaosResist",
+	"FireResistOverCap", "ColdResistOverCap", "LightningResistOverCap", "ChaosResistOverCap",
+	"MissingFireResist", "MissingColdResist", "MissingLightningResist", "MissingChaosResist",
 }
 
 -- Main-skill DPS as one number. CalcOffence.lua starts CombinedDPS at TotalDPS (hit DPS) and adds

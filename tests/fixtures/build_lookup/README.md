@@ -1,0 +1,1 @@
+Derived from tests/fixtures/build (the fake guide): ACT 1 keeps Fake Crown from level 5; ACT 2 drops it and adds Ring2 Fake Signet (20+); EARLY ENDGAME adds Amulet1 Fake Amulet. Hand-modified to exercise guide_status.

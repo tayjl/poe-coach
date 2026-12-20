@@ -1,0 +1,74 @@
+{
+ "author": "FAKEAUTHOR",
+ "link": "https://example.invalid/builds/fake-guide",
+ "ascendancy": "Witch3",
+ "name": "ACT 1 - [1.0] Fake Guide Lea",
+ "passives": [
+  {
+   "id": "cast_speed10"
+  }
+ ],
+ "skills": [
+  {
+   "id": "Metadata/Items/Gems/SkillGemFakeBolt",
+   "level_interval": [
+    6,
+    100
+   ],
+   "support_skills": [
+    {
+     "id": "Metadata/Items/Gem/SupportGemFakeOne"
+    },
+    {
+     "id": "Metadata/Items/Gem/SupportGemFakeTwo"
+    }
+   ]
+  },
+  {
+   "id": "Metadata/Items/Gems/SkillGemFakeNova"
+  }
+ ],
+ "inventory_slots": [
+  {
+   "additional_text": "Fake Wand\n1. 9% increased Cast Speed\n2. 25% increased Chaos Damage\n3. +1 to Level of all Spell Skills",
+   "inventory_id": "Weapon1",
+   "slot_x": 0,
+   "slot_y": 0,
+   "level_interval": [
+    1,
+    100
+   ]
+  },
+  {
+   "additional_text": "",
+   "inventory_id": "Helm1",
+   "slot_x": 0,
+   "slot_y": 0,
+   "unique_name": "Fake Crown",
+   "level_interval": [
+    5,
+    100
+   ]
+  },
+  {
+   "additional_text": "Greater Life Flask",
+   "inventory_id": "Flask1",
+   "slot_x": 0,
+   "slot_y": 0,
+   "level_interval": [
+    10,
+    100
+   ]
+  },
+  {
+   "additional_text": "Fake Ring\n1. +60 to maximum Life\n2. 3.1 Life Regeneration per second",
+   "inventory_id": "Ring1",
+   "slot_x": 0,
+   "slot_y": 0,
+   "level_interval": [
+    20,
+    100
+   ]
+  }
+ ]
+}

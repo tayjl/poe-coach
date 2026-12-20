@@ -1,12 +1,17 @@
+import os
 import shutil
 import sqlite3
 import threading
+import time
 from pathlib import Path
 
 import pytest
 
+from poecoach.calc.engine import EngineError
 from poecoach.core.models import EngineState, EngineStatus, LiveState, VerdictKind
 from poecoach.core.services import CardResult, CardStatus, Services
+from poecoach.ingest.pobcode import PobCodeError, encode_pob_code
+from poecoach.ingest.pobxml import read_pob_xml
 from poecoach.platform.paths import buildplanner_dir, config_ini_path, find_client_log
 
 FIX = Path(__file__).parents[1] / "fixtures"
@@ -26,12 +31,15 @@ def env(tmp_path):
         'ACT 2 - [1.0] Fake Guide League.build"}]\n',
         encoding="utf-8",
     )
+    pob = tmp_path / "PobBuilds"
+    pob.mkdir()
     return {
         "db_path": tmp_path / "coach.db",
         "client_log": log,
         "config_ini": ini,
         "buildplanner": bp,
         "engine_root": tmp_path / "engine",  # never the machine's real engine
+        "pob_builds": pob,  # never the machine's real PoB2 saves
     }
 
 
@@ -40,6 +48,15 @@ def svc(env):
     s = Services(**env)
     yield s
     s.close()
+
+
+def test_default_services_see_no_pob_saves(tmp_path):
+    # conftest points Documents at an empty folder and clears APPDATA
+    s = Services(db_path=tmp_path / "coach.db", engine_root=tmp_path / "engine")
+    try:
+        assert s._pob_folder() is None
+    finally:
+        s.close()
 
 
 def _append(path: Path, *lines: str) -> None:
@@ -318,3 +335,336 @@ def test_log_found_and_engine_off(svc, tmp_path):
     missing = Services(db_path=tmp_path / "m.db", client_log=tmp_path / "none.txt")
     assert missing.log_found is False
     missing.close()
+
+
+# -- My build (step 2.6) --------------------------------------------------------------
+
+POB = FIX / "pob"
+JANE = (POB / "jane_lich.xml").read_text(encoding="utf-8")
+TITAN = (POB / "titan_2h.xml").read_text(encoding="utf-8")
+LINK_MESSAGE = (
+    "poe-coach doesn't open links. Open the page, copy its PoB code, and paste the code here."
+)
+
+
+def _save(folder: Path, name: str, text: str, age: float = 0) -> Path:
+    p = folder / name
+    p.write_text(text, encoding="utf-8")
+    t = time.time() - age
+    os.utime(p, (t, t))
+    return p
+
+
+def _rows(db_path: Path, sql: str):
+    conn = sqlite3.connect(db_path)
+    try:
+        return conn.execute(sql).fetchall()
+    finally:
+        conn.close()
+
+
+def _settle(svc) -> None:
+    svc.tick()
+    svc.tick()
+
+
+def test_tick_picks_up_the_newest_save_on_the_second_tick(svc, env):
+    _save(env["pob_builds"], "old.xml", TITAN, age=100)
+    _save(env["pob_builds"], "new.xml", JANE, age=1)
+    assert svc.live_state().gear is None
+    svc.tick()
+    assert svc.live_state().gear is None  # settling
+    assert svc.tick() is True
+    gear = svc.live_state().gear
+    assert (gear.source, gear.name, gear.level_at) == ("save", "new", 50)
+    row = _rows(
+        env["db_path"],
+        "SELECT source, role, build_name, level, tree_version, sha256, origin_path FROM snapshots",
+    )
+    assert len(row) == 1 and row[0][:4] == ("import", "mine", "new", 50)
+    assert row[0][4] and len(row[0][5]) == 64 and row[0][6].endswith("new.xml")
+
+
+def test_same_content_saved_again_makes_no_new_row(svc, env):
+    _save(env["pob_builds"], "a.xml", JANE)
+    _settle(svc)
+    _save(env["pob_builds"], "a.xml", JANE, age=-30)  # touched, not changed
+    _settle(svc)
+    assert _rows(env["db_path"], "SELECT COUNT(*) FROM snapshots") == [(1,)]
+
+
+def test_a_newer_save_clears_overrides_and_changes_the_build(svc, env):
+    _save(env["pob_builds"], "a.xml", JANE, age=100)
+    _settle(svc)
+    svc.mark_equipped("Ring 1", _item("01"))
+    assert _item("01").strip() in svc.current_build_xml()
+    _save(env["pob_builds"], "b.xml", TITAN)
+    _settle(svc)
+    assert svc.live_state().gear.name == "b"
+    assert _rows(env["db_path"], "SELECT COUNT(*) FROM gear_overrides") == [(0,)]
+    assert "Rune Loop" not in svc.current_build_xml()
+
+
+def test_pinned_file_mode_ignores_a_newer_save(svc, env):
+    pinned = _save(env["pob_builds"], "pin.xml", JANE, age=100)
+    _save(env["pob_builds"], "newer.xml", TITAN, age=1)
+    svc.set_setting("mybuild.mode", "file")
+    svc.set_setting("mybuild.file", str(pinned))
+    _settle(svc)
+    assert svc.live_state().gear.name == "pin"
+    assert svc.get_setting("mybuild.mode") == "file"
+
+
+def test_my_build_settings_defaults(svc):
+    assert svc.get_setting("mybuild.mode") == "newest"
+    assert svc.get_setting("mybuild.file") is None
+    assert svc.get_setting("mybuild.folder") is None
+
+
+def test_folder_setting_overrides_discovery_and_saves_are_listed(svc, env, tmp_path):
+    other = tmp_path / "Elsewhere"
+    other.mkdir()
+    _save(env["pob_builds"], "here.xml", JANE)
+    older = _save(other, "there.xml", TITAN, age=10)
+    newer = _save(other, "there2.xml", JANE, age=1)
+    assert [p.name for p in svc.list_my_build_saves()] == ["here.xml"]
+    svc.set_setting("mybuild.folder", str(other))
+    assert svc.list_my_build_saves() == [newer, older]
+
+
+def test_sync_reads_now_without_waiting_for_the_settle(svc, env):
+    assert svc.sync_my_build() == "none"
+    _save(env["pob_builds"], "a.xml", JANE)
+    assert svc.sync_my_build() == "updated"
+    assert svc.live_state().gear is None  # the next tick reports the change
+    assert svc.tick() is True and svc.live_state().gear.name == "a"
+    assert svc.sync_my_build() == "unchanged"
+
+
+def test_my_build_survives_a_restart(env):
+    s = Services(**env)
+    _save(env["pob_builds"], "a.xml", JANE)
+    s.sync_my_build()
+    s.close()
+    s = Services(**env)
+    assert s.live_state().gear.name == "a"
+    s.close()
+
+
+def test_paste_code_stores_a_code_snapshot(svc, env):
+    ref = svc.paste_pob_code(encode_pob_code(JANE))
+    assert (ref.source, ref.name, ref.level_at) == ("code", "Pasted code", 50)
+    assert _rows(env["db_path"], "SELECT source, role, origin_path FROM snapshots") == [
+        ("code", "mine", None)
+    ]
+    svc.tick()
+    assert svc.live_state().gear == ref
+
+
+def test_paste_code_refuses_links_junk_and_the_guide_role(svc):
+    with pytest.raises(PobCodeError) as e:
+        svc.paste_pob_code("https://pobb.in/abc")
+    assert str(e.value) == LINK_MESSAGE
+    with pytest.raises(PobCodeError):
+        svc.paste_pob_code("   ")
+    with pytest.raises(PobCodeError):
+        svc.paste_pob_code("<PathOfBuilding></PathOfBuilding>")
+    with pytest.raises(ValueError):
+        svc.paste_pob_code(encode_pob_code(JANE), role="nobody")
+    assert svc.live_state().gear is None
+
+
+def test_a_pasted_code_stays_until_a_newer_save_appears(svc, env):
+    _save(env["pob_builds"], "old.xml", TITAN, age=3600)
+    svc.paste_pob_code(encode_pob_code(JANE))
+    _settle(svc)
+    assert svc.live_state().gear.source == "code"
+    _save(env["pob_builds"], "fresh.xml", TITAN, age=-60)
+    _settle(svc)
+    assert svc.live_state().gear.name == "fresh"
+
+
+def test_mark_equipped_validates_and_upserts(svc, env):
+    with pytest.raises(ValueError, match="No build"):
+        svc.mark_equipped("Ring 1", _item("01"))
+    svc.paste_pob_code(encode_pob_code(JANE))
+    with pytest.raises(ValueError, match="Ring 9"):
+        svc.mark_equipped("Ring 9", _item("01"))
+    svc.mark_equipped("Ring 2", _item("01"))
+    svc.mark_equipped("Ring 2", _item("20"))
+    assert _rows(env["db_path"], "SELECT slot, raw FROM gear_overrides") == [
+        ("Ring 2", _item("20").strip())
+    ]
+    assert read_pob_xml(svc.current_build_xml()).slots["Ring 2"] == _item("20").strip()
+
+
+def test_current_build_xml_without_a_build_is_none(svc):
+    assert svc.current_build_xml() is None
+
+
+def test_copying_a_worn_item_gives_a_worn_card(svc):
+    svc.paste_pob_code(encode_pob_code(JANE))
+    svc.mark_equipped("Ring 2", _item("01"))
+    r = svc.evaluate_item_text(_item("01"))
+    assert (r.status, r.worn_slot, r.worn_updated) == (CardStatus.WORN, "Ring 2", False)
+    assert r.candidate_slots == ("Ring 1", "Ring 2") and r.verdict is None
+
+
+def test_copying_a_changed_worn_item_updates_the_slot_once(svc, env):
+    svc.paste_pob_code(encode_pob_code(JANE))
+    svc.mark_equipped("Ring 1", _item("20"))
+    edited = _item("20").replace("+55(40-60) to maximum Life", "+41(40-60) to maximum Life")
+    r = svc.evaluate_item_text(edited)
+    assert (r.status, r.worn_slot, r.worn_updated) == (CardStatus.WORN, "Ring 1", True)
+    assert read_pob_xml(svc.current_build_xml()).slots["Ring 1"] == edited.strip()
+    again = svc.evaluate_item_text(edited)
+    assert (again.status, again.worn_updated) == (CardStatus.WORN, False)
+    assert _rows(env["db_path"], "SELECT COUNT(*) FROM gear_overrides") == [(1,)]
+
+
+def test_copying_a_new_ring_is_judged_and_offers_both_rings(svc):
+    svc.paste_pob_code(encode_pob_code(JANE))
+    svc.mark_equipped("Ring 1", _item("20"))
+    r = svc.evaluate_item_text(_item("01"))
+    assert r.status in (CardStatus.VERDICT, CardStatus.NO_GUIDE)
+    assert r.candidate_slots == ("Ring 1", "Ring 2")
+
+
+def test_without_a_build_nothing_is_worn(svc):
+    r = svc.evaluate_item_text(_item("01"))
+    assert r.status != CardStatus.WORN and r.worn_slot is None
+
+
+# -- step 2.9: guide from a PoB code, the engine and the decision table ---------------------
+
+
+GUIDE_XML = (POB / "guide_two_sets.xml").read_text(encoding="utf-8")
+
+
+def test_a_pasted_guide_is_stored_and_survives_a_restart(svc, env):
+    ref = svc.paste_pob_code(encode_pob_code(GUIDE_XML), role="guide")
+    assert ref.source == "code"
+    assert svc.live_state().gear is None  # the guide is not My build
+    assert _rows(env["db_path"], "SELECT role FROM snapshots") == [("guide",)]
+    again = Services(**env)
+    try:
+        assert again._pasted_guide is not None
+        assert [s.label for s in again._pasted_guide.stages] == ["Act 1-3", "Endgame"]
+    finally:
+        again.close()
+
+
+def test_the_build_file_wins_over_a_pasted_guide_unless_pinned(svc):
+    svc.paste_pob_code(encode_pob_code(GUIDE_XML), role="guide")
+    live = svc.live_state()
+    fam, _stage = svc._current_family_stage(live)
+    assert fam is not svc._pasted_guide  # TestLich has an ACT .build guide
+    svc.set_setting("guide.pinned", True)
+    fam, stage = svc._current_family_stage(live)
+    assert fam is svc._pasted_guide and stage.label in ("Act 1-3", "Endgame")
+
+
+def test_a_guide_code_without_item_sets_is_refused(svc):
+    xml = GUIDE_XML.replace("<Items ", "<Nope ").replace("</Items>", "</Nope>")
+    with pytest.raises(PobCodeError):
+        svc.paste_pob_code(encode_pob_code(xml), role="guide")
+
+
+def test_check_item_without_a_build_is_rough_with_a_reason(svc):
+    fast = svc.evaluate_item_text(_item("20"))
+    card = svc.check_item(_item("20"), fast)
+    v = card.verdict
+    assert v is not None and v.method.value == "rough" and "Rough" in v.chips
+    assert v.warnings[-1].startswith("PoB check unavailable: no gear synced yet.")
+    assert svc.last_card() is card
+
+
+def test_check_item_without_the_engine_is_rough_with_a_reason(svc):
+    svc.paste_pob_code(encode_pob_code(JANE))
+    svc.mark_equipped("Ring 1", _item("20"))
+    fast = svc.evaluate_item_text(_item("01"))
+    v = svc.check_item(_item("01"), fast).verdict
+    assert v is not None and v.method.value == "rough"
+    assert "PoB check unavailable: Path of Building isn't installed" in v.warnings[-1]
+
+
+def test_check_item_leaves_other_cards_alone(svc):
+    worn = svc.evaluate_item_text(_item("20"))
+    assert svc.check_item(_item("20"), worn) is not None
+    svc.paste_pob_code(encode_pob_code(JANE))
+    svc.mark_equipped("Ring 1", _item("20"))
+    card = svc.evaluate_item_text(_item("20"))
+    assert card.status is CardStatus.WORN and svc.check_item(_item("20"), card) is card
+    assert card.lines == ("You're wearing this in Ring 1.",)
+
+
+def test_a_slow_pob_check_does_not_block_the_services_lock(svc):
+    """check_item runs off the UI thread and must not hold the services lock while PoB works."""
+    svc.paste_pob_code(encode_pob_code(JANE))
+    entered, release = threading.Event(), threading.Event()
+
+    class SlowClient:
+        def load(self, xml):
+            entered.set()
+            release.wait(10)
+            raise EngineError("PoB worker timed out")
+
+        def close(self):
+            release.set()
+
+    svc._client = SlowClient()
+    fast = svc.evaluate_item_text(_item("01"))
+    out = {}
+    worker = threading.Thread(target=lambda: out.update(card=svc.check_item(_item("01"), fast)))
+    worker.start()
+    assert entered.wait(10)
+    started = time.monotonic()
+    svc.live_state()
+    svc.tick()
+    svc.get_setting("card.trigger")
+    assert time.monotonic() - started < 1  # the UI thread's calls were not queued behind PoB
+    release.set()
+    worker.join(10)
+    assert out["card"].verdict.warnings[-1] == "PoB check unavailable: PoB worker timed out"
+
+
+def test_a_failed_load_is_retried_not_remembered(svc):
+    svc.paste_pob_code(encode_pob_code(JANE))
+    calls = []
+
+    class Flaky:
+        def load(self, xml):
+            calls.append(1)
+            raise EngineError("PoB worker is restarting; retry in 1s")
+
+        def close(self):
+            pass
+
+    svc._client = Flaky()
+    fast = svc.evaluate_item_text(_item("01"))
+    svc.check_item(_item("01"), fast)
+    svc.check_item(_item("01"), fast)
+    assert len(calls) == 2
+
+
+@pytest.mark.pob
+def test_check_item_with_the_real_engine_gives_pob_numbers(env):
+    from poecoach.engine.manager import EngineManager
+
+    status = EngineManager().status()
+    if status.state not in ("ready", "update_available") or not status.active_version:
+        pytest.skip(f"PoB engine not installed (state: {status.state})")
+    s = Services(**{**env, "engine_root": None})
+    try:
+        s.paste_pob_code(encode_pob_code(JANE))
+        fast = s.evaluate_item_text(_item("01"))
+        assert fast.status is CardStatus.VERDICT
+        card = s.check_item(_item("01"), fast)
+        v = card.verdict
+        assert v is not None and v.method.value == "pob" and v.engine_version
+        assert v.slot in ("Ring 1", "Ring 2")
+        assert v.dps_pct is not None and v.ehp_pct is not None
+        assert v.lines[1].startswith("DPS ")
+        assert (v.dps_pct, v.ehp_pct) != (0, 0) or v.life  # a real swap moved something
+    finally:
+        s.close()
