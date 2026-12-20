@@ -68,6 +68,7 @@ class EngineClient:
         self._last_activity = clock()
         self._idle_timer: threading.Timer | None = None
         self._lock = threading.Lock()
+        self._timer_lock = threading.Lock()  # guards `_idle_timer` only
         self._closing = False  # set by close() and never cleared, so nothing respawns afterwards
         self._proc: subprocess.Popen[bytes] | None = None
         self._lines: queue.Queue[bytes | None] = queue.Queue()
@@ -214,14 +215,21 @@ class EngineClient:
             return
         timer = threading.Timer(delay, self._idle_check)
         timer.daemon = True
-        self._idle_timer = timer
-        timer.start()
+        with self._timer_lock:  # the busy branch calls this without `_lock`: swap, never add
+            if self._closing:
+                return
+            if self._idle_timer is not None:
+                self._idle_timer.cancel()
+            self._idle_timer = timer
+            timer.start()
 
     def _idle_check(self) -> None:
         """Stop the worker if it has been idle for `idle_timeout`, else wait out the rest.
 
         Skips while an op holds the lock (that op is activity). The next op restarts the worker
         and replays the loaded build, as after a crash but without a backoff."""
+        if self._closing:
+            return
         if not self._lock.acquire(blocking=False):
             self._arm_idle(self._idle_timeout)
             return
@@ -292,7 +300,8 @@ class EngineClient:
         return EngineError(reason)
 
     def _kill(self) -> None:
-        timer, self._idle_timer = self._idle_timer, None
+        with self._timer_lock:
+            timer, self._idle_timer = self._idle_timer, None
         if timer is not None:
             timer.cancel()
         proc, self._proc = self._proc, None

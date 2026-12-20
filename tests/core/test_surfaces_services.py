@@ -1,0 +1,312 @@
+"""Services for the surfaces (3.0): build stats, tree hooks, card history, display mode."""
+
+import dataclasses
+import json
+import shutil
+import threading
+import types
+from pathlib import Path
+
+import pytest
+
+from poecoach.calc.engine import EngineClient, EngineError
+from poecoach.core.models import SCHEMA, BuildStats, CardHistoryRow, Method, StatDelta, VerdictKind
+from poecoach.core.services import DEFAULT_SETTINGS, Services
+from poecoach.ingest.pobcode import encode_pob_code
+from poecoach.ingest.pobxml import resistance_penalty, set_resistance_penalty
+
+FIX = Path(__file__).parents[1] / "fixtures"
+JANE = (FIX / "pob" / "jane_lich.xml").read_text(encoding="utf-8")
+
+_ELEMENTS = ("Fire", "Cold", "Lightning", "Chaos")
+
+
+def _side(dps=100.0, ehp=1000.0, life=50, resist=75):
+    side = {
+        "dps": dps,
+        "TotalEHP": ehp,
+        "Life": life,
+        "EnergyShield": 20,
+        "Mana": 30,
+        "Spirit": 100,
+        "Str": 10,
+        "Dex": 20,
+        "Int": 30,
+    }
+    for e in _ELEMENTS:
+        side[f"{e}Resist"] = resist
+        side[f"Missing{e}Resist"] = 75 - resist
+    return side
+
+
+class Client:
+    def __init__(self, fail=False):
+        self.loads = 0
+        self.fail = fail
+
+    def load(self, xml):
+        self.loads += 1
+        if self.fail:
+            raise EngineError("worker would not start")
+        return {**_side(resist=60), "legacy_tree": 0, "showAverage": 0}
+
+    def eval_nodes(self, add=(), remove=(), attribute=None):
+        self.args = (tuple(add), tuple(remove), attribute)
+        return {"before": _side(), "after": _side(dps=120.0, ehp=1100.0, life=80, resist=70)}
+
+    def eval_item(self, slot, text):
+        return {
+            "before": _side(),
+            "after": _side(dps=110.0, ehp=1050.0),
+            "delta": {"dps": 10.0, "TotalEHP": 50.0, "Life": 0, "EnergyShield": 0},
+        }
+
+    def close(self):
+        pass
+
+
+@pytest.fixture
+def env(tmp_path):
+    log = tmp_path / "Client.txt"
+    log.write_text("", encoding="utf-8")
+    return {
+        "db_path": tmp_path / "coach.db",
+        "client_log": log,
+        "config_ini": tmp_path / "Config.ini",
+        "buildplanner": tmp_path / "BuildPlanner",
+        "engine_root": tmp_path / "engine" / "pob",
+        "pob_builds": tmp_path / "PobBuilds",
+    }
+
+
+@pytest.fixture
+def svc(env):
+    (env["pob_builds"]).mkdir()
+    s = Services(**env)
+    s._engine = types.SimpleNamespace(
+        status=lambda: types.SimpleNamespace(active_version="v1", state="ready"),
+        root=env["engine_root"],
+    )
+    yield s
+    s.close()
+
+
+def test_no_gear_no_stats_and_no_error(svc):
+    svc._client = Client()
+    assert svc.build_stats() is None
+    assert svc.refresh_build_stats() is False
+    assert svc.build_stats() is None and svc.build_stats_error() is None
+
+
+def test_refresh_fills_the_stats_and_tick_reports_it_once(svc):
+    svc.paste_pob_code(encode_pob_code(JANE))
+    svc._client = client = Client()
+    svc.tick()  # settle
+    svc._live = dataclasses.replace(svc._live, act=3)  # the composed build carries act 3's penalty
+    assert svc.refresh_build_stats() is True
+    s = svc.build_stats()
+    assert s is not None
+    assert (s.life, s.es, s.mana, s.spirit, s.ehp, s.dps) == (50, 20, 30, 100, 1000.0, 100.0)
+    assert (s.str_, s.dex, s.int_) == (10, 20, 30)
+    assert s.res["fire"] == 60 and s.res_missing["chaos"] == 15
+    assert s.res_penalty == -20 and s.engine_version == "v1" and s.snapshot is not None
+    assert s.class_ and s.ascendancy and s.level and s.legacy_tree is False
+    assert svc.tick() is True and svc.tick() is False
+    svc._live = dataclasses.replace(svc._live, act=3)  # tick() recomputed it from the log
+    assert svc.refresh_build_stats() is False  # same build, same numbers
+    assert client.loads == 1
+
+
+def test_a_verdict_check_fills_the_cache_too(svc):
+    svc.paste_pob_code(encode_pob_code(JANE))
+    svc._client = Client()
+    assert svc.build_stats() is None
+    svc._run_pob(svc.current_build_xml(), "item", ("Helmet",))
+    assert svc.build_stats() is not None
+
+
+def test_an_engine_failure_is_an_error_not_a_raise(svc):
+    svc.paste_pob_code(encode_pob_code(JANE))
+    svc._client = Client(fail=True)
+    assert svc.refresh_build_stats() is True
+    assert svc.build_stats() is None and "would not start" in svc.build_stats_error()
+
+
+def test_eval_nodes_loads_the_build_and_returns_a_delta(svc):
+    svc.paste_pob_code(encode_pob_code(JANE))
+    svc._client = client = Client()
+    d = svc.eval_nodes(add=(5, 6), attribute=(7, "Strength"))
+    assert isinstance(d, StatDelta)
+    assert (d.life, d.es, d.ehp) == (30, 0, 100.0)
+    assert d.dps_pct == pytest.approx(20.0)
+    assert d.res == {"fire": -5.0, "cold": -5.0, "lightning": -5.0, "chaos": -5.0}
+    assert client.args == ((5, 6), (), (7, "Strength")) and client.loads == 1
+    assert svc.build_stats() is not None
+    svc.eval_nodes(remove=(5,))
+    assert client.loads == 1  # the loaded build is reused
+
+
+def test_a_build_without_a_penalty_config_gets_the_unknown_act_value(svc):
+    assert resistance_penalty(JANE) is None  # the fixture carries no config
+    svc._store_stats(JANE, {**_side(), "legacy_tree": 0})
+    assert svc.build_stats().res_penalty == -60
+
+
+def test_eval_nodes_without_a_build_raises_engine_error(svc):
+    svc._client = Client()
+    with pytest.raises(EngineError, match="no gear"):
+        svc.eval_nodes(add=(1,))
+
+
+def test_a_verdict_after_a_tree_preview_is_the_same_as_before(svc):
+    svc.paste_pob_code(encode_pob_code(JANE))
+    svc._client = client = Client()
+    xml = svc.current_build_xml()
+    before = svc._run_pob(xml, "item", ("Helmet",))
+    svc.eval_nodes(add=(5, 6))
+    assert svc._run_pob(xml, "item", ("Helmet",)) == before
+    assert client.loads == 1
+
+
+class _OrderLock:
+    """An RLock that records whether _engine_lock was held at each acquire."""
+
+    def __init__(self, engine_lock):
+        self._lock = threading.RLock()
+        self._engine_lock = engine_lock
+        self.taken_under_engine_lock = False
+
+    def __enter__(self):
+        self.taken_under_engine_lock |= self._engine_lock.locked()
+        return self._lock.__enter__()
+
+    def __exit__(self, *exc):
+        return self._lock.__exit__(*exc)
+
+
+@pytest.mark.parametrize("entry", ["run_pob", "refresh", "eval_nodes"])
+def test_creating_the_client_never_takes_the_main_lock_under_the_engine_lock(
+    svc, monkeypatch, entry
+):
+    # lock order is _lock, then _engine_lock: taking _lock inside _engine_lock can deadlock
+    # against check_item, which holds _lock while it waits for _engine_lock
+    svc.paste_pob_code(encode_pob_code(JANE))
+    xml = svc.current_build_xml()
+    order = _OrderLock(svc._engine_lock)
+    svc._lock = order
+    monkeypatch.setattr(EngineClient, "from_manager", classmethod(lambda cls, m, **kw: Client()))
+    assert svc._client is None
+    if entry == "run_pob":
+        svc._run_pob(xml, "item", ("Helmet",))
+    elif entry == "refresh":
+        svc.refresh_build_stats()
+    else:
+        svc.eval_nodes(add=(5,))
+    assert svc._client is not None
+    # (the cache write after the engine call is made once the lock is released)
+    assert order.taken_under_engine_lock is False
+
+
+def test_tree_layout_is_none_until_the_file_exists_then_cached(svc, env):
+    from poecoach.tree.layout import layout_path
+
+    assert svc.tree_layout() is None
+    path = layout_path(env["engine_root"].parent / "data", "1_0")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("{not json", encoding="utf-8")
+    assert svc.tree_layout() is None  # unreadable: no crash
+
+
+def test_game_display_mode_reads_the_config_ini(svc, env):
+    assert svc.game_display_mode() is None
+    shutil.copy(FIX / "config" / "display_windowed_fullscreen.ini", env["config_ini"])
+    assert svc.game_display_mode() == "windowed_fullscreen"
+    shutil.copy(FIX / "config" / "display_fullscreen.ini", env["config_ini"])
+    assert svc.game_display_mode() == "fullscreen"
+
+
+def test_recent_cards_newest_first_with_the_stored_numbers(svc, env):
+    shutil.copy(FIX / "clientlog" / "campaign.txt", env["client_log"])
+    shutil.copytree(FIX / "build", env["buildplanner"])
+    env["config_ini"].write_text(
+        '[UI]\nactive_builds=[{"character":"TestLich","path":"file:C:/Elsewhere/BuildPlanner/'
+        'ACT 2 - [1.0] Fake Guide League.build"}]\n',
+        encoding="utf-8",
+    )
+    svc.tick()
+    svc.paste_pob_code(encode_pob_code(JANE))
+    svc._client = Client()
+    assert svc.recent_cards() == []
+    items = sorted((FIX / "items").glob("0[12]_*.txt"))
+    for p in items:
+        text = p.read_text(encoding="utf-8")
+        svc.check_item(text, svc.evaluate_item_text(text))
+    rows = svc.recent_cards()
+    assert 1 <= len(rows) <= len(items)
+    assert [r.id for r in rows] == sorted((r.id for r in rows), reverse=True)
+    r = rows[0]
+    assert r.item_name and r.item_text and r.at and isinstance(r.kind, VerdictKind)
+    assert len(svc.recent_cards(limit=1)) == 1 and svc.recent_cards(limit=0) == []
+
+
+def test_new_settings_have_defaults_and_defaults_are_not_shared(svc):
+    assert svc.get_setting("overlay.enabled") is False
+    assert svc.get_setting("overlay.opacity") == 0.90
+    sections = svc.get_setting("overlay.sections")
+    sections.append("junk")
+    assert svc.get_setting("overlay.sections") == DEFAULT_SETTINGS["overlay.sections"]
+    assert "junk" not in DEFAULT_SETTINGS["overlay.sections"]
+
+
+def test_resistance_penalty_reads_the_config():
+    assert resistance_penalty(set_resistance_penalty(JANE, -20)) == -20
+    assert resistance_penalty(set_resistance_penalty(JANE, 0)) == 0
+
+
+def test_surface_models_round_trip():
+    stats = BuildStats(
+        level=12,
+        class_="Witch",
+        ascendancy="Infernalist",
+        tree_version="0_4",
+        life=1,
+        es=2,
+        ehp=3.5,
+        str_=4,
+        res={"fire": 75.0},
+        res_missing={"cold": 10.0},
+        res_penalty=-20,
+        computed_at="t",
+    )
+    d = stats.to_dict()
+    assert d["schema"] == SCHEMA == "poecoach/2" and d["class"] == "Witch" and d["str"] == 4
+    assert BuildStats.from_dict(json.loads(json.dumps(d))) == stats
+    row = CardHistoryRow(
+        id=1, at="t", item_name="x", kind=list(VerdictKind)[0], method=Method.POB, dps_pct=1.0
+    )
+    assert row.to_dict()["schema"] == "poecoach/2"
+    assert CardHistoryRow.from_dict(json.loads(json.dumps(row.to_dict()))) == row
+
+
+@pytest.mark.pob
+def test_build_stats_and_eval_nodes_with_the_real_engine(env):
+    from poecoach.engine.manager import EngineManager
+
+    status = EngineManager().status()
+    if status.state not in ("ready", "update_available") or not status.active_version:
+        pytest.skip(f"PoB engine not installed (state: {status.state})")
+    env["pob_builds"].mkdir()
+    s = Services(**{**env, "engine_root": None})
+    try:
+        s.paste_pob_code(encode_pob_code(JANE))
+        s._live = dataclasses.replace(s._live, act=3)
+        assert s.refresh_build_stats() is True, s.build_stats_error()
+        st = s.build_stats()
+        assert st is not None
+        assert st.life > 0 and st.es > 0 and st.ehp > 0 and st.dps > 0
+        assert st.res_penalty == -20 and st.engine_version and st.ascendancy == "Lich"
+        assert set(st.res) == {"fire", "cold", "lightning", "chaos"}
+        with pytest.raises(EngineError):  # a node that doesn't exist: the worker says no
+            s.eval_nodes(add=(999999999,))
+    finally:
+        s.close()

@@ -6,6 +6,7 @@ when an item is copied; every public method takes one lock, so both are safe tog
 
 from __future__ import annotations
 
+import copy
 import dataclasses
 import hashlib
 import json
@@ -26,15 +27,20 @@ from poecoach.calc.engine import EngineClient, EngineError
 from poecoach.calc.heuristic import is_gear
 from poecoach.calc.slots import ITEM_SLOT_BUILD_IDS, POB_GEAR_SLOTS, pob_slot
 from poecoach.core.models import (
+    BuildStats,
     CaptureResult,
     CaptureSlot,
+    CardHistoryRow,
     EngineState,
     GuideRef,
     LiveState,
+    Method,
     QuestRow,
     SnapshotRef,
+    StatDelta,
     UniqueFacts,
     Verdict,
+    VerdictKind,
     WornConflict,
 )
 from poecoach.core.models import EngineStatus as EngineLiveStatus
@@ -51,7 +57,7 @@ from poecoach.guide.stages import Family, Stage, group_families, pick_stage
 from poecoach.ingest import clientlog
 from poecoach.ingest.buildfile import scan_folder
 from poecoach.ingest.clientlog import Tailer
-from poecoach.ingest.configini import read_active_builds
+from poecoach.ingest.configini import read_active_builds, read_display_mode
 from poecoach.ingest.gearsource import GearXml, PobCodeSource, list_saves
 from poecoach.ingest.itemtext import ParsedItem, parse_item, priority_stat_keys
 from poecoach.ingest.pobcode import PobCodeError
@@ -60,6 +66,7 @@ from poecoach.ingest.pobxml import (
     penalty_for_act,
     quest_inputs,
     read_pob_xml,
+    resistance_penalty,
 )
 from poecoach.platform.paths import (
     buildplanner_dir,
@@ -68,7 +75,7 @@ from poecoach.platform.paths import (
     pob2_builds_dir,
 )
 from poecoach.storage import db
-from poecoach.tree.layout import ensure_layout
+from poecoach.tree.layout import TreeLayout, ensure_layout, layout_path, load_layout
 from poecoach.verdict.decide import decide
 from poecoach.verdict.explain import worn_line
 from poecoach.verdict.score import score_item
@@ -90,6 +97,17 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "guide.pinned": False,  # True: a pasted guide beats the character's .build files
     "guide.pob_snapshot_id": None,  # snapshots.id of the pasted guide code (role 'guide')
     "engine.idle_timeout_s": 600,  # the PoB worker exits this long after the last op/log line
+    "overlay.enabled": False,
+    "overlay.visible": False,
+    "overlay.collapsed": False,
+    "overlay.locked": False,
+    "overlay.opacity": 0.90,
+    "overlay.geometry": None,  # {screen_name, x_rel, y_rel, dpr}
+    "overlay.sections": ["now", "next", "resists", "card"],
+    "overlay.card_mode": "update",  # update | off
+    "overlay.auto_hide": True,  # hide when neither PoE2 nor poe-coach is in front
+    "overlay.hotkey": None,  # None = off
+    "ui.main_geometry": None,
 }
 
 _CURSOR_KEY = "log.cursor"
@@ -176,6 +194,24 @@ _NOUN = {  # ParsedItem.slot -> "That's ..."
 
 def _label(slot: str) -> str:
     return _LABELS.get(slot, slot)
+
+
+_ELEMENTS = ("fire", "cold", "lightning", "chaos")
+
+
+def _stat_delta(res: dict[str, Any]) -> StatDelta:
+    """An engine before/after reply as the model the UI shows."""
+    before, after = res["before"], res["after"]
+    dps = before["dps"]
+    return StatDelta(
+        life=int(after["Life"] - before["Life"]),
+        es=int(after["EnergyShield"] - before["EnergyShield"]),
+        ehp=float(after["TotalEHP"] - before["TotalEHP"]),
+        dps_pct=(after["dps"] - dps) / dps * 100 if dps else 0.0,
+        res={
+            e: float(after[f"{e.title()}Resist"] - before[f"{e.title()}Resist"]) for e in _ELEMENTS
+        },
+    )
 
 
 def _check_capture_slot(slot: str) -> None:
@@ -275,11 +311,17 @@ class Services:
         self._capture_skipped: set[str] = set()
         self._pasted_guide: Family | None = None
         # The engine: one client, owned here, created on the first PoB check. _engine_lock
-        # serialises load/compare; it is never taken together with _lock held, so a slow PoB
+        # serialises load/compare; lock order is _lock, then _engine_lock, never the reverse
+        # (nothing takes _lock while holding _engine_lock), and a slow PoB
         # call cannot stall tick() or live_state() on the UI thread.
         self._engine_lock = threading.Lock()
         self._client: EngineClient | None = None
         self._loaded: tuple[str, bool] | None = None  # (sha of the loaded xml, legacy_tree)
+        self._loaded_stats: dict[str, Any] = {}  # what client.load() returned for `_loaded`
+        self._stats: BuildStats | None = None  # G1 cache, filled by the engine loads
+        self._stats_error: str | None = None
+        self._stats_landed = False  # a new result arrived since the last tick()
+        self._layout: tuple[tuple[int, int] | None, TreeLayout] | None = None  # (file sig, layout)
         self._closed = False
         self._gear_rekeyed = False  # 'My character' gear moves to a roster character once a session
         self._started = False
@@ -313,7 +355,8 @@ class Services:
             self._refresh_my_build()
             self._poll(session=True)
             new = self._compute_live()
-            changed = new != self._live
+            changed = new != self._live or self._stats_landed
+            self._stats_landed = False
             self._live = new
             return changed
 
@@ -411,15 +454,15 @@ class Services:
             )
         return xml, None, None
 
-    def _engine_client(self) -> EngineClient:
+    def _engine_client(self, idle_timeout: float) -> EngineClient:
+        """Call with _engine_lock held; `idle_timeout` was read before taking it, because the
+        lock order is always _lock, then _engine_lock."""
         if self._closed:
             raise EngineError("PoB engine is closed")
         if self._client is None:
             if self._engine.status().state == "not_installed":
                 raise EngineError("Path of Building isn't installed (Settings → Engine).")
-            self._client = EngineClient.from_manager(
-                self._engine, idle_timeout=float(self.get_setting("engine.idle_timeout_s"))
-            )
+            self._client = EngineClient.from_manager(self._engine, idle_timeout=idle_timeout)
             if self._closed:  # close() ran meanwhile and saw no client to stop
                 self._client.close()
                 raise EngineError("PoB engine is closed")
@@ -428,23 +471,206 @@ class Services:
     def _run_pob(self, xml: str, text: str, slots: tuple[str, ...]) -> tuple[SlotDelta, bool]:
         """Load `xml` if it is not the loaded build, then compare `text` in `slots`; the best slot
         and whether the build is on the legacy tree. Raises EngineError."""
+        fresh: dict[str, Any] | None = None
+        idle = float(self.get_setting("engine.idle_timeout_s"))
+        try:
+            with self._engine_lock:
+                client = self._engine_client(idle)
+                stats, is_fresh = self._ensure_loaded(client, xml)
+                fresh = stats if is_fresh else None
+                picked = best(compare(client, text, slots))
+                assert picked is not None  # slots is not empty
+                assert self._loaded is not None
+                return picked, self._loaded[1]
+        finally:
+            if fresh is not None:  # outside _engine_lock: _lock is never taken while it is held
+                self._store_stats(xml, fresh)
+
+    def _ensure_loaded(self, client: EngineClient, xml: str) -> tuple[dict[str, Any], bool]:
+        """(stats of the loaded build, True if this call loaded it). Call with _engine_lock held."""
         key = hashlib.sha256(xml.encode("utf-8")).hexdigest()
-        with self._engine_lock:
-            client = self._engine_client()
-            if self._loaded is None or self._loaded[0] != key:
-                self._loaded = None
-                stats = client.load(xml)
-                self._loaded = (key, bool(stats.get("legacy_tree")))
-            picked = best(compare(client, text, slots))
-            assert picked is not None  # slots is not empty
-            return picked, self._loaded[1]
+        if self._loaded is not None and self._loaded[0] == key:
+            return self._loaded_stats, False
+        self._loaded = None
+        stats = client.load(xml)
+        self._loaded_stats = stats
+        self._loaded = (key, bool(stats.get("legacy_tree")))
+        return stats, True
+
+    def _store_stats(self, xml: str, stats: dict[str, Any]) -> None:
+        """Turn a load's raw stats into the G1 cache; the next tick() reports it."""
+        status = self._engine.status()
+        with self._lock:
+            if self._closed:
+                return
+            try:
+                build = read_pob_xml(xml)
+                penalty = resistance_penalty(xml)
+            except PobCodeError:
+                return
+            live = self._live
+            res = {e: float(stats.get(f"{e.title()}Resist", 0)) for e in _ELEMENTS}
+            missing = {e: float(stats.get(f"Missing{e.title()}Resist", 0)) for e in _ELEMENTS}
+            self._stats = BuildStats(
+                level=build.level or live.level,
+                class_=build.class_name or live.class_,
+                ascendancy=build.ascendancy or live.ascendancy,
+                tree_version=build.tree_version,
+                legacy_tree=bool(stats.get("legacy_tree")),
+                life=int(stats.get("Life", 0)),
+                es=int(stats.get("EnergyShield", 0)),
+                mana=int(stats.get("Mana", 0)),
+                spirit=int(stats.get("Spirit", 0)),
+                ehp=float(stats.get("TotalEHP", 0)),
+                dps=float(stats.get("dps", 0)),
+                dps_label="DoT DPS" if stats.get("showAverage") else "DPS",
+                str_=int(stats.get("Str", 0)),
+                dex=int(stats.get("Dex", 0)),
+                int_=int(stats.get("Int", 0)),
+                res=res,
+                res_missing={e: v for e, v in missing.items() if v > 0},
+                # no config in the XML: PoB's own default, as the compose step assumes
+                res_penalty=penalty if penalty is not None else penalty_for_act(None),
+                engine_version=status.active_version,
+                snapshot=self._gear_ref(self._mine) if self._mine else None,
+                computed_at=datetime.now(UTC).isoformat(timespec="seconds"),
+            )
+            self._stats_error = None
+            self._stats_landed = True
+
+    def build_stats(self) -> BuildStats | None:
+        """The loaded build's numbers (G1); cache only, never blocks. None before the first
+        result, and with no gear or no engine. The check_item loads fill it too."""
+        with self._lock:
+            return self._stats
+
+    def build_stats_error(self) -> str | None:
+        """Why the last `refresh_build_stats` could not compute (engine or compose error); None
+        when it worked or there is simply nothing to compute from."""
+        with self._lock:
+            return self._stats_error
+
+    def refresh_build_stats(self) -> bool:
+        """Compute the numbers of the current build now. Blocking (loads the build into the
+        engine when it isn't the loaded one): call it off the UI thread. True if the cache
+        changed; the next tick() reports it too. Never raises for engine problems."""
+        with self._lock:
+            before = (self._stats, self._stats_error)
+            xml, why, code = self._build_for_engine()
+        if xml is None:
+            with self._lock:
+                self._stats, self._stats_error = None, (None if code == "no_build" else why)
+                return self._note_stats(before)
+        idle = float(self.get_setting("engine.idle_timeout_s"))
+        try:
+            with self._engine_lock:
+                stats, is_fresh = self._ensure_loaded(self._engine_client(idle), xml)
+            with self._lock:
+                empty = self._stats is None
+            if is_fresh or empty:
+                self._store_stats(xml, stats)
+        except EngineError as e:
+            with self._lock:
+                self._stats, self._stats_error = None, str(e)
+        with self._lock:
+            return self._note_stats(before)
+
+    def _note_stats(self, before: tuple[BuildStats | None, str | None]) -> bool:
+        changed = (self._stats, self._stats_error) != before
+        self._stats_landed = self._stats_landed or changed
+        return changed
+
+    def eval_nodes(
+        self,
+        add: tuple[int, ...] = (),
+        remove: tuple[int, ...] = (),
+        attribute: tuple[int, str] | None = None,
+    ) -> StatDelta:
+        """What the current build would gain or lose with passive nodes added or removed
+        (I9; the Tree tab's readout), without changing the tree. Blocking: off the UI thread.
+        Loads the build first when needed. Raises EngineError (also for a build that can't be
+        composed, with the reason as the message; `not_connected: <id>` for a bad path)."""
+        with self._lock:
+            xml, why, _code = self._build_for_engine()
+        if xml is None:
+            raise EngineError(why or "no build to preview")
+        fresh: dict[str, Any] | None = None
+        idle = float(self.get_setting("engine.idle_timeout_s"))
+        try:
+            with self._engine_lock:
+                client = self._engine_client(idle)
+                stats, is_fresh = self._ensure_loaded(client, xml)
+                fresh = stats if is_fresh else None
+                res = client.eval_nodes(add, remove, attribute)
+        finally:
+            if fresh is not None:
+                self._store_stats(xml, fresh)
+        return _stat_delta(res)
+
+    def tree_layout(self) -> TreeLayout | None:
+        """The passive tree's layout (I9) from the file written at engine install, or None
+        when it isn't there or isn't readable ('engine needed'). Cheap: re-read only when the
+        file changes."""
+        path = layout_path(self._engine.root.parent / "data", "1_0")
+        sig = _sig(path)
+        with self._lock:
+            if self._layout is not None and self._layout[0] == sig:
+                return self._layout[1]
+        if sig is None:
+            return None
+        try:
+            layout = load_layout(path)
+        except (OSError, ValueError) as e:
+            log.warning("tree layout unreadable: %s", e)
+            return None
+        with self._lock:
+            self._layout = (sig, layout)
+        return layout
+
+    def game_display_mode(self) -> str | None:
+        """'fullscreen' | 'windowed_fullscreen' | 'windowed' from the PoE2 Config.ini (G7), or
+        None when the file or the setting isn't there. Read-only; reads the file each call."""
+        return read_display_mode(self._config_ini)
+
+    def recent_cards(self, limit: int = 50) -> list[CardHistoryRow]:
+        """The last `limit` checked items, newest first (G6). One row per evaluation; `at` is
+        when the item was first seen."""
+        with self._lock:
+            rows = self._db.execute(
+                "SELECT e.id, e.slot, e.method, e.dps_pct, e.ehp_pct, e.verdict, "
+                "i.raw, i.parsed_json, i.ts FROM evaluations e JOIN items_seen i "
+                "ON i.id = e.item_id ORDER BY e.id DESC LIMIT ?",
+                (max(0, limit),),
+            ).fetchall()
+        out: list[CardHistoryRow] = []
+        for r in rows:
+            try:
+                parsed = json.loads(r["parsed_json"] or "{}")
+                kind, method = VerdictKind(r["verdict"]), Method(r["method"])
+            except ValueError:  # a row from a newer or older version: skip, don't crash
+                continue
+            out.append(
+                CardHistoryRow(
+                    id=r["id"],
+                    at=r["ts"],
+                    item_name=parsed.get("name") or parsed.get("base") or "Unknown item",
+                    kind=kind,
+                    method=method,
+                    item_text=r["raw"],
+                    rarity=parsed.get("rarity"),
+                    slot=r["slot"],
+                    dps_pct=r["dps_pct"],
+                    ehp_pct=r["ehp_pct"],
+                )
+            )
+        return out
 
     def get_setting(self, key: str, default: Any = None) -> Any:
         with self._lock:
             row = self._db.execute("SELECT json FROM settings WHERE key = ?", (key,)).fetchone()
         if row is not None:
             return json.loads(row["json"])
-        return default if default is not None else DEFAULT_SETTINGS.get(key)
+        return default if default is not None else copy.deepcopy(DEFAULT_SETTINGS.get(key))
 
     def set_setting(self, key: str, value: Any) -> None:
         with self._lock:
@@ -483,7 +709,8 @@ class Services:
         """Last step of an install or rollback: (re)write the tree layout file if its stamp
         differs from the active engine's. Never raises; without it the Tree tab shows 'engine
         needed' and the next install retries. A short-lived worker (the live client, if any,
-        points at the old engine folder) so no more than one worker runs at a time."""
+        points at the old engine folder) so no more than one worker runs at a time. It clears
+        `_loaded`, so the first verdict after an install does a cold reload of the build."""
         status = self._engine.status()
         if status.active_version is None:
             return

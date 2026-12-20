@@ -97,6 +97,37 @@ def test_close_cancels_the_timer(clock):
     assert not timer.is_alive() and c._idle_timer is None
 
 
+def test_close_during_a_busy_check_leaves_no_timer(clock):
+    c = make(clock, idle_timeout=600)
+    c.load("<xml/>")
+    with c._lock:  # an op holds the lock, so the check takes the busy branch
+        c._idle_check()
+        busy_timer = c._idle_timer
+        assert busy_timer is not None
+    c.close()
+    assert c._idle_timer is None
+    c._idle_check()  # a late firing after close must not re-arm
+    c._arm_idle(1)
+    assert c._idle_timer is None
+    busy_timer.join(2)
+    assert not busy_timer.is_alive()
+
+
+def test_busy_checks_keep_one_live_timer(clock):
+    c = make(clock, idle_timeout=600)
+    try:
+        c.load("<xml/>")
+        first = c._idle_timer
+        with c._lock:
+            c._idle_check()
+            c._idle_check()
+        assert first is not c._idle_timer
+        first.join(2)
+        assert not first.is_alive()  # replaced, so cancelled
+    finally:
+        c.close()
+
+
 def test_the_real_timer_stops_an_idle_worker():
     c = make(time.monotonic, idle_timeout=0.3)  # real clock and a real timer thread
     try:

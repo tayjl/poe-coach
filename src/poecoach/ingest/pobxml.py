@@ -189,6 +189,17 @@ def set_resistance_penalty(xml: str, value: int) -> str:
     return _dump(root)
 
 
+def resistance_penalty(xml: str) -> int | None:
+    """The \"Elemental Resistance penalty\" config the build carries, else None."""
+    for i in _config_scope(parse_root(xml)).findall("Input"):
+        if i.get("name") == "resistancePenalty" and (n := i.get("number")) is not None:
+            try:
+                return int(float(n))
+            except ValueError:
+                return None
+    return None
+
+
 def write_quest_inputs(xml: str, inputs: Mapping[str, str | bool]) -> str:
     """Write each quest config input: a bool as `boolean`, a string as `string`.
 

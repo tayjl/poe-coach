@@ -818,3 +818,92 @@ class TreeRevisionRow(_Model):
             created_at=data["created_at"],
             nodes=data.get("nodes", 0),
         )
+
+
+# --- surfaces models (surfaces spec §1.6): stats panel (G1) and card history (G6) ---
+
+
+@dataclass(frozen=True)
+class BuildStats(_Model):
+    """The loaded build's headline numbers. JSON keys: class, str, dex, int."""
+
+    level: int | None = None
+    class_: str | None = None
+    ascendancy: str | None = None
+    tree_version: str | None = None
+    legacy_tree: bool = False
+    life: int = 0
+    es: int = 0
+    mana: int = 0
+    spirit: int = 0
+    ehp: float = 0.0
+    dps: float = 0.0
+    dps_label: str = "DPS"
+    str_: int = 0
+    dex: int = 0
+    int_: int = 0
+    res: dict[str, float] = field(default_factory=dict)  # element -> current resist (capped)
+    res_missing: dict[str, float] = field(default_factory=dict)  # element -> points under cap
+    res_penalty: int = 0  # the act's resistance penalty, already applied to `res`
+    engine_version: str | None = None
+    snapshot: SnapshotRef | None = None
+    computed_at: str = ""
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> Self:
+        _check_schema(data)
+        return cls(
+            level=data.get("level"),
+            class_=data.get("class"),
+            ascendancy=data.get("ascendancy"),
+            tree_version=data.get("tree_version"),
+            legacy_tree=data.get("legacy_tree", False),
+            life=data.get("life", 0),
+            es=data.get("es", 0),
+            mana=data.get("mana", 0),
+            spirit=data.get("spirit", 0),
+            ehp=data.get("ehp", 0.0),
+            dps=data.get("dps", 0.0),
+            dps_label=data.get("dps_label", "DPS"),
+            str_=data.get("str", 0),
+            dex=data.get("dex", 0),
+            int_=data.get("int", 0),
+            res=dict(data.get("res") or {}),
+            res_missing=dict(data.get("res_missing") or {}),
+            res_penalty=data.get("res_penalty", 0),
+            engine_version=data.get("engine_version"),
+            snapshot=_opt(SnapshotRef, data.get("snapshot")),
+            computed_at=data.get("computed_at", ""),
+        )
+
+
+@dataclass(frozen=True)
+class CardHistoryRow(_Model):
+    id: int
+    at: str  # when the item was first seen (evaluations has no timestamp of its own)
+    item_name: str
+    kind: VerdictKind
+    method: Method
+    item_text: str = ""
+    rarity: str | None = None
+    slot: str | None = None
+    dps_pct: float | None = None
+    ehp_pct: float | None = None
+    stage_label: str | None = None  # not stored yet: None until a migration adds it
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> Self:
+        _check_schema(data)
+        return cls(
+            id=data["id"],
+            at=data["at"],
+            item_name=data["item_name"],
+            kind=VerdictKind(data["kind"]),
+            method=Method(data["method"]),
+            item_text=data.get("item_text", ""),
+            rarity=data.get("rarity"),
+            slot=data.get("slot"),
+            dps_pct=data.get("dps_pct"),
+            ehp_pct=data.get("ehp_pct"),
+            stage_label=data.get("stage_label"),
+        )

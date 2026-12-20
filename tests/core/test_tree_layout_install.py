@@ -116,5 +116,5 @@ def test_idle_timeout_comes_from_the_setting(svc, monkeypatch):
 
     monkeypatch.setattr(EngineClient, "from_manager", classmethod(fake))
     svc.set_setting("engine.idle_timeout_s", 120)
-    svc._engine_client()
+    svc._engine_client(120.0)
     assert seen == {"idle_timeout": 120.0}
