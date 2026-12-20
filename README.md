@@ -81,6 +81,7 @@ uv run ruff format --check .
 ## Docs
 
 - Design and roadmap: [docs/design/architecture.md](docs/design/architecture.md)
+- Verdict engine plan (replaces roadmap 2.3/2.4): [docs/design/verdict-engine.md](docs/design/verdict-engine.md)
 - Decisions: [docs/adr/](docs/adr/)
 - Status, unverified items and next steps: [docs/STATUS.md](docs/STATUS.md)
 

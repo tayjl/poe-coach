@@ -82,6 +82,7 @@ Last updated: 2026-12-20. Source of truth for the plan: [docs/design/architectur
 - No DPS or EHP in verdicts yet (step 2.3 wires PoB numbers in).
 - No comparison against worn gear yet.
 - The guide's named unique gets no boost.
+- Guide websites (Maxroll, Mobalytics) are not fetched: use their .build export or PoB code.
 - The CLI "database is busy" message also covers other SQLite operational errors.
 - Two app instances installing the engine at once can collide (install lock is per process).
 - Engine status checks that files exist but does not re-hash them.
@@ -89,11 +90,7 @@ Last updated: 2026-12-20. Source of truth for the plan: [docs/design/architectur
 
 ## Next
 
-- **Phase 2 step 2.3**:
-  - Wire PoB numbers into verdicts.
-  - PoB code paste/import.
-  - Call `rough_fallback`.
-  - Flag verdicts from legacy-tree builds.
+- Verdict engine (steps 2.3–2.11, [docs/design/verdict-engine.md](design/verdict-engine.md)). Next up: 2.3, 2.4 and 2.5 in parallel.
 - Origin push of steps 2.1–2.2: pending the user's approval.
 - Before 3.2: verify the trade link format.
 - Before 5.3: verify the Hermes stream-json format.
