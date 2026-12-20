@@ -78,8 +78,8 @@ class EngineClient:
 
     # -- public ops ---------------------------------------------------------------------------
 
-    def load(self, xml: str) -> dict[str, float]:
-        """Load a PoB2 build XML; returns its stats."""
+    def load(self, xml: str) -> dict[str, Any]:
+        """Load a PoB2 build XML; returns its stats (plus `legacy_tree: "0_5"` on the old tree)."""
         with self._lock:
             self._xml = None  # a failed load must not be replayed after a restart
             self._ensure_running()
@@ -88,7 +88,7 @@ class EngineClient:
             self._failures = 0
             return res
 
-    def stats(self) -> dict[str, float]:
+    def stats(self) -> dict[str, Any]:
         return self._op({"op": "stats"})
 
     def eval_item(self, slot: str, text: str, full_dps: bool = False) -> dict[str, Any]:

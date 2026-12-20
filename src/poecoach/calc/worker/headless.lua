@@ -97,10 +97,17 @@ local function pick(output, showAverage)
 	return res
 end
 
-local calcFunc, calcBase, baseShowAverage
+local calcFunc, calcBase, baseShowAverage, legacyTree
 
 local function requireBuild()
 	if not calcFunc then error("no build loaded", 0) end
+end
+
+-- Stats of the loaded build; builds on the legacy 0.5 passive tree are flagged for the caller.
+local function loadedStats()
+	local res = pick(calcBase, baseShowAverage)
+	res.legacy_tree = legacyTree
+	return res
 end
 
 local ops = {}
@@ -111,11 +118,15 @@ end
 
 function ops.load(a)
 	if type(a.xml) ~= "string" or a.xml == "" then error("load needs xml", 0) end
-	calcFunc, calcBase, baseShowAverage = nil, nil, nil
-	-- The minimal engine ships only the current passive tree; fail clearly for older builds.
+	calcFunc, calcBase, baseShowAverage, legacyTree = nil, nil, nil, nil
+	-- The minimal engine ships only the current passive tree; 0_5 is an optional add-on.
+	-- The "legacy tree 0_5 not installed" prefix is matched by callers: keep it stable.
 	for version in a.xml:gmatch('treeVersion="([^"]*)"') do
 		local f = io.open("TreeData/" .. version .. "/tree.lua", "r") or io.open("TreeData/" .. version .. "/data.json", "r")
 		if not f then
+			if version == "0_5" then
+				error("legacy tree 0_5 not installed: install it in Settings \u{2192} Engine", 0)
+			end
 			error("this build uses passive tree version " .. version .. ", which the PoB engine does not include", 0)
 		end
 		f:close()
@@ -130,12 +141,13 @@ function ops.load(a)
 	calcFunc, calcBase = build.calcsTab:GetMiscCalculator()
 	if not calcFunc then error("PoB produced no calculator for this build", 0) end
 	baseShowAverage = mainShowAverage()
-	return pick(calcBase, baseShowAverage)
+	legacyTree = build.spec and build.spec.treeVersion == "0_5" and "0_5" or nil
+	return loadedStats()
 end
 
 function ops.stats()
 	requireBuild()
-	return pick(calcBase, baseShowAverage)
+	return loadedStats()
 end
 
 function ops.eval_item(a)

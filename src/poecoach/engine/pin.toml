@@ -31,3 +31,15 @@ include = [
   "lua51.dll", "lua-utf8.dll",
 ]
 extracted_bytes_approx = 96000000
+
+# Optional add-on: PoB2 0.5 passive tree for builds saved before 1.0. Installed on request by one
+# HTTP Range request into the release zip (local header + compressed data), never with the engine.
+# Offsets are from the zip's central directory; `sha256` is of the extracted tree.lua.
+[legacy_tree]
+version = "0_5"
+path = "TreeData/0_5/tree.lua"
+local_header_offset = 395319742
+compressed_size = 400877
+compression = 8
+extracted_size = 3002470
+sha256 = "96ac72be2409ca7c2e62cf7e3ad200b09ada7c1878c963af9493862bc3bd5723"

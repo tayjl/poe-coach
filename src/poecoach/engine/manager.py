@@ -7,18 +7,21 @@ Nothing is downloaded unless ``install`` is called.
 
 from __future__ import annotations
 
+import errno
 import hashlib
 import json
 import logging
 import os
 import re
 import shutil
+import struct
 import tempfile
 import threading
 import tomllib
 import urllib.error
 import urllib.request
 import zipfile
+import zlib
 from collections.abc import Callable
 from contextlib import AbstractContextManager
 from dataclasses import dataclass
@@ -52,6 +55,34 @@ class EngineStatus:
 
 
 @dataclass(frozen=True)
+class LegacyTreePin:
+    version: str
+    path: str  # inside the zip and, relative to the version folder, on disk
+    local_header_offset: int
+    compressed_size: int
+    compression: int  # zip method: 0 stored, 8 deflate
+    extracted_size: int
+    sha256: str
+
+
+class LegacyTreeError(Exception):
+    """The legacy tree add-on could not be installed or removed.
+
+    `kind` is what callers map to user wording: hash | busy | disk | network | range | locked | fs |
+    consent | unavailable | cancelled. The message is for logs.
+    """
+
+    def __init__(self, message: str, kind: str = "hash") -> None:
+        super().__init__(message)
+        self.kind = kind
+
+
+class LegacyTreeCancelled(LegacyTreeError):
+    def __init__(self, message: str) -> None:
+        super().__init__(message, "cancelled")
+
+
+@dataclass(frozen=True)
 class Pin:
     tag: str
     url: str
@@ -65,11 +96,13 @@ class Pin:
     extra_files: dict[str, str]
     include: tuple[str, ...]
     extracted_bytes: int
+    legacy_tree: LegacyTreePin | None = None
 
 
 def load_pin(path: Path | None = None) -> Pin:
     data = tomllib.loads((path or _HERE / "pin.toml").read_text(encoding="utf-8"))
     e, r = data["engine"], data["runtime"]
+    lt = data.get("legacy_tree")
     return Pin(
         tag=e["tag"],
         url=e["url"],
@@ -83,6 +116,7 @@ def load_pin(path: Path | None = None) -> Pin:
         extra_files=dict(data["extra_files"]),
         include=tuple(data["extract"]["include"]),
         extracted_bytes=data["extract"]["extracted_bytes_approx"],
+        legacy_tree=LegacyTreePin(**lt) if lt else None,
     )
 
 
@@ -363,6 +397,154 @@ class EngineManager:
             return self.status(f"Switched back to engine {previous}.")
         finally:
             self._busy.release()
+
+    # -- legacy 0.5 passive tree add-on ---------------------------------------------------
+    # One file of the pinned release zip, fetched with an HTTP Range request. It lives inside the
+    # active version's folder, so a new engine version starts without it and rollback keeps
+    # whatever the old folder had.
+
+    def _legacy_file(self) -> Path | None:
+        lt, (active, _) = self.pin.legacy_tree, self._pointer()
+        if lt is None or active is None or self.status().state not in ("ready", "update_available"):
+            return None
+        return self.root / active / lt.path
+
+    def legacy_tree_status(self) -> str:
+        """'installed' | 'not_installed' | 'unavailable' (no usable engine, or no pinned add-on).
+
+        Size check only; the SHA-256 is verified when the file is downloaded. If the active engine
+        is older than the pin, the tree still comes from the pinned zip, SHA-checked at install.
+        """
+        f, lt = self._legacy_file(), self.pin.legacy_tree
+        if f is None or lt is None:
+            return "unavailable"
+        try:
+            return "installed" if f.stat().st_size == lt.extracted_size else "not_installed"
+        except OSError:
+            return "not_installed"
+
+    def install_legacy_tree(
+        self, progress: Progress | None = None, cancel: threading.Event | None = None
+    ) -> str:
+        """Fetch, verify and write tree.lua. Raises LegacyTreeError (Cancelled on cancel).
+
+        Services wraps these errors into (status, message) tuples.
+        """
+        lt = self.pin.legacy_tree
+        if lt is None:
+            raise LegacyTreeError("Install the PoB engine first.", "unavailable")
+        if not self._busy.acquire(blocking=False):
+            raise LegacyTreeError("An engine download is already running.", "busy")
+        tmp: Path | None = None
+        try:
+            # Resolved under the lock: an engine update can't switch the active tag under us.
+            dest = self._legacy_file()
+            if dest is None:
+                raise LegacyTreeError("Install the PoB engine first.", "unavailable")
+            need = lt.compressed_size + 2 * lt.extracted_size
+            free = shutil.disk_usage(self.root).free
+            if free < need:
+                raise LegacyTreeError(
+                    f"Not enough free disk space: about {need // 1048576 + 1} MiB needed, "
+                    f"{free // 1048576} MiB free.",
+                    "disk",
+                )
+            data = self._fetch_legacy(lt, progress, cancel)
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            fd, name = tempfile.mkstemp(prefix=".tree-", suffix=".tmp", dir=dest.parent)
+            tmp = Path(name)
+            with os.fdopen(fd, "wb") as f:
+                f.write(data)
+            os.replace(tmp, dest)
+            tmp = None
+            return "installed"
+        except (urllib.error.URLError, TimeoutError, ConnectionError) as e:
+            raise LegacyTreeError(
+                f"Could not download the legacy tree ({_reason(e)}). Check your connection.",
+                "network",
+            ) from e
+        except OSError as e:
+            raise LegacyTreeError(f"Legacy tree install failed: {e}", _fs_kind(e)) from e
+        finally:
+            if tmp is not None:
+                tmp.unlink(missing_ok=True)
+            self._busy.release()
+
+    def _fetch_legacy(
+        self, lt: LegacyTreePin, progress: Progress | None, cancel: threading.Event | None
+    ) -> bytes:
+        slack = 1024  # room for the local header's name and extra field (51 bytes for this file)
+        want = 30 + len(lt.path) + slack + lt.compressed_size
+        start = lt.local_header_offset
+        req = urllib.request.Request(
+            self.pin.url,
+            headers={"User-Agent": _UA, "Range": f"bytes={start}-{start + want - 1}"},
+        )
+        buf = bytearray()
+        with self._open(req) as resp:
+            if getattr(resp, "status", None) != 206:  # a 200 would be the whole 400 MB zip
+                raise LegacyTreeError(
+                    "The download server ignored the range request; refusing it.", "range"
+                )
+            while chunk := resp.read(_CHUNK):
+                if cancel is not None and cancel.is_set():
+                    raise LegacyTreeCancelled("Download cancelled.")
+                buf += chunk
+                if len(buf) > want:
+                    raise LegacyTreeError("The legacy tree download is larger than expected.")
+                if progress:
+                    progress(len(buf), want)
+        if cancel is not None and cancel.is_set():
+            raise LegacyTreeCancelled("Download cancelled.")
+        if len(buf) < 30 or bytes(buf[:4]) != b"PK\x03\x04":
+            raise LegacyTreeError("The legacy tree download is not a zip entry; refusing it.")
+        name_len, extra_len = struct.unpack("<HH", buf[26:30])
+        body_at = 30 + name_len + extra_len
+        if bytes(buf[30 : 30 + name_len]) != lt.path.encode():
+            raise LegacyTreeError("The legacy tree download is the wrong file; refusing it.")
+        body = bytes(buf[body_at : body_at + lt.compressed_size])
+        if len(body) != lt.compressed_size:
+            raise LegacyTreeError("The legacy tree download is incomplete; try again.", "network")
+        try:
+            if lt.compression == 8:
+                data = zlib.decompressobj(-15).decompress(body, lt.extracted_size + 1)  # bounded
+            elif lt.compression == 0:
+                data = body
+            else:
+                raise LegacyTreeError("The legacy tree uses an unsupported compression.")
+        except zlib.error as e:
+            raise LegacyTreeError("The legacy tree download is corrupt; try again.") from e
+        if len(data) != lt.extracted_size or hashlib.sha256(data).hexdigest() != lt.sha256:
+            raise LegacyTreeError("The legacy tree download failed its SHA-256 check; discarded.")
+        return data
+
+    def remove_legacy_tree(self) -> str:
+        if not self._busy.acquire(blocking=False):
+            raise LegacyTreeError("An engine download is already running.", "busy")
+        try:
+            f = self._legacy_file()
+            if f is not None:
+                try:
+                    f.unlink(missing_ok=True)
+                except OSError as e:  # Windows: PoB2 has the file open
+                    raise LegacyTreeError(
+                        f"Could not remove the legacy tree: {e}", _fs_kind(e)
+                    ) from e
+                try:
+                    f.parent.rmdir()  # only if empty
+                except OSError:
+                    pass
+            return self.legacy_tree_status()
+        finally:
+            self._busy.release()
+
+
+def _fs_kind(e: OSError) -> str:
+    if getattr(e, "winerror", None) in (32, 33) or e.errno == errno.EBUSY:
+        return "locked"  # sharing/lock violation: PoB2 has the file open
+    if e.errno == errno.ENOSPC:
+        return "disk"
+    return "fs"
 
 
 def _reason(e: Exception) -> str:

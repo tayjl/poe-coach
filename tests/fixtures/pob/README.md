@@ -11,6 +11,12 @@ Build XMLs (PoB2 `<PathOfBuilding2>`) for `tests/calc`. The worker needs the man
   ships only the 1_0 passive tree (nodes missing from 1_0 are dropped, so its numbers differ from the
   source build's); `lastCharacterHash` blanked.
 
+## titan_2h_tree05.xml
+- Same public build as titan_2h.xml (KpShamino, https://pobb.in/-UU8p3Vpyzny), unedited apart from
+  `lastCharacterHash` blanked: `treeVersion="0_5"` is kept, so it needs the optional legacy tree add-on.
+- Saved Life 3616, CombinedDPS 12109.92. PoB 0.26.0 gives Life 3616 (exact) but CombinedDPS ~12339.8
+  (+1.9%, unexplained; likely saved by an older PoB), so tests assert Life only, not DPS.
+
 ## jane_lich.xml
 - The user's own build (Witch / Lich, level 50, Soul Extraction main skill), decoded from their
   PoB2 export code, re-exported from the exact GUI state they screenshotted (PoB2 0.26.0).

@@ -9,6 +9,7 @@ from __future__ import annotations
 import dataclasses
 import hashlib
 import json
+import logging
 import os
 import sqlite3
 import threading
@@ -22,7 +23,12 @@ from typing import Any
 from poecoach.calc.heuristic import is_gear
 from poecoach.core.models import EngineState, LiveState, Verdict
 from poecoach.core.models import EngineStatus as EngineLiveStatus
-from poecoach.engine.manager import EngineManager, EngineStatus
+from poecoach.engine.manager import (
+    EngineManager,
+    EngineStatus,
+    LegacyTreeCancelled,
+    LegacyTreeError,
+)
 from poecoach.guide.stages import Family, Stage, group_families, pick_stage
 from poecoach.ingest import clientlog
 from poecoach.ingest.buildfile import scan_folder
@@ -46,6 +52,26 @@ DEFAULT_SETTINGS: dict[str, Any] = {
 
 _CURSOR_KEY = "log.cursor"
 _GUIDE_SIG_KEY = "guides.signature"
+_LEGACY_CONSENT = "legacy_tree_0_5"
+_LEGACY_MESSAGES = {
+    "hash": "The download didn't match the expected file, so nothing was installed.",
+    "busy": "Another engine download is running. Try again when it finishes.",
+    "disk": "Not enough disk space.",
+    "network": "Couldn't reach GitHub. Check your connection and try again.",
+    "range": "GitHub didn't answer the way we expected, so nothing was installed. Try again later.",
+    "locked": "Close any open build and try again.",
+    "fs": "Couldn't write the file. Check disk space and folder permissions.",
+    "consent": "Confirm the warning first.",
+    "unavailable": "Install the PoB engine first.",
+}
+_LEGACY_FALLBACK = "The legacy tree couldn't be changed. Try again."
+
+
+def _legacy_message(e: LegacyTreeError) -> str:
+    return _LEGACY_MESSAGES.get(e.kind, _LEGACY_FALLBACK)
+
+
+log = logging.getLogger(__name__)
 
 
 class CardStatus(StrEnum):
@@ -214,6 +240,48 @@ class Services:
         if status.active_version != before:
             self._record_engine(status.active_version)
         return status
+
+    def legacy_tree_status(self) -> str:
+        """'installed' | 'not_installed' | 'unavailable'. Fast, no network."""
+        return self._engine.legacy_tree_status()
+
+    def record_legacy_tree_consent(self) -> None:
+        """Call when the user confirms the warning; install_legacy_tree refuses without it."""
+        with self._lock:
+            self._db.execute(
+                "INSERT INTO consents (key, granted, updated_at) VALUES (?, 1, ?) "
+                "ON CONFLICT(key) DO UPDATE SET granted = 1, updated_at = excluded.updated_at",
+                (_LEGACY_CONSENT, datetime.now(UTC).isoformat(timespec="seconds")),
+            )
+
+    def install_legacy_tree(
+        self,
+        progress: Callable[[int, int], None] | None = None,
+        cancel: threading.Event | None = None,
+    ) -> tuple[str, str | None]:
+        """Blocking: call it off the UI thread. Returns (status, message); message is None on
+        success or cancel, else plain words for the user. Never raises for expected failures."""
+        with self._lock:
+            row = self._db.execute(
+                "SELECT granted FROM consents WHERE key = ?", (_LEGACY_CONSENT,)
+            ).fetchone()
+        if row is None or not row["granted"]:
+            return self._engine.legacy_tree_status(), _LEGACY_MESSAGES["consent"]
+        try:
+            self._engine.install_legacy_tree(progress, cancel)
+        except LegacyTreeCancelled:
+            return self._engine.legacy_tree_status(), None
+        except LegacyTreeError as e:
+            log.warning("legacy tree install failed (%s): %s", e.kind, e)
+            return self._engine.legacy_tree_status(), _legacy_message(e)
+        return self._engine.legacy_tree_status(), None
+
+    def remove_legacy_tree(self) -> tuple[str, str | None]:
+        try:
+            return self._engine.remove_legacy_tree(), None
+        except LegacyTreeError as e:
+            log.warning("legacy tree removal failed (%s): %s", e.kind, e)
+            return self._engine.legacy_tree_status(), _legacy_message(e)
 
     def _record_engine(self, active: str | None) -> None:
         # The hashes are the current pin's. That is right for an install (only the pinned version

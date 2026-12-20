@@ -56,6 +56,18 @@ class FakeServices:
     def engine_status(self) -> FakeEngineStatus:
         return FakeEngineStatus()
 
+    def legacy_tree_status(self) -> str:
+        return "unavailable"
+
+    def record_legacy_tree_consent(self) -> None:
+        pass
+
+    def install_legacy_tree(self, progress=None, cancel=None) -> tuple[str, str | None]:
+        return ("installed", None)
+
+    def remove_legacy_tree(self) -> tuple[str, str | None]:
+        return ("not_installed", None)
+
     def __init__(self) -> None:
         self.settings: dict[str, Any] = {}
         self.live = LiveState()

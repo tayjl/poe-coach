@@ -1,3 +1,6 @@
+import json
+import shutil
+
 import pytest
 from pobhelpers import FIXTURES
 
@@ -16,6 +19,21 @@ def pob_client(tmp_path_factory):
     client = EngineClient(manager.version_dir(status.active_version), user_dir)
     yield client
     client.close()
+
+
+@pytest.fixture
+def engine_copy(tmp_path):
+    """The installed engine copied into a temp root (never the real one), without the 0_5 add-on."""
+    manager = EngineManager()
+    status = manager.status()
+    if status.state not in ("ready", "update_available") or not status.active_version:
+        pytest.skip(f"PoB engine not installed (state: {status.state})")
+    tag = status.active_version
+    root = tmp_path / "engine"
+    shutil.copytree(manager.version_dir(tag), root / tag)
+    (root / tag / "TreeData" / "0_5" / "tree.lua").unlink(missing_ok=True)
+    (root / "active.json").write_text(json.dumps({"active": tag, "previous": None}))
+    return EngineManager(root)
 
 
 @pytest.fixture

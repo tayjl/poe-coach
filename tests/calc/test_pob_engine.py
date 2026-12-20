@@ -56,14 +56,6 @@ def test_jane_lich_matches_the_stats_saved_by_the_gui(load_fixture):
         assert stats[key] == pytest.approx(saved[key], rel=0.01), key
 
 
-def test_old_passive_tree_is_a_clear_error(pob_client, load_fixture):
-    from poecoach.calc.engine import EngineError
-
-    xml = (FIXTURES / "titan_2h.xml").read_text(encoding="utf-8")
-    with pytest.raises(EngineError, match="passive tree version 0_5"):
-        pob_client.load(xml.replace('treeVersion="1_0"', 'treeVersion="0_5"'))
-
-
 def test_titan_loads_with_real_numbers(pob_client, load_fixture):
     stats = load_fixture("titan_2h.xml")
     assert pob_client.version["pob"]
@@ -158,6 +150,46 @@ def test_warm_swap_is_fast(pob_client, load_fixture, capsys):
 
 def _snapshot(root: Path) -> dict[str, int]:
     return {str(p): p.stat().st_mtime_ns for p in root.rglob("*")} if root.exists() else {}
+
+
+def test_old_passive_tree_without_the_addon_is_a_clear_error(engine_copy):
+    from poecoach.calc.engine import EngineClient, EngineError
+
+    manager = engine_copy
+    assert manager.legacy_tree_status() == "not_installed"
+    xml = (FIXTURES / "titan_2h_tree05.xml").read_text(encoding="utf-8")
+    client = EngineClient(manager.version_dir(manager.status().active_version), manager.root / "u")
+    try:
+        with pytest.raises(EngineError, match="^legacy tree 0_5 not installed"):
+            client.load(xml)
+        with pytest.raises(EngineError, match="passive tree version 0_9, which"):
+            client.load(xml.replace('treeVersion="0_5"', 'treeVersion="0_9"'))
+    finally:
+        client.close()
+
+
+def test_legacy_tree_addon_installs_and_loads_a_0_5_build(engine_copy):
+    from poecoach.calc.engine import EngineClient
+    from poecoach.engine.manager import LegacyTreeError
+
+    manager = engine_copy
+    try:
+        manager.install_legacy_tree()  # one real Range request against the pinned release
+    except LegacyTreeError as e:
+        pytest.skip(f"cannot reach the release asset: {e}")
+    assert manager.legacy_tree_status() == "installed"
+    xml = (FIXTURES / "titan_2h_tree05.xml").read_text(encoding="utf-8")
+    client = EngineClient(manager.version_dir(manager.status().active_version), manager.root / "u")
+    try:
+        stats = client.load(xml)
+        assert stats["Life"] == 3616  # the build's saved value
+        assert stats["legacy_tree"] == "0_5"
+        assert stats["CombinedDPS"] > 0  # saved 12109.9; 0.26.0 gives ~12340 (+1.9%), not asserted
+        assert client.stats()["legacy_tree"] == "0_5"
+        current = client.load((FIXTURES / "titan_2h.xml").read_text(encoding="utf-8"))
+        assert "legacy_tree" not in current  # absent (nil in Lua) on the current tree
+    finally:
+        client.close()
 
 
 def test_pob_writes_only_into_the_engine_user_dir(tmp_path):

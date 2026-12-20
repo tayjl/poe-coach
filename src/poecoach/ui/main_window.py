@@ -20,6 +20,7 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QListWidget,
     QMainWindow,
+    QMessageBox,
     QProgressBar,
     QPushButton,
     QRadioButton,
@@ -48,6 +49,17 @@ ENGINE_NOTE = (
     "Updates only when you click."
 )
 ENGINE_FAILED = "The engine step stopped unexpectedly. Try again."
+LEGACY_STATE = {
+    "installed": "Installed.",
+    "not_installed": "Not installed.",
+    "unavailable": "Needs the engine first.",
+}
+LEGACY_FAILED = "Couldn't change the legacy tree. Check your connection and try again."
+LEGACY_WARNING = (
+    "This adds the passive tree from before Path of Exile 2 1.0 (0.5), so builds saved on it "
+    "can still be checked. These builds are outdated for 1.0: nodes, ascendancies and numbers "
+    "may not match the current game. Use it only to look at old builds. Download: about 400 KB."
+)
 MIB = 1024 * 1024
 log = logging.getLogger(__name__)
 NEEDS_MODIFIER = (
@@ -364,10 +376,12 @@ class SettingsPanel(QWidget):
         g.addWidget(self.engine_progress_row)
         g.addWidget(self.engine_note)
         outer.addWidget(group)
+        outer.addWidget(self._build_legacy())
         outer.addStretch(1)
 
         self._engine_cancel = threading.Event()
         self._engine_busy = False
+        self._engine_primary_ok = False
         self._engine_signals = _EngineSignals()
         self._engine_signals.progress.connect(self._on_engine_progress)
         self._engine_signals.done.connect(self._on_engine_done)
@@ -397,11 +411,138 @@ class SettingsPanel(QWidget):
             "broken": ("Re-download", True),
         }.get(state, ("Up to date", False))
         self.engine_primary.setText(label)
-        self.engine_primary.setEnabled(enabled and not self._engine_busy)
+        self._engine_primary_ok = enabled
         self.engine_rollback.setText(f"Roll back to {status.previous_version}")
         self.engine_rollback.setVisible(bool(status.previous_version))
-        self.engine_rollback.setEnabled(not self._engine_busy)
+        self._sync_job_buttons()
         self.engine_changed.emit(status)
+        self.refresh_legacy()
+
+    # -- Legacy 0.5 passive tree add-on ---------------------------------------------------------
+
+    def _build_legacy(self) -> QWidget:
+        group = QGroupBox("Legacy passive tree (0.5)")
+        g = QVBoxLayout(group)
+        g.setSpacing(6)
+        self.legacy_state = _label("", "secondary", True)
+        g.addWidget(self.legacy_state)
+        row = QHBoxLayout()
+        self.legacy_install = QPushButton("Install legacy 0.5 tree…")
+        self.legacy_remove = QPushButton("Remove")
+        row.addWidget(self.legacy_install)
+        row.addWidget(self.legacy_remove)
+        row.addStretch(1)
+        g.addLayout(row)
+        self.legacy_progress_row = QWidget()
+        pr = QHBoxLayout(self.legacy_progress_row)
+        pr.setContentsMargins(0, 0, 0, 0)
+        self.legacy_bar = QProgressBar()
+        self.legacy_bar.setAccessibleName("Legacy tree download progress")
+        self.legacy_bar.setTextVisible(False)
+        self.legacy_cancel = QPushButton("Cancel")
+        self.legacy_cancel.setAccessibleName("Cancel legacy tree download")
+        self.legacy_install.setAccessibleName("Install legacy 0.5 passive tree")
+        self.legacy_remove.setAccessibleName("Remove legacy 0.5 passive tree")
+        self.legacy_state.setAccessibleName("Legacy passive tree status")
+        pr.addWidget(self.legacy_bar, 1)
+        pr.addWidget(self.legacy_cancel)
+        self.legacy_progress_row.setVisible(False)
+        g.addWidget(self.legacy_progress_row)
+
+        self._legacy_cancel = threading.Event()
+        self._legacy_busy = False
+        self._legacy_status = "unavailable"
+        self._legacy_signals = _EngineSignals()
+        self._legacy_signals.progress.connect(self._on_legacy_progress)
+        self._legacy_signals.done.connect(self._on_legacy_done)
+        self.legacy_install.clicked.connect(self._on_legacy_install)
+        self.legacy_remove.clicked.connect(self._on_legacy_remove)
+        self.legacy_cancel.clicked.connect(self._legacy_cancel.set)
+        QWidget.setTabOrder(self.legacy_install, self.legacy_remove)
+        QWidget.setTabOrder(self.legacy_remove, self.legacy_cancel)
+        return group
+
+    def refresh_legacy(self, status: str | None = None, message: str | None = None) -> None:
+        if status is None:
+            status = self._services.legacy_tree_status()
+        self._legacy_status = status
+        installed = status == "installed"
+        # "✕ " so an error isn't signalled by colour alone (same glyph as the hotkey status).
+        self.legacy_state.setText(
+            f"✕ {message}" if message else LEGACY_STATE.get(status, LEGACY_STATE["unavailable"])
+        )
+        self.legacy_state.setProperty("role", "error" if message else "secondary")
+        _repolish(self.legacy_state)
+        self.legacy_install.setVisible(not installed)
+        self.legacy_remove.setVisible(installed)
+        self._sync_job_buttons()
+
+    def _sync_job_buttons(self) -> None:
+        """Engine and legacy jobs share the install lock: no button starts while either runs."""
+        busy = self._engine_busy or self._legacy_busy
+        self.engine_primary.setEnabled(self._engine_primary_ok and not busy)
+        self.engine_rollback.setEnabled(not busy)
+        self.legacy_install.setEnabled(self._legacy_status == "not_installed" and not busy)
+        self.legacy_remove.setEnabled(not busy)
+
+    def _confirm_legacy(self) -> bool:
+        box = QMessageBox(self)
+        box.setIcon(QMessageBox.Icon.Warning)
+        box.setWindowTitle("Legacy 0.5 passive tree")
+        box.setText(LEGACY_WARNING)
+        accept = box.addButton("Install anyway", QMessageBox.ButtonRole.AcceptRole)
+        cancel = box.addButton("Cancel", QMessageBox.ButtonRole.RejectRole)
+        box.setDefaultButton(cancel)
+        box.setEscapeButton(cancel)
+        box.exec()
+        return box.clickedButton() is accept
+
+    def _on_legacy_install(self) -> None:
+        if not self._confirm_legacy():
+            return
+        self._services.record_legacy_tree_consent()
+        self._legacy_cancel.clear()
+        self._set_legacy_busy(True)
+        self.legacy_bar.setRange(0, 0)
+        self.legacy_cancel.setFocus()
+        sig, cancel, s = self._legacy_signals, self._legacy_cancel, self._services
+        QThreadPool.globalInstance().start(
+            _EngineJob(
+                lambda: s.install_legacy_tree(
+                    lambda done, total: sig.progress.emit(done, total), cancel
+                ),
+                sig,
+            )
+        )
+
+    def _on_legacy_remove(self) -> None:
+        self._set_legacy_busy(True)
+        QThreadPool.globalInstance().start(
+            _EngineJob(self._services.remove_legacy_tree, self._legacy_signals)
+        )
+
+    def _set_legacy_busy(self, busy: bool) -> None:
+        self._legacy_busy = busy
+        self.legacy_progress_row.setVisible(busy and not self.legacy_remove.isVisibleTo(self))
+        self._sync_job_buttons()
+
+    def _on_legacy_progress(self, done: int, total: int) -> None:
+        if total > 0:
+            self.legacy_bar.setRange(0, total)
+            self.legacy_bar.setValue(min(done, total))
+
+    def _on_legacy_done(self, result: Any) -> None:
+        had_focus = self.legacy_cancel.hasFocus()
+        self._set_legacy_busy(False)
+        if result is None:  # the job raised unexpectedly (already logged)
+            self.refresh_legacy(message=LEGACY_FAILED)
+        else:
+            status, message = result  # a message is already plain user-facing words
+            self.refresh_legacy(status, message)
+        if had_focus:
+            (
+                self.legacy_remove if self.legacy_remove.isVisibleTo(self) else self.legacy_install
+            ).setFocus()
 
     def _on_engine_install(self) -> None:
         self._engine_cancel.clear()
@@ -423,6 +564,7 @@ class SettingsPanel(QWidget):
     def shutdown(self) -> None:
         """App quit: stop a running download so the pool can drain."""
         self._engine_cancel.set()
+        self._legacy_cancel.set()
 
     def _start_engine_job(self, work: Callable[[], Any]) -> None:
         QThreadPool.globalInstance().start(_EngineJob(work, self._engine_signals))
@@ -430,8 +572,7 @@ class SettingsPanel(QWidget):
     def _set_engine_busy(self, busy: bool) -> None:
         self._engine_busy = busy
         self.engine_progress_row.setVisible(busy)
-        self.engine_primary.setEnabled(not busy)
-        self.engine_rollback.setEnabled(not busy)
+        self._sync_job_buttons()
 
     def _on_engine_progress(self, done: int, total: int) -> None:
         if total > 0:
