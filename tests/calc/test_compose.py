@@ -317,3 +317,29 @@ def test_edited_snapshot_loads_and_matches_the_saved_numbers(pob_client):
     off = {k: (False if q.kind == "stat" else "None") for k, q in quest_inputs_by_key().items()}
     res = pob_client.load(compose_xml(base_xml=JANE, quests=off))
     assert res["Life"] == pytest.approx(JANE_LICH["life"], rel=JANE_LICH_REL_TOL)
+
+
+@pytest.mark.pob
+def test_quest_keys_equal_the_engines_and_beira_is_ten_cold(pob_client):
+    import importlib.util
+    from pathlib import Path
+
+    from poecoach.engine.manager import EngineManager
+
+    root = Path(__file__).parents[2]
+    spec = importlib.util.spec_from_file_location("gen_quests", root / "scripts" / "gen_quests.py")
+    gen_quests = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(gen_quests)
+    mgr = EngineManager()
+    lua = mgr.version_dir(mgr.status().active_version or "") / "Data" / "QuestRewards.lua"
+    parsed = gen_quests.parse_quests(lua.read_text(encoding="utf-8"))
+    engine = {q["key"] for q in parsed if q["use_config"]}
+    assert engine == set(quest_inputs_by_key()) and len(engine) == 17
+
+    beira = "questAct 1ClearfellBeira"
+    off = {k: (False if q.kind == "stat" else "None") for k, q in quest_inputs_by_key().items()}
+    cold = {
+        b: pob_client.load(compose_xml(base_xml=JANE, quests={**off, beira: b}))["ColdResist"]
+        for b in (True, False)
+    }
+    assert cold[True] - cold[False] == 10

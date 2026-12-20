@@ -31,6 +31,7 @@ from poecoach.core.models import (
     EngineState,
     GuideRef,
     LiveState,
+    QuestRow,
     SnapshotRef,
     UniqueFacts,
     Verdict,
@@ -43,6 +44,7 @@ from poecoach.engine.manager import (
     LegacyTreeCancelled,
     LegacyTreeError,
 )
+from poecoach.guide import quests as quests_mod
 from poecoach.guide.lookup import guide_status
 from poecoach.guide.pobguide import choose_guide, pob_guide_family
 from poecoach.guide.stages import Family, Stage, group_families, pick_stage
@@ -56,6 +58,7 @@ from poecoach.ingest.pobcode import PobCodeError
 from poecoach.ingest.pobsaves import FILE, NEWEST, SaveWatcher
 from poecoach.ingest.pobxml import (
     penalty_for_act,
+    quest_inputs,
     read_pob_xml,
 )
 from poecoach.platform.paths import (
@@ -758,6 +761,19 @@ class Services:
                 (char_id, mine["id"]),
             )
             db.execute("DELETE FROM captured_gear WHERE character_id = ?", (mine["id"],))
+            # Quest answers follow: the real character's user row wins a clash, but the
+            # user's placeholder answer beats the real character's auto row.
+            db.execute(
+                "DELETE FROM quest_choices WHERE character_id = ? AND source = 'auto' "
+                "AND quest_key IN (SELECT quest_key FROM quest_choices "
+                "WHERE character_id = ? AND source = 'user')",
+                (char_id, mine["id"]),
+            )
+            db.execute(
+                "UPDATE OR IGNORE quest_choices SET character_id = ? WHERE character_id = ?",
+                (char_id, mine["id"]),
+            )
+            db.execute("DELETE FROM quest_choices WHERE character_id = ?", (mine["id"],))
             used = " OR ".join(
                 f"EXISTS (SELECT 1 FROM {t} WHERE character_id = c.id)"
                 for t in (
@@ -1029,8 +1045,10 @@ class Services:
     def _character_id(self, create: bool) -> int | None:
         """The character the capture belongs to: the one in the log, else one row named
         'My character' (re-keyed when a level line names the real one)."""
-        # No roster: gear is global, and a level line may be a party member's.
-        name = (self._roster and self._char.get("character")) or _MY_CHARACTER
+        # No roster: gear is global, and a level line may be a party member's. The same holds
+        # for a logged name the roster doesn't list.
+        c = self._char.get("character")
+        name = c if c in self._roster else _MY_CHARACTER
         sql = "SELECT id FROM characters WHERE name = ?"
         row = self._db.execute(sql, (name,)).fetchone()
         if row is None and create:
@@ -1075,8 +1093,8 @@ class Services:
                 ).fetchone()
             if row is None and not captured:
                 return None
-            cid = row["character_id"] if row else self._character_id(create=False)
-            quests = self._quest_inputs(cid)
+            cid = self._quest_character()
+            quests = self._quest_inputs(cid, row["xml"] if row else None)
             act = self._live.act
             level = self._live.level
         return compose_xml(
@@ -1087,20 +1105,143 @@ class Services:
             resistance_penalty=penalty_for_act(act),
         )
 
-    def _quest_inputs(self, character_id: int | None) -> dict[str, object]:
+    def _quest_inputs(
+        self, character_id: int | None, base_xml: str | None = None
+    ) -> dict[str, object]:
         """The stored quest choices as composer inputs: a stat quest 'done'/'not_done' -> bool,
-        a list quest -> its option text. Keys the data no longer has are skipped."""
+        a list quest -> its option text. Keys the data no longer has and values that are not
+        valid for the quest are skipped (the composer then keeps the snapshot's own value)."""
         if character_id is None:
             return {}
+        self._autofill_quests(character_id, base_xml)  # a write inside a read path, on purpose
+        explicit = quest_inputs(base_xml) if base_xml else {}
         known = quest_inputs_by_key()
         out: dict[str, object] = {}
         for r in self._db.execute(
-            "SELECT quest_key, value FROM quest_choices WHERE character_id = ?", (character_id,)
+            "SELECT quest_key, value, source FROM quest_choices WHERE character_id = ?",
+            (character_id,),
         ):
             q = known.get(r["quest_key"])
-            if q is not None:
-                out[q.key] = (r["value"] == "done") if q.kind == "stat" else r["value"]
+            if q is None or (r["source"] == "auto" and q.key in explicit):
+                continue
+            if q.kind == "stat":
+                if r["value"] in (quests_mod.DONE, quests_mod.NOT_DONE):
+                    out[q.key] = r["value"] == quests_mod.DONE
+            elif r["value"] == quests_mod.NO_CHOICE or r["value"] in q.options:
+                out[q.key] = r["value"]
         return out
+
+    def _autofill_quests(self, character_id: int, base_xml: str | None) -> None:
+        """Stat quests of the acts finished (the log's act) become `auto`/done unless the user
+        or this character's own PoB build already says something: a pasted build's explicit
+        quest config is never overridden. Choices are never filled."""
+        explicit = quest_inputs(base_xml) if base_xml else {}
+        stamp = datetime.now(UTC).isoformat(timespec="seconds")
+        for key in quests_mod.auto_done(self._live.act):
+            if key not in explicit:
+                self._db.execute(
+                    "INSERT OR IGNORE INTO quest_choices "
+                    "(character_id, quest_key, value, source, updated_at) "
+                    "VALUES (?, ?, ?, 'auto', ?)",
+                    (character_id, key, quests_mod.DONE, stamp),
+                )
+
+    def quest_rewards(self) -> tuple[QuestRow, ...]:
+        """All 29 quest rows in the engine's order. `value` is what the build uses: this
+        character's stored choice, else the snapshot's own config (source `pob`), else PoB's
+        default (stat done, list nothing; source `auto`, `reached` says whether the log has
+        reached the act). Point quests are `done` once their act is past and cannot be set."""
+        with self._lock:
+            base = self._mine_xml()
+            cid = self._quest_character()
+            if cid is not None:
+                self._autofill_quests(cid, base)
+            stored = {
+                r["quest_key"]: (r["value"], r["source"])
+                for r in self._db.execute(
+                    "SELECT quest_key, value, source FROM quest_choices WHERE character_id = ?",
+                    (cid,),
+                )
+            }
+            pob = quest_inputs(base) if base else {}
+            act = self._live.act
+        rows = []
+        for q in quests_mod.quests():
+            value, source = quests_mod.NOT_DONE, "auto"
+            if q.kind == "points":
+                value = quests_mod.DONE if q.act < (act or 0) else quests_mod.NOT_DONE
+            elif (
+                q.key in stored
+                and self._valid_stored(q, stored[q.key][0])
+                and not (stored[q.key][1] == "auto" and q.key in pob)
+            ):
+                value, source = stored[q.key]
+            elif q.key in pob:
+                raw = pob[q.key]
+                source = "pob"
+                value = (
+                    (quests_mod.DONE if raw else quests_mod.NOT_DONE)
+                    if q.kind == "stat"
+                    else (str(raw) or quests_mod.NO_CHOICE)
+                )
+            else:
+                value = quests_mod.DONE if q.kind == "stat" else quests_mod.NO_CHOICE
+            rows.append(
+                QuestRow(
+                    key=q.key,
+                    act=q.act,
+                    area=q.area,
+                    label=q.label,
+                    kind=q.kind,
+                    value=value,
+                    options=q.options,
+                    source=source,
+                    reached=quests_mod.reached(q, act),
+                    points=q.points,
+                )
+            )
+        return tuple(rows)
+
+    @staticmethod
+    def _valid_stored(q: quests_mod.Quest, value: str) -> bool:
+        try:
+            quests_mod.validate(q.key, value)
+        except quests_mod.QuestError:
+            return False
+        return True
+
+    def set_quest(self, key: str, value: str) -> None:
+        """Store the user's answer for one quest (value: done | not_done | an option text).
+        Raises QuestError (a ValueError) with code unknown_quest, no_config_input or
+        bad_quest_value."""
+        quests_mod.validate(key, value)
+        with self._lock:
+            cid = self._quest_character(create=True)
+            self._db.execute(
+                "INSERT INTO quest_choices (character_id, quest_key, value, source, updated_at) "
+                "VALUES (?, ?, ?, 'user', ?) ON CONFLICT(character_id, quest_key) DO UPDATE SET "
+                "value = excluded.value, source = 'user', updated_at = excluded.updated_at",
+                (cid, key, value, datetime.now(UTC).isoformat(timespec="seconds")),
+            )
+        self._live = self._compute_live()
+
+    def _mine_xml(self) -> str | None:
+        if self._mine is None:
+            return None
+        row = self._db.execute(
+            "SELECT xml FROM snapshots WHERE id = ?", (self._mine["id"],)
+        ).fetchone()
+        return row["xml"] if row else None
+
+    def _quest_character(self, create: bool = False) -> int | None:
+        """The character whose quests these are: my build's, else the logged one."""
+        if self._mine is not None:
+            row = self._db.execute(
+                "SELECT character_id FROM snapshots WHERE id = ?", (self._mine["id"],)
+            ).fetchone()
+            if row and row["character_id"] is not None:
+                return row["character_id"]
+        return self._character_id(create=create)
 
     def _pob_folder(self) -> Path | None:
         folder = self.get_setting("mybuild.folder")

@@ -212,8 +212,8 @@ def test_rekey_keeps_the_real_characters_own_slot_and_a_used_placeholder(tmp_pat
         )
         mine = s._db.execute("SELECT id FROM characters WHERE name = 'My character'").fetchone()[0]
         s._db.execute(
-            "INSERT INTO quest_choices (character_id, quest_key, value, source, updated_at) "
-            "VALUES (?, 'q', 'done', 'user', 't')",
+            "INSERT INTO log_events (ts, character_id, kind, payload, source, file_gen, "
+            "file_offset) VALUES ('t', ?, 'x', '{}', 'test', 0, 0)",
             (mine,),
         )
         _level(log, "TestLich")
@@ -347,14 +347,40 @@ def test_with_no_roster_a_party_members_level_line_does_not_hide_the_gear(tmp_pa
         s.close()
 
 
+def test_with_a_roster_a_stranger_in_the_stored_level_line_does_not_hide_the_gear(tmp_path):
+    # The stored line names a party member that is not in the roster (e.g. written before the
+    # roster existed); the gear must stay with 'My character'.
+    first, _ = _own_log_with(tmp_path, [], ["Stranger"])  # no roster yet: the line is stored
+    first.tick()
+    first.tick()
+    first.close()
+    builds = '{"character":"Alpha","path":"file:C:/x/a.build"}'
+    (tmp_path / "Config.ini").write_text(f"[UI]\nactive_builds=[{builds}]\n", encoding="utf-8")
+    s = Services(
+        db_path=tmp_path / "coach.db",
+        engine_root=tmp_path / "engine",
+        client_log=tmp_path / "Client.txt",
+        config_ini=tmp_path / "Config.ini",
+        buildplanner=tmp_path / "bp",
+        pob_builds=tmp_path / "pob",
+    )
+    try:
+        assert s.live_state().character == "Stranger"
+        s.capture_item(_item("13"), slot="Helmet")
+        assert _gear_owners(s) == [("My character", "Helmet")]
+        assert set(s._captured()) == {"Helmet"}
+    finally:
+        s.close()
+
+
 def test_the_rekey_happens_once_a_session_the_second_character_does_not_take_it(tmp_path):
     s, log = _own_log(tmp_path, ["Alpha", "Beta"])
     try:
         s.capture_item(_item("13"), slot="Helmet")
         mine = s._db.execute("SELECT id FROM characters WHERE name = 'My character'").fetchone()[0]
         s._db.execute(
-            "INSERT INTO quest_choices (character_id, quest_key, value, source, updated_at) "
-            "VALUES (?, 'q', 'done', 'user', 't')",
+            "INSERT INTO log_events (ts, character_id, kind, payload, source, file_gen, "
+            "file_offset) VALUES ('t', ?, 'x', '{}', 'test', 0, 0)",
             (mine,),
         )
         _level(log, "Alpha")
