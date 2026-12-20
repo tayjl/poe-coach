@@ -95,6 +95,10 @@ class EngineClient:
         """Swap `text` into `slot` of the loaded build: {before, after, delta, full_dps_enabled}."""
         return self._op({"op": "eval_item", "slot": slot, "text": text, "full_dps": full_dps})
 
+    def tree(self, version: str = "1_0") -> dict[str, Any]:
+        """The passive tree's geometry (nodes, edges, groups, bounds); needs no loaded build."""
+        return self._op({"op": "tree", "version": version})
+
     def close(self) -> None:
         self._closing = True
         proc = self._proc

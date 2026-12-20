@@ -7,6 +7,19 @@
 local engineDir = assert(POECOACH_ENGINE_DIR, "POECOACH_ENGINE_DIR not set")
 local userDir = assert(POECOACH_USER_DIR, "POECOACH_USER_DIR not set")
 
+-- Counts non-.lua files opened under TreeData since boot (stock PoB existence-checks ~105 art files
+-- while booting); `tree` reports how many its own run opened, so a test can prove it needs no art.
+local imageOpens = 0
+do
+	local realOpen = io.open
+	io.open = function(path, ...)
+		if type(path) == "string" and path:find("TreeData", 1, true) and not path:find("%.lua$") then
+			imageOpens = imageOpens + 1
+		end
+		return realOpen(path, ...)
+	end
+end
+
 arg = {} -- Main.lua reads arg[1]
 package.path = "lua/?.lua;lua/?/init.lua;" .. package.path
 
@@ -172,6 +185,51 @@ function ops.eval_item(a)
 	delta.dps = r.dps - b.dps
 	-- FullDPS is only present when the build flags skills for it; otherwise it reads 0.
 	return { before = b, after = r, delta = delta, full_dps_enabled = calcBase.FullDPS ~= nil }
+end
+
+-- Static passive-tree geometry exactly as PassiveTree:ProcessNode computed it (node.x/node.y),
+-- no art. The boot already loaded the latest tree, so this needs no build and takes ~0.2 s.
+function ops.tree(a)
+	local opensBefore = imageOpens
+	local version = a.version or "1_0"
+	if type(version) ~= "string" or not version:match("^[%w_]+$") then error("bad tree version", 0) end
+	local tree = main:LoadTree(version)
+	local nodes, edges, seen, skipped = {}, {}, {}, 0
+	for id, n in pairs(tree.nodes) do
+		if type(id) == "number" and n.x and n.y then
+			local conns = {}
+			for _, c in ipairs(n.connections or {}) do
+				conns[#conns + 1] = c.id
+				local lo, hi = math.min(n.id, c.id), math.max(n.id, c.id)
+				local key = lo .. ":" .. hi
+				if not seen[key] then
+					seen[key] = true
+					edges[#edges + 1] = { lo, hi, c.orbit or 0 }
+				end
+			end
+			nodes[#nodes + 1] = {
+				id = n.id, sid = n.iname, name = n.dn, g = n.g, o = n.o, oi = n.oidx,
+				x = n.x, y = n.y, c = conns, type = n.type,
+				attr = n.isAttribute and 1 or 0,
+				notable = (n.type == "Notable") and 1 or 0,
+				keystone = (n.type == "Keystone") and 1 or 0,
+				socket = (n.type == "Socket") and 1 or 0,
+				asc = n.ascendancyName,
+				ascStart = n.isAscendancyStart and 1 or 0,
+				classStart = n.classesStart,
+			}
+		else
+			skipped = skipped + 1
+		end
+	end
+	local groups = {}
+	for gid, g in pairs(tree.groups) do groups[tostring(gid)] = { g.x, g.y } end
+	return {
+		version = tree.treeVersion, nodes = nodes, edges = edges, groups = groups,
+		skipped_no_position = skipped, image_opens = imageOpens - opensBefore,
+		bounds = { tree.min_x, tree.min_y, tree.max_x, tree.max_y },
+		orbit_radii = tree.orbitRadii, skills_per_orbit = tree.skillsPerOrbit,
+	}
 end
 
 function __rpc(line)
