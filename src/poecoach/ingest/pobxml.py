@@ -240,6 +240,29 @@ class SpecData:
     attributes: Mapping[str, tuple[int, ...]] = field(default_factory=dict)  # str|dex|int -> nodes
 
 
+def read_spec(xml: str) -> SpecData | None:
+    """The active <Spec> of a PoB2 build, or None if it has none. Missing pieces read as empty."""
+    root = parse_root(xml)
+    tree = root.find("Tree")
+    spec = _pick(tree, "Spec", tree.get("activeSpec") if tree is not None else None)
+    if spec is None:
+        return None
+
+    def ids(el: ET.Element | None, attr: str = "nodes") -> tuple[int, ...]:
+        raw = el.get(attr, "") if el is not None else ""
+        return tuple(n for part in raw.split(",") if (n := _int(part.strip())) is not None)
+
+    override = spec.find("Overrides/AttributeOverride")
+    return SpecData(
+        class_internal_id=_int(spec.get("classInternalId") or spec.get("classId")) or 0,
+        ascendancy_internal_id=spec.get("ascendancyInternalId", ""),
+        tree_version=spec.get("treeVersion", ""),
+        nodes=ids(spec),
+        weapon_sets={n: ids(spec.find(f"WeaponSet{n}")) for n in (1, 2)},
+        attributes={a: ids(override, f"{a}Nodes") for a in ("str", "dex", "int")},
+    )
+
+
 def _ids(nodes: Iterable[int]) -> str:
     return ",".join(str(n) for n in sorted(set(nodes)))
 

@@ -366,7 +366,7 @@ def test_with_a_roster_a_stranger_in_the_stored_level_line_does_not_hide_the_gea
         pob_builds=tmp_path / "pob",
     )
     try:
-        assert s.live_state().character == "Stranger"
+        assert s.live_state().character is None  # the stranger's stored line is not folded
         s.capture_item(_item("13"), slot="Helmet")
         assert _gear_owners(s) == [("My character", "Helmet")]
         assert set(s._captured()) == {"Helmet"}

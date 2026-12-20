@@ -74,9 +74,11 @@ from poecoach.ingest.itemtext import ParsedItem, parse_item, priority_stat_keys
 from poecoach.ingest.pobcode import PobCodeError
 from poecoach.ingest.pobsaves import FILE, NEWEST, SaveWatcher
 from poecoach.ingest.pobxml import (
+    SpecData,
     penalty_for_act,
     quest_inputs,
     read_pob_xml,
+    read_spec,
     resistance_penalty,
 )
 from poecoach.platform.paths import (
@@ -87,6 +89,7 @@ from poecoach.platform.paths import (
 )
 from poecoach.storage import db
 from poecoach.tree.layout import TreeLayout, ensure_layout, layout_path, load_layout
+from poecoach.tree.replay import Replay, ReplayedTree, sid_index
 from poecoach.verdict import calibrate as calibrate_mod
 from poecoach.verdict.decide import decide
 from poecoach.verdict.explain import worn_line
@@ -148,6 +151,8 @@ def _legacy_message(e: LegacyTreeError) -> str:
 log = logging.getLogger(__name__)
 
 _SIGNAL_KINDS = ("level", "death", "own_chat", "log_opened")  # who-is-playing evidence
+# Every stored kind the passive replay folds (tree/replay.py).
+_REPLAY_KINDS = (*_SIGNAL_KINDS, "passive_alloc", "passive_unalloc", "points")
 
 
 class CardStatus(StrEnum):
@@ -363,6 +368,8 @@ class Services:
         self._stats_error: str | None = None
         self._stats_landed = False  # a new result arrived since the last tick()
         self._layout: tuple[tuple[int, int] | None, TreeLayout] | None = None  # (file sig, layout)
+        self._sids: tuple[TreeLayout, dict[str, int]] | None = None  # string id index of _layout
+        self._replay = Replay()  # passive allocations from the log, folded event by event
         self._closed = False
         self._gear_rekeyed = False  # 'My character' gear moves to a roster character once a session
         self._started = False
@@ -1071,7 +1078,16 @@ class Services:
         self._config_sig = sig
         self._roster = read_active_builds(self._config_ini)
         if self._tailer:
-            self._tailer.own_characters = set(self._roster)
+            self._tailer.own_characters = self._own_names()
+
+    def _own_names(self) -> set[str]:
+        """Who the Tailer treats as the user's own: the roster, plus characters already stored
+        (the roster can miss an alt). Empty with no roster: the Tailer then reports any
+        character's level line, so a new character is never missed."""
+        if not self._roster:
+            return set()
+        known = self._db.execute("SELECT name FROM characters WHERE own = 1")
+        return {*self._roster, *(r["name"] for r in known)}
 
     def _refresh_guides(self) -> None:
         folder = self._buildplanner
@@ -1204,7 +1220,7 @@ class Services:
         cursor = self.get_setting(_CURSOR_KEY) or {}
         sig = _sig(log)
         offset = max(int(cursor.get("offset", 0)), (sig[1] if sig else 0) - BACKFILL_BYTES, 0)
-        return Tailer(log, offset, self._roster, cursor.get("file_gen"))
+        return Tailer(log, offset, self._own_names(), cursor.get("file_gen"))
 
     def _poll(self, session: bool) -> None:
         t = self._tailer
@@ -1238,10 +1254,12 @@ class Services:
         char_id = None
         if name:
             if kind == "level":
+                # Own only when a roster filtered the Tailer; without one a party member passes.
                 self._db.execute(
-                    "INSERT INTO characters (name, class, ascendancy, level, last_seen) "
-                    "VALUES (?, ?, ?, ?, ?) "
-                    "ON CONFLICT(name) DO UPDATE SET class = excluded.class, "
+                    "INSERT INTO characters (name, class, ascendancy, level, last_seen, own) "
+                    "VALUES (?, ?, ?, ?, ?, ?) "
+                    "ON CONFLICT(name) DO UPDATE SET own = MAX(own, excluded.own), "
+                    "class = excluded.class, "
                     "ascendancy = COALESCE(excluded.ascendancy, ascendancy), "
                     "level = MAX(COALESCE(level, 0), excluded.level), "
                     "last_seen = excluded.last_seen",
@@ -1251,6 +1269,7 @@ class Services:
                         payload.get("ascendancy"),
                         payload["level"],
                         ts.isoformat(),
+                        1 if self._roster else 0,
                     ),
                 )
             row = self._db.execute("SELECT id FROM characters WHERE name = ?", (name,)).fetchone()
@@ -1331,14 +1350,26 @@ class Services:
         return json.loads(row["payload"]).get("character")
 
     def _fold_stored_events(self) -> None:
+        marks = ",".join("?" * len(_REPLAY_KINDS))
         rows = self._db.execute(
-            "SELECT kind, payload FROM log_events WHERE kind IN ('level', 'zone') ORDER BY ts, id"
+            f"SELECT kind, payload FROM log_events WHERE kind IN ('zone', {marks}) ORDER BY ts, id",
+            _REPLAY_KINDS,
         ).fetchall()
+        own = self._own_names()
         for row in rows:
-            self._apply(row["kind"], json.loads(row["payload"]), session=False)
+            payload = json.loads(row["payload"])
+            # Lines stored before a roster existed may be a party member's: they must not
+            # move the current character.
+            if own and payload.get("character") not in (None, *own):
+                continue
+            self._apply(row["kind"], payload, session=False)
+            if row["kind"] in _REPLAY_KINDS:
+                self._replay.feed(row["kind"], payload)
 
     def _apply(self, kind: str, p: dict[str, Any], session: bool) -> None:
         s = self._char
+        if session and kind in _REPLAY_KINDS:  # live events; start-up folds from the database
+            self._replay.feed(kind, p)
         if kind == "level":
             # LiveState.class_ keeps showing the ascendancy once ascended, as before.
             s.update(character=p["character"], cls=p.get("ascendancy") or p["class"])
@@ -1539,8 +1570,71 @@ class Services:
         return self._captured_result(slot, "Captured your jewel.", "jewel_assigned")
 
     def _free_jewel_sockets(self) -> list[int]:
-        """Allocated jewel sockets with no jewel yet. No tree state exists before I10, so none."""
-        return []
+        """Allocated jewel sockets with no jewel captured for them yet, in id order."""
+        layout = self.tree_layout()
+        if layout is None:
+            return []
+        with self._lock:
+            allocated = self._allocated_nodes(layout)[0]
+            taken = {
+                int(s.split(":", 1)[1])
+                for s in self._captured(all_slots=True)
+                if s.startswith("Jewel:") and s.split(":", 1)[1].isdigit()
+            }
+        return [i for i in layout.socket_ids if i in allocated and i not in taken]
+
+    def _log_tree(self, layout: TreeLayout) -> ReplayedTree | None:
+        """The current character's tree as the Client.txt replay sees it."""
+        name = self._char.get("character")
+        if not name:
+            return None
+        if self._sids is None or self._sids[0] is not layout:
+            self._sids = (layout, sid_index(layout))
+        return self._replay.resolve(name, layout, self._sids[1])
+
+    def _allocated_nodes(
+        self, layout: TreeLayout
+    ) -> tuple[frozenset[int], SpecData | None, ReplayedTree | None]:
+        """(allocated node ids, my PoB build's tree if any, the log replay if any): the PoB
+        tree with the log's allocations on top. A refund in the log never removes a PoB node
+        (the log is a hint; I11 takes over with stored revisions). Call under `_lock`."""
+        xml = self._mine_xml()
+        try:
+            spec = read_spec(xml) if xml else None
+        except PobCodeError:
+            spec = None
+        replayed = self._log_tree(layout)
+        nodes = set(spec.nodes) if spec else set()
+        if replayed:
+            nodes.update(replayed.nodes)
+        return frozenset(nodes & layout.nodes.keys()), spec, replayed
+
+    def _tree_context(self) -> dict[str, Any]:
+        """The tree facts calibration can use, as `calibrate.Context` fields. Attribute nodes
+        whose choice isn't known are counted whenever a tree exists. The budget figures come
+        only from a log-only tree: with a PoB build as the base, the log's points and its
+        allocations cover different spans, so they would mislead. Call under `_lock`."""
+        layout = self.tree_layout()
+        if layout is None:
+            return {}
+        nodes, spec, replayed = self._allocated_nodes(layout)
+        chosen = {n for ns in (spec.attributes.values() if spec else ()) for n in ns}
+        # The engine computes from the PoB XML only, so with a spec, log-only nodes don't count.
+        counted = nodes & set(spec.nodes) if spec else nodes
+        ctx: dict[str, Any] = {
+            "unknown_attributes": sum(
+                1 for i in counted if layout.nodes[i].get("attr") and i not in chosen
+            )
+        }
+        # Unreachable in production until the tree editor (I11) supplies a tree without PoB:
+        # calibrate stops on 'incomplete' without a PoB snapshot.
+        if spec is None and replayed is not None and replayed.budget.points_total is not None:
+            ctx.update(
+                unspent=replayed.budget.unspent,
+                over_budget=replayed.budget.over_budget,
+                unknown_weapon_sets=len(replayed.pool_nodes),
+            )
+        return ctx
 
     def _refuse(self, code: str, message: str, slot: str | None = None) -> CaptureResult:
         return CaptureResult(
@@ -1791,8 +1885,7 @@ class Services:
                 "int": stats.int_,
                 **stats.res,
             }
-            # No tree state exists before I10/I11: no unspent points, budget or attribute choices,
-            # so unknown_attributes stays 0 on purpose (the attribute split isn't wired yet).
+            # unknown_attributes and the budget come from the tree (log replay and my PoB build).
             ctx = calibrate_mod.Context(
                 quests=self.quest_rewards(),
                 unknown_slots=tuple(
@@ -1800,6 +1893,7 @@ class Services:
                     for p in self._plan()
                     if p.state in ("needed", "skipped") and _WEAPON_SET.get(p.slot, 1) == 1
                 ),
+                **self._tree_context(),
             )
             result = calibrate_mod.calibrate(clean, app, ctx)
             try:

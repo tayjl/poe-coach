@@ -34,6 +34,7 @@ class Quest:
     kind: str  # stat | choice | points
     options: tuple[str, ...]
     points: int
+    area_level: int = 0
 
 
 @functools.cache
@@ -56,6 +57,7 @@ def quests() -> tuple[Quest, ...]:
                 kind=q["kind"],
                 options=tuple(q.get("options", ())),
                 points=q["quest_points"],
+                area_level=q["area_level"],
             )
         )
     return tuple(out)
