@@ -427,6 +427,7 @@ def svc(tmp_path):
     data = build_zip()
     s._engine = make(tmp_path, data)
     s._engine.root = tmp_path / "eng"
+    s._write_tree_layout = lambda: None  # the fake engine can't boot a worker
     yield s
     s.close()
 

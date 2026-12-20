@@ -1,0 +1,340 @@
+{
+ "bounds": [
+  -24085.719868954,
+  -24497.57674312,
+  24441.817451509,
+  24694.785034294
+ ],
+ "edges": [
+  [
+   7960,
+   23940,
+   -3
+  ],
+  [
+   7960,
+   58138,
+   0
+  ],
+  [
+   5728,
+   7960,
+   -3
+  ],
+  [
+   5728,
+   58138,
+   0
+  ],
+  [
+   6133,
+   58138,
+   0
+  ],
+  [
+   10681,
+   58138,
+   0
+  ],
+  [
+   14342,
+   23940,
+   3
+  ],
+  [
+   23940,
+   58138,
+   0
+  ],
+  [
+   14439,
+   49256,
+   4
+  ],
+  [
+   14342,
+   49256,
+   4
+  ],
+  [
+   5728,
+   14439,
+   3
+  ]
+ ],
+ "groups": {
+  "1143": [
+   1274.68,
+   735.85
+  ],
+  "154": [
+   -10375,
+   -5445.09
+  ],
+  "253": [
+   -8618.25,
+   6301.67
+  ],
+  "76": [
+   -11922.674871629,
+   10214.351151413
+  ]
+ },
+ "image_opens": 0,
+ "nodes": [
+  {
+   "ascStart": 0,
+   "attr": 0,
+   "c": [
+    7960,
+    58138
+   ],
+   "g": 154,
+   "id": 5728,
+   "keystone": 0,
+   "name": "Ancient Aegis",
+   "notable": 1,
+   "o": 7,
+   "oi": 4,
+   "sid": "energy_shield_and_armour11",
+   "socket": 0,
+   "type": "Notable",
+   "x": -10157.62762365,
+   "y": -5570.59
+  },
+  {
+   "ascStart": 0,
+   "attr": 0,
+   "c": [
+    58138
+   ],
+   "g": 154,
+   "id": 6133,
+   "keystone": 0,
+   "name": "Core of the Guardian",
+   "notable": 1,
+   "o": 4,
+   "oi": 48,
+   "sid": "shield14_",
+   "socket": 0,
+   "type": "Notable",
+   "x": -10801.950524066,
+   "y": -5198.59
+  },
+  {
+   "ascStart": 0,
+   "attr": 0,
+   "c": [
+    23940,
+    58138
+   ],
+   "g": 154,
+   "id": 7960,
+   "keystone": 0,
+   "name": "Jewel Socket",
+   "notable": 0,
+   "o": 7,
+   "oi": 0,
+   "sid": "jewel_slot1969",
+   "socket": 1,
+   "type": "Socket",
+   "x": -10375,
+   "y": -5696.09
+  },
+  {
+   "ascStart": 0,
+   "attr": 0,
+   "c": [
+    58138
+   ],
+   "g": 154,
+   "id": 10681,
+   "keystone": 0,
+   "name": "Defensive Stance",
+   "notable": 1,
+   "o": 4,
+   "oi": 0,
+   "sid": "shield18_",
+   "socket": 0,
+   "type": "Notable",
+   "x": -10375,
+   "y": -5938.09
+  },
+  {
+   "ascStart": 0,
+   "attr": 0,
+   "c": [
+    49256
+   ],
+   "g": 154,
+   "id": 14342,
+   "keystone": 0,
+   "name": "Armour and Energy Shield",
+   "notable": 0,
+   "o": 7,
+   "oi": 16,
+   "sid": "energy_shield_and_armour5",
+   "socket": 0,
+   "type": "Normal",
+   "x": -10592.37237635,
+   "y": -5319.59
+  },
+  {
+   "ascStart": 0,
+   "attr": 0,
+   "c": [
+    5728
+   ],
+   "g": 154,
+   "id": 14439,
+   "keystone": 0,
+   "name": "Armour and Energy Shield",
+   "notable": 0,
+   "o": 7,
+   "oi": 8,
+   "sid": "energy_shield_and_armour7",
+   "socket": 0,
+   "type": "Normal",
+   "x": -10157.62762365,
+   "y": -5319.59
+  },
+  {
+   "ascStart": 0,
+   "attr": 0,
+   "c": [
+    14342,
+    58138
+   ],
+   "g": 154,
+   "id": 23940,
+   "keystone": 0,
+   "name": "Fortified Aegis",
+   "notable": 1,
+   "o": 7,
+   "oi": 20,
+   "sid": "energy_shield_and_armour12",
+   "socket": 0,
+   "type": "Notable",
+   "x": -10592.37237635,
+   "y": -5570.59
+  },
+  {
+   "ascStart": 0,
+   "attr": 1,
+   "c": [],
+   "g": 253,
+   "id": 27082,
+   "keystone": 0,
+   "name": "Attribute",
+   "notable": 0,
+   "o": 0,
+   "oi": 0,
+   "sid": "strength69",
+   "socket": 0,
+   "type": "Normal",
+   "x": -8618.25,
+   "y": 6301.67
+  },
+  {
+   "asc": "Titan",
+   "ascStart": 0,
+   "attr": 0,
+   "c": [],
+   "g": 76,
+   "id": 42275,
+   "keystone": 0,
+   "name": "Earthbreaker",
+   "notable": 1,
+   "o": 0,
+   "oi": 0,
+   "sid": "AscendancyWarrior1Notable1",
+   "socket": 0,
+   "type": "Notable",
+   "x": -11922.674871629,
+   "y": 10214.351151413
+  },
+  {
+   "ascStart": 0,
+   "attr": 0,
+   "c": [
+    14439
+   ],
+   "g": 154,
+   "id": 49256,
+   "keystone": 0,
+   "name": "Armour and Energy Shield",
+   "notable": 0,
+   "o": 3,
+   "oi": 12,
+   "sid": "energy_shield_and_armour6_",
+   "socket": 0,
+   "type": "Normal",
+   "x": -10375,
+   "y": -5110.09
+  },
+  {
+   "ascStart": 0,
+   "attr": 0,
+   "c": [],
+   "classStart": [
+    "Ranger",
+    "Huntress"
+   ],
+   "g": 1143,
+   "id": 50459,
+   "keystone": 0,
+   "name": "RANGER",
+   "notable": 0,
+   "o": 0,
+   "oi": 0,
+   "sid": "ranger596",
+   "socket": 0,
+   "type": "ClassStart",
+   "x": 1274.68,
+   "y": 735.85
+  },
+  {
+   "ascStart": 0,
+   "attr": 0,
+   "c": [],
+   "g": 154,
+   "id": 58138,
+   "keystone": 0,
+   "name": "Armour and Energy Shield Mastery",
+   "notable": 0,
+   "o": 1,
+   "oi": 6,
+   "sid": "mastery_armour_and_energy_shield_6274",
+   "socket": 0,
+   "type": "OnlyImage",
+   "x": -10375,
+   "y": -5363.09
+  }
+ ],
+ "orbit_radii": [
+  0,
+  82,
+  162,
+  335,
+  493,
+  662,
+  846,
+  251,
+  1080,
+  1322
+ ],
+ "skills_per_orbit": [
+  1,
+  12,
+  24,
+  24,
+  72,
+  72,
+  72,
+  24,
+  72,
+  144
+ ],
+ "skipped_no_position": 0,
+ "version": "1_0"
+}

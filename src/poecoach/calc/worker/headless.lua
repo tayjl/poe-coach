@@ -205,6 +205,84 @@ function ops.eval_item(a)
 	return { before = b, after = r, delta = delta, full_dps_enabled = calcBase.FullDPS ~= nil }
 end
 
+-- Node ids from the caller as a list of integers, else error.
+local function idList(a, key)
+	local list = a[key] == nil and {} or a[key]
+	if type(list) ~= "table" then error(key .. " must be a list of node ids", 0) end
+	for _, id in ipairs(list) do
+		if type(id) ~= "number" or id % 1 ~= 0 then error(key .. " must be a list of node ids", 0) end
+	end
+	return list
+end
+
+-- What the loaded build would show with passive nodes added/removed, no reload (calcFunc's
+-- addNodes/removeNodes). `add` must reach the allocated set through itself (the engine's answer
+-- for an unconnected set was never measured, so we refuse it: reason "not_connected").
+-- `attribute = {id, name}` previews a Free Attribute node set to Strength/Dexterity/Intelligence
+-- (allocated, or in `add`): the node is swapped for a copy that carries that option's mods.
+function ops.eval_nodes(a)
+	requireBuild()
+	local spec = main.modes.BUILD.spec
+	local addIds, removeIds = idList(a, "add"), idList(a, "remove")
+	local attr = a.attribute
+	if attr ~= nil and (type(attr) ~= "table" or type(attr.id) ~= "number" or type(attr.name) ~= "string") then
+		error("attribute needs id and name", 0)
+	end
+	if #addIds == 0 and #removeIds == 0 and not attr then error("eval_nodes needs add, remove or attribute", 0) end
+
+	local addSet, removeSet, wanted = {}, {}, {}
+	for _, id in ipairs(addIds) do
+		local node = spec.nodes[id]
+		if not node then error("unknown_node: " .. id, 0) end
+		if spec.allocNodes[id] then error("already_allocated: " .. id, 0) end
+		wanted[id] = node
+	end
+	for _, id in ipairs(removeIds) do
+		local node = spec.allocNodes[id]
+		if not node then error("not_allocated: " .. id, 0) end
+		if node.type == "ClassStart" or node.type == "AscendClassStart" then error("cannot remove a start node: " .. id, 0) end
+		removeSet[node] = true
+	end
+	-- Connectivity: grow outwards from the allocated set through the added nodes only.
+	local reached, queue = {}, {}
+	for id in pairs(spec.allocNodes) do reached[id] = true; queue[#queue + 1] = id end
+	local head = 1
+	while head <= #queue do
+		local node = spec.nodes[queue[head]]
+		head = head + 1
+		for _, other in ipairs(node and node.linkedId or {}) do
+			if wanted[other] and not reached[other] then
+				reached[other] = true
+				queue[#queue + 1] = other
+			end
+		end
+	end
+	for id, node in pairs(wanted) do
+		if not reached[id] then error("not_connected: " .. id, 0) end
+		addSet[node] = true
+	end
+	if attr then
+		local node = spec.nodes[attr.id]
+		if not node or not node.isAttribute then error("not an attribute node: " .. attr.id, 0) end
+		if not (spec.allocNodes[attr.id] or wanted[attr.id]) then error("not_connected: " .. attr.id, 0) end
+		local index = spec:GetAttributeIndexForNodeId(attr.id, attr.name)
+		if index == 0 then error("unknown attribute: " .. attr.name, 0) end
+		local copy = copyTableSafe(node, true, true)
+		spec:ReplaceNode(copy, node.options[index])
+		spec.tree:ProcessStats(copy)
+		if spec.allocNodes[attr.id] then removeSet[spec.allocNodes[attr.id]] = true end
+		if wanted[attr.id] then addSet[wanted[attr.id]] = nil end
+		addSet[copy] = true
+	end
+
+	local after = calcFunc({ addNodes = next(addSet) and addSet or nil, removeNodes = next(removeSet) and removeSet or nil }, a.full_dps and true or false)
+	local b, r = pick(calcBase, baseShowAverage), pick(after, baseShowAverage)
+	local delta = {}
+	for _, key in ipairs(STAT_KEYS) do delta[key] = r[key] - b[key] end
+	delta.dps = r.dps - b.dps
+	return { before = b, after = r, delta = delta }
+end
+
 -- Static passive-tree geometry exactly as PassiveTree:ProcessNode computed it (node.x/node.y),
 -- no art. The boot already loaded the latest tree, so this needs no build and takes ~0.2 s.
 function ops.tree(a)

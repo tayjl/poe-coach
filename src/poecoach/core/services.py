@@ -68,6 +68,7 @@ from poecoach.platform.paths import (
     pob2_builds_dir,
 )
 from poecoach.storage import db
+from poecoach.tree.layout import ensure_layout
 from poecoach.verdict.decide import decide
 from poecoach.verdict.explain import worn_line
 from poecoach.verdict.score import score_item
@@ -88,6 +89,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "mybuild.folder": None,  # overrides finding the PoB2 Builds folder
     "guide.pinned": False,  # True: a pasted guide beats the character's .build files
     "guide.pob_snapshot_id": None,  # snapshots.id of the pasted guide code (role 'guide')
+    "engine.idle_timeout_s": 600,  # the PoB worker exits this long after the last op/log line
 }
 
 _CURSOR_KEY = "log.cursor"
@@ -415,7 +417,9 @@ class Services:
         if self._client is None:
             if self._engine.status().state == "not_installed":
                 raise EngineError("Path of Building isn't installed (Settings → Engine).")
-            self._client = EngineClient.from_manager(self._engine)
+            self._client = EngineClient.from_manager(
+                self._engine, idle_timeout=float(self.get_setting("engine.idle_timeout_s"))
+            )
             if self._closed:  # close() ran meanwhile and saw no client to stop
                 self._client.close()
                 raise EngineError("PoB engine is closed")
@@ -464,6 +468,7 @@ class Services:
         status = self._engine.install(progress, cancel)
         if status.active_version != before:
             self._record_engine(status.active_version)
+            self._write_tree_layout()
         return status
 
     def rollback_engine(self) -> EngineStatus:
@@ -471,7 +476,32 @@ class Services:
         status = self._engine.rollback()
         if status.active_version != before:
             self._record_engine(status.active_version)
+            self._write_tree_layout()
         return status
+
+    def _write_tree_layout(self) -> None:
+        """Last step of an install or rollback: (re)write the tree layout file if its stamp
+        differs from the active engine's. Never raises; without it the Tree tab shows 'engine
+        needed' and the next install retries. A short-lived worker (the live client, if any,
+        points at the old engine folder) so no more than one worker runs at a time."""
+        status = self._engine.status()
+        if status.active_version is None:
+            return
+        with self._engine_lock:
+            old, self._client, self._loaded = self._client, None, None
+            if old is not None:
+                old.close()
+            if self._closed:
+                return
+            client = None
+            try:
+                client = EngineClient.from_manager(self._engine)
+                ensure_layout(client, self._engine.root.parent / "data", status.active_version)
+            except (EngineError, OSError, ValueError) as e:
+                log.warning("tree layout not written: %s", e)
+            finally:
+                if client is not None:
+                    client.close()
 
     def legacy_tree_status(self) -> str:
         """'installed' | 'not_installed' | 'unavailable'. Fast, no network."""
@@ -684,6 +714,8 @@ class Services:
         if t is None:
             return
         events = t.poll()
+        if t.offset != self._cursor.get("offset") and (client := self._client) is not None:
+            client.touch()  # any new Client.txt bytes keep a running engine alive
         gen = t.file_gen or ""
         for ev, offset in zip(events, t.event_offsets, strict=True):
             rec = _event_record(ev)

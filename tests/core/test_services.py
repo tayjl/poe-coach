@@ -860,7 +860,7 @@ def test_a_client_created_while_closing_is_closed_not_leaked(svc, monkeypatch):
     svc.paste_pob_code(encode_pob_code(JANE))
     made = _CountingClient()
 
-    def from_manager(manager):
+    def from_manager(manager, **kwargs):
         svc._closed = True  # close() ran while the worker was starting
         return made
 

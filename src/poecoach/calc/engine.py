@@ -29,6 +29,7 @@ OP_TIMEOUT = 10.0
 LOAD_TIMEOUT = 60.0  # a cold build load (and its replay after a restart) is far slower than a swap
 MAX_LOG_BYTES = 1_000_000
 BACKOFF = (1.0, 2.0, 4.0, 8.0, 16.0, 30.0)  # seconds before the 1st, 2nd, ... restart attempt
+IDLE_TIMEOUT = 600.0  # the worker exits this long after the later of the last op and `touch()`
 
 
 class EngineError(Exception):
@@ -46,6 +47,7 @@ class EngineClient:
         op_timeout: float = OP_TIMEOUT,
         load_timeout: float = LOAD_TIMEOUT,
         backoff: Sequence[float] = BACKOFF,
+        idle_timeout: float = IDLE_TIMEOUT,
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
         if command is None:
@@ -62,6 +64,9 @@ class EngineClient:
         self._load_timeout = load_timeout
         self._backoff = tuple(backoff)
         self._clock = clock
+        self._idle_timeout = idle_timeout
+        self._last_activity = clock()
+        self._idle_timer: threading.Timer | None = None
         self._lock = threading.Lock()
         self._closing = False  # set by close() and never cleared, so nothing respawns afterwards
         self._proc: subprocess.Popen[bytes] | None = None
@@ -94,6 +99,7 @@ class EngineClient:
             if (why := load_mismatch(xml, res)) is not None:
                 raise EngineError(f"load_mismatch: {why}")  # worker is fine; don't replay this xml
             self._xml = xml
+            self._last_activity = self._clock()
             return res
 
     def stats(self) -> dict[str, Any]:
@@ -103,9 +109,29 @@ class EngineClient:
         """Swap `text` into `slot` of the loaded build: {before, after, delta, full_dps_enabled}."""
         return self._op({"op": "eval_item", "slot": slot, "text": text, "full_dps": full_dps})
 
+    def eval_nodes(
+        self,
+        add: Sequence[int] = (),
+        remove: Sequence[int] = (),
+        attribute: tuple[int, str] | None = None,
+    ) -> dict[str, Any]:
+        """What the loaded build would show with passive nodes added or removed, without a
+        reload: {before, after, delta}. `add` must connect to the allocated set (through itself),
+        else EngineError("not_connected: <id>"). `attribute=(node_id, "Strength" | "Dexterity" |
+        "Intelligence")` previews that Free Attribute choice (node allocated or in `add`)."""
+        req: dict[str, Any] = {"op": "eval_nodes", "add": list(add), "remove": list(remove)}
+        if attribute is not None:
+            req["attribute"] = {"id": attribute[0], "name": attribute[1]}
+        return self._op(req)
+
     def tree(self, version: str = "1_0") -> dict[str, Any]:
         """The passive tree's geometry (nodes, edges, groups, bounds); needs no loaded build."""
         return self._op({"op": "tree", "version": version})
+
+    def touch(self) -> None:
+        """Note activity outside the engine (a Client.txt line) so the idle clock restarts.
+        Never starts the worker."""
+        self._last_activity = self._clock()
 
     def close(self) -> None:
         self._closing = True
@@ -125,6 +151,7 @@ class EngineClient:
             self._ensure_running()
             res = self._exchange(request, self._op_timeout)
             self._failures = 0  # only a real answer ends the backoff, not a good boot hello
+            self._last_activity = self._clock()
             return res
 
     def _ensure_running(self) -> None:
@@ -178,6 +205,36 @@ class EngineClient:
         if self._closing:
             raise self._closed()
         self.version = hello if isinstance(hello, dict) else {}
+        self._last_activity = self._clock()
+        self._arm_idle(self._idle_timeout)
+
+    def _arm_idle(self, delay: float) -> None:
+        """One sleeping timer thread (no polling); it re-arms itself for the time still left."""
+        if self._idle_timeout <= 0:
+            return
+        timer = threading.Timer(delay, self._idle_check)
+        timer.daemon = True
+        self._idle_timer = timer
+        timer.start()
+
+    def _idle_check(self) -> None:
+        """Stop the worker if it has been idle for `idle_timeout`, else wait out the rest.
+
+        Skips while an op holds the lock (that op is activity). The next op restarts the worker
+        and replays the loaded build, as after a crash but without a backoff."""
+        if not self._lock.acquire(blocking=False):
+            self._arm_idle(self._idle_timeout)
+            return
+        try:
+            if self._closing or self._proc is None:
+                return
+            left = self._idle_timeout - (self._clock() - self._last_activity)
+            if left > 0:
+                self._arm_idle(left)
+            else:
+                self._kill()
+        finally:
+            self._lock.release()
 
     @staticmethod
     def _pump(proc: subprocess.Popen[bytes], lines: queue.Queue[bytes | None]) -> None:
@@ -235,6 +292,9 @@ class EngineClient:
         return EngineError(reason)
 
     def _kill(self) -> None:
+        timer, self._idle_timer = self._idle_timer, None
+        if timer is not None:
+            timer.cancel()
         proc, self._proc = self._proc, None
         if proc is None:
             return
