@@ -73,6 +73,8 @@ def _encode(value: Any) -> Any:
         return value.to_dict()
     if isinstance(value, (list, tuple)):
         return [_encode(v) for v in value]
+    if isinstance(value, (set, frozenset)):
+        return sorted(_encode(v) for v in value)
     if isinstance(value, dict):
         return {k: _encode(v) for k, v in value.items()}
     return value
@@ -318,12 +320,14 @@ class LiveState(_Model):
     engine: EngineState = field(default_factory=EngineState)
     stage_label: str | None = None
     gear: SnapshotRef | None = None
+    ascendancy: str | None = None  # class_ shows it once ascended; this is the bare name
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> Self:
         _check_schema(data)
         return cls(
             character=data.get("character"),
+            ascendancy=data.get("ascendancy"),
             class_=data.get("class"),
             level=data.get("level"),
             act=data.get("act"),
@@ -352,4 +356,465 @@ class NextAction(_Model):
             text=data["text"],
             source=ActionSource(data["source"]),
             fact_ids=tuple(data.get("fact_ids", ())),
+        )
+
+
+# --- independence models (plan §2): build state, capture, quests, calibration, tree ---
+
+
+def _tuple_of(cls: Any, items: Any) -> tuple[Any, ...]:
+    return tuple(cls.from_dict(i) for i in items or ())
+
+
+def _int_keys(data: Any) -> dict[int, Any]:
+    """JSON object keys are strings; node-id maps come back as `dict[int, ...]`."""
+    return {int(k): v for k, v in (data or {}).items()}
+
+
+@dataclass(frozen=True)
+class NumberSource(_Model):
+    quality: str  # exact | close | rough
+    tree: str = ""
+    gear: str = ""
+    skills: str = ""
+    text: str = ""
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> Self:
+        _check_schema(data)
+        return cls(
+            quality=data["quality"],
+            tree=data.get("tree", ""),
+            gear=data.get("gear", ""),
+            skills=data.get("skills", ""),
+            text=data.get("text", ""),
+        )
+
+
+@dataclass(frozen=True)
+class TreeSummary(_Model):
+    source: str  # pob | editor | log | guide | none
+    label: str = ""
+    nodes: int = 0
+    points_total: int | None = None
+    points_used: int = 0
+    unspent: int | None = None
+    ws_total: int = 0
+    ws_used: int = 0
+    asc_used: int = 0
+    unknown_attributes: int = 0
+    unknown_weapon_sets: int = 0
+    over_budget: int = 0
+    log_unmatched: int = 0
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> Self:
+        _check_schema(data)
+        return cls(
+            source=data["source"],
+            label=data.get("label", ""),
+            nodes=data.get("nodes", 0),
+            points_total=data.get("points_total"),
+            points_used=data.get("points_used", 0),
+            unspent=data.get("unspent"),
+            ws_total=data.get("ws_total", 0),
+            ws_used=data.get("ws_used", 0),
+            asc_used=data.get("asc_used", 0),
+            unknown_attributes=data.get("unknown_attributes", 0),
+            unknown_weapon_sets=data.get("unknown_weapon_sets", 0),
+            over_budget=data.get("over_budget", 0),
+            log_unmatched=data.get("log_unmatched", 0),
+        )
+
+
+@dataclass(frozen=True)
+class SlotSource(_Model):
+    slot: str
+    label: str
+    source: str  # captured | pob | unknown
+    at: str | None = None
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> Self:
+        _check_schema(data)
+        return cls(slot=data["slot"], label=data["label"], source=data["source"], at=data.get("at"))
+
+
+@dataclass(frozen=True)
+class QuestSummary(_Model):
+    done: int = 0
+    total: int = 0
+    choices_open: int = 0
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> Self:
+        _check_schema(data)
+        return cls(
+            done=data.get("done", 0),
+            total=data.get("total", 0),
+            choices_open=data.get("choices_open", 0),
+        )
+
+
+@dataclass(frozen=True)
+class BuildState(_Model):
+    character: str | None = None
+    class_: str | None = None  # JSON key: "class"
+    ascendancy: str | None = None
+    level: int | None = None
+    act: int | None = None
+    tree: TreeSummary = field(default_factory=lambda: TreeSummary(source="none"))
+    slots: tuple[SlotSource, ...] = ()
+    skills_source: str = "none"  # pob | guide | none
+    quests: QuestSummary = field(default_factory=QuestSummary)
+    quality: str = "rough"  # exact | close | rough
+    label: str = ""
+    xml_sha: str | None = None
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> Self:
+        _check_schema(data)
+        return cls(
+            character=data.get("character"),
+            class_=data.get("class"),
+            ascendancy=data.get("ascendancy"),
+            level=data.get("level"),
+            act=data.get("act"),
+            tree=TreeSummary.from_dict(data["tree"]) if data.get("tree") else TreeSummary("none"),
+            slots=_tuple_of(SlotSource, data.get("slots")),
+            skills_source=data.get("skills_source", "none"),
+            quests=QuestSummary.from_dict(data["quests"]) if data.get("quests") else QuestSummary(),
+            quality=data.get("quality", "rough"),
+            label=data.get("label", ""),
+            xml_sha=data.get("xml_sha"),
+        )
+
+
+@dataclass(frozen=True)
+class QuestRow(_Model):
+    key: str
+    act: int
+    area: str
+    label: str
+    kind: str  # stat | choice | points
+    value: str  # done | not_done | <option>
+    options: tuple[str, ...] = ()
+    source: str = "auto"  # auto | user | pob
+    reached: bool = False
+    points: int = 0
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> Self:
+        _check_schema(data)
+        return cls(
+            key=data["key"],
+            act=data["act"],
+            area=data["area"],
+            label=data["label"],
+            kind=data["kind"],
+            value=data["value"],
+            options=tuple(data.get("options", ())),
+            source=data.get("source", "auto"),
+            reached=data.get("reached", False),
+            points=data.get("points", 0),
+        )
+
+
+@dataclass(frozen=True)
+class CaptureSlot(_Model):
+    slot: str
+    label: str
+    state: str  # needed | captured | from_pob | skipped
+    item_name: str | None = None
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> Self:
+        _check_schema(data)
+        return cls(
+            slot=data["slot"],
+            label=data["label"],
+            state=data["state"],
+            item_name=data.get("item_name"),
+        )
+
+
+@dataclass(frozen=True)
+class CaptureResult(_Model):
+    ok: bool
+    slot: str | None = None
+    reason_code: str = ""
+    message: str = ""
+    next: CaptureSlot | None = None
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> Self:
+        _check_schema(data)
+        return cls(
+            ok=data["ok"],
+            slot=data.get("slot"),
+            reason_code=data.get("reason_code", ""),
+            message=data.get("message", ""),
+            next=_opt(CaptureSlot, data.get("next")),
+        )
+
+
+@dataclass(frozen=True)
+class WornConflict(_Model):
+    slot: str
+    worn_name: str
+    text: str
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> Self:
+        _check_schema(data)
+        return cls(slot=data["slot"], worn_name=data["worn_name"], text=data["text"])
+
+
+@dataclass(frozen=True)
+class CalRow(_Model):
+    stat: str
+    label: str
+    game: float
+    app: float
+    diff: float
+    ok: bool
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> Self:
+        _check_schema(data)
+        return cls(
+            stat=data["stat"],
+            label=data["label"],
+            game=data["game"],
+            app=data["app"],
+            diff=data["diff"],
+            ok=data["ok"],
+        )
+
+
+@dataclass(frozen=True)
+class CalCause(_Model):
+    code: str
+    text: str
+    action: str | None = None  # open_quests | open_tree | capture:<slot>
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> Self:
+        _check_schema(data)
+        return cls(code=data["code"], text=data["text"], action=data.get("action"))
+
+
+@dataclass(frozen=True)
+class CalibrationResult(_Model):
+    rows: tuple[CalRow, ...] = ()
+    causes: tuple[CalCause, ...] = ()
+    attributes_fixed: int = 0
+    ok: bool = True
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> Self:
+        _check_schema(data)
+        return cls(
+            rows=_tuple_of(CalRow, data.get("rows")),
+            causes=_tuple_of(CalCause, data.get("causes")),
+            attributes_fixed=data.get("attributes_fixed", 0),
+            ok=data.get("ok", True),
+        )
+
+
+@dataclass(frozen=True)
+class StatDelta(_Model):
+    life: int = 0
+    es: int = 0
+    ehp: float = 0.0
+    dps_pct: float = 0.0
+    res: dict[str, float] = field(default_factory=dict)
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> Self:
+        _check_schema(data)
+        return cls(
+            life=data.get("life", 0),
+            es=data.get("es", 0),
+            ehp=data.get("ehp", 0.0),
+            dps_pct=data.get("dps_pct", 0.0),
+            res=dict(data.get("res") or {}),
+        )
+
+
+@dataclass(frozen=True)
+class AttributeDelta(_Model):
+    """A free Attribute node: one preview per option. JSON keys: str, dex, int."""
+
+    str_: StatDelta | None = None
+    dex: StatDelta | None = None
+    int_: StatDelta | None = None
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> Self:
+        _check_schema(data)
+        return cls(
+            str_=_opt(StatDelta, data.get("str")),
+            dex=_opt(StatDelta, data.get("dex")),
+            int_=_opt(StatDelta, data.get("int")),
+        )
+
+
+@dataclass(frozen=True)
+class TreeNode(_Model):
+    id: int
+    sid: str
+    name: str
+    kind: str  # small|notable|keystone|jewel|attribute|asc_start|asc_small|asc_notable|class_start
+    x: float
+    y: float
+    stats: tuple[str, ...] = ()
+    ascendancy: str | None = None
+    options: tuple[str, ...] = ()
+    class_start: tuple[str, ...] = ()
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> Self:
+        _check_schema(data)
+        return cls(
+            id=data["id"],
+            sid=data["sid"],
+            name=data["name"],
+            kind=data["kind"],
+            x=data["x"],
+            y=data["y"],
+            stats=tuple(data.get("stats", ())),
+            ascendancy=data.get("ascendancy"),
+            options=tuple(data.get("options", ())),
+            class_start=tuple(data.get("class_start", ())),
+        )
+
+
+@dataclass(frozen=True)
+class TreeEdge(_Model):
+    a: int
+    b: int
+    orbit: int = 0  # != 0: arc around the group centre
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> Self:
+        _check_schema(data)
+        return cls(a=data["a"], b=data["b"], orbit=data.get("orbit", 0))
+
+
+@dataclass(frozen=True)
+class TreeClass(_Model):
+    name: str
+    internal_id: int
+    start_node: int
+    ascendancies: tuple[tuple[str, str], ...] = ()  # (internalId, name)
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> Self:
+        _check_schema(data)
+        return cls(
+            name=data["name"],
+            internal_id=data["internal_id"],
+            start_node=data["start_node"],
+            ascendancies=tuple((a, b) for a, b in data.get("ascendancies", ())),
+        )
+
+
+@dataclass(frozen=True)
+class TreeLayout(_Model):
+    version: str
+    bounds: tuple[float, float, float, float]
+    nodes: tuple[TreeNode, ...] = ()
+    edges: tuple[TreeEdge, ...] = ()
+    classes: tuple[TreeClass, ...] = ()
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> Self:
+        _check_schema(data)
+        lo_x, lo_y, hi_x, hi_y = data["bounds"]
+        return cls(
+            version=data["version"],
+            bounds=(lo_x, lo_y, hi_x, hi_y),
+            nodes=_tuple_of(TreeNode, data.get("nodes")),
+            edges=_tuple_of(TreeEdge, data.get("edges")),
+            classes=_tuple_of(TreeClass, data.get("classes")),
+        )
+
+
+@dataclass(frozen=True)
+class TreeState(_Model):
+    source: str
+    revision: int | None = None
+    class_: str | None = None  # JSON key: "class"
+    ascendancy: str | None = None
+    nodes: frozenset[int] = frozenset()
+    weapon_sets: dict[int, int] = field(default_factory=dict)  # node -> 1|2|0 (pool)
+    attributes: dict[int, str] = field(default_factory=dict)  # node -> str|dex|int
+    jewels: dict[int, str] = field(default_factory=dict)  # socket node -> captured slot
+    budget: TreeSummary = field(default_factory=lambda: TreeSummary(source="none"))
+    guide_nodes: frozenset[int] = frozenset()
+    guide_next: tuple[int, ...] = ()
+    dirty: bool = False
+    home: tuple[float, float, float, float] = (0.0, 0.0, 0.0, 0.0)
+    note: str | None = None
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> Self:
+        _check_schema(data)
+        lo_x, lo_y, hi_x, hi_y = data.get("home", (0.0, 0.0, 0.0, 0.0))
+        return cls(
+            source=data["source"],
+            revision=data.get("revision"),
+            class_=data.get("class"),
+            ascendancy=data.get("ascendancy"),
+            nodes=frozenset(data.get("nodes", ())),
+            weapon_sets=_int_keys(data.get("weapon_sets")),
+            attributes=_int_keys(data.get("attributes")),
+            jewels=_int_keys(data.get("jewels")),
+            budget=TreeSummary.from_dict(data["budget"])
+            if data.get("budget")
+            else TreeSummary("none"),
+            guide_nodes=frozenset(data.get("guide_nodes", ())),
+            guide_next=tuple(data.get("guide_next", ())),
+            dirty=data.get("dirty", False),
+            home=(lo_x, lo_y, hi_x, hi_y),
+            note=data.get("note"),
+        )
+
+
+@dataclass(frozen=True)
+class TreeEdit(_Model):
+    ok: bool
+    state: TreeState
+    added: tuple[int, ...] = ()
+    removed: tuple[int, ...] = ()
+    message: str = ""
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> Self:
+        _check_schema(data)
+        return cls(
+            ok=data["ok"],
+            state=TreeState.from_dict(data["state"]),
+            added=tuple(data.get("added", ())),
+            removed=tuple(data.get("removed", ())),
+            message=data.get("message", ""),
+        )
+
+
+@dataclass(frozen=True)
+class TreeRevisionRow(_Model):
+    revision: int
+    source: str  # pob | editor | log | guide
+    created_at: str
+    nodes: int = 0
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> Self:
+        _check_schema(data)
+        return cls(
+            revision=data["revision"],
+            source=data["source"],
+            created_at=data["created_at"],
+            nodes=data.get("nodes", 0),
         )

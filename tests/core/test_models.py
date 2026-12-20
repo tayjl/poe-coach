@@ -6,6 +6,13 @@ import pytest
 from poecoach.core.models import (
     SCHEMA,
     ActionSource,
+    AttributeDelta,
+    BuildState,
+    CalCause,
+    CalibrationResult,
+    CalRow,
+    CaptureResult,
+    CaptureSlot,
     Confidence,
     EngineState,
     EngineStatus,
@@ -14,13 +21,27 @@ from poecoach.core.models import (
     LiveState,
     Method,
     NextAction,
+    NumberSource,
     PriceBand,
+    QuestRow,
+    QuestSummary,
     RareTier,
+    SlotSource,
     SnapshotRef,
+    StatDelta,
     Tier,
+    TreeClass,
+    TreeEdge,
+    TreeEdit,
+    TreeLayout,
+    TreeNode,
+    TreeRevisionRow,
+    TreeState,
+    TreeSummary,
     UniqueFacts,
     Verdict,
     VerdictKind,
+    WornConflict,
     WornRef,
 )
 
@@ -38,6 +59,79 @@ BAND = PriceBand(
     as_of="2026-01-01T00:00:00Z",
 )
 TIER = RareTier(tier=Tier.CHECK, confidence=Confidence.LOW, reasons=("t1 life", "t2 res"))
+
+_TREE_SUMMARY = TreeSummary(
+    source="log", label="Your tree", nodes=63, points_total=63, points_used=63, unspent=0,
+    ws_total=12, ws_used=5, asc_used=4, unknown_attributes=2, unknown_weapon_sets=1,
+    over_budget=0, log_unmatched=1,
+)  # fmt: skip
+_CAP_SLOT = CaptureSlot(slot="Ring 2", label="Ring 2 (right)", state="needed")
+_DELTA = StatDelta(life=42, es=0, ehp=3.5, dps_pct=3.0, res={"cold": -10.0})
+_STATE = TreeState(
+    source="editor", revision=7, class_="Witch", ascendancy="Witch3",
+    nodes=frozenset({30, 5, 12}), weapon_sets={12: 1, 30: 0}, attributes={5: "str"},
+    jewels={99: "Jewel:1"}, budget=_TREE_SUMMARY, guide_nodes=frozenset({5, 8}),
+    guide_next=(8, 9), dirty=True, home=(-1.5, 2.0, 100.0, 200.5), note="3 passives added",
+)  # fmt: skip
+
+INDEPENDENCE_MODELS = [
+    NumberSource(quality="exact", tree="Your tree", gear="Captured", skills="PoB skills", text="t"),
+    NumberSource(quality="rough"),
+    _TREE_SUMMARY,
+    TreeSummary(source="none"),
+    SlotSource(slot="Helmet", label="Captured", source="captured", at="t"),
+    SlotSource(slot="Belt", label="Unknown", source="unknown"),
+    QuestSummary(done=9, total=17, choices_open=2),
+    BuildState(),
+    BuildState(
+        character="Jane", class_="Witch", ascendancy="Lich", level=50, act=3, tree=_TREE_SUMMARY,
+        slots=(SlotSource("Helmet", "Captured", "captured", "t"),), skills_source="pob",
+        quests=QuestSummary(1, 2, 3), quality="close", label="Your tree", xml_sha="ab",
+    ),
+    QuestRow(
+        key="questAct 1ClearfellBeira", act=1, area="Clearfell", label="Beira", kind="stat",
+        value="done", source="user", reached=True, points=0,
+    ),
+    QuestRow(
+        key="k", act=2, area="Valley", label="Charm", kind="choice", value="Charm duration",
+        options=("Charm charges", "Charm duration"),
+    ),
+    _CAP_SLOT,
+    CaptureSlot(slot="Helmet", label="Helmet", state="captured", item_name="Grim Visor"),
+    CaptureResult(ok=True, slot="Helmet", next=_CAP_SLOT),
+    CaptureResult(ok=False, reason_code="wrong_slot", message="That's a ring."),
+    WornConflict(slot="Helmet", worn_name="Grim Visor", text="raw"),
+    CalRow(stat="cold", label="Cold res", game=65.0, app=75.0, diff=10.0, ok=False),
+    CalCause(code="missing_quest", text="Clearfell: Beira", action="open_quests"),
+    CalCause(code="act_penalty", text="x"),
+    CalibrationResult(),
+    CalibrationResult(
+        rows=(CalRow("life", "Life", 1120.0, 1120.0, 0.0, True),),
+        causes=(CalCause("check_tree", "t", "open_tree"),), attributes_fixed=3, ok=False,
+    ),
+    _DELTA,
+    StatDelta(),
+    AttributeDelta(),
+    AttributeDelta(str_=_DELTA, dex=None, int_=StatDelta(es=8)),
+    TreeNode(id=5, sid="intelligence35_", name="Attribute", kind="attribute", x=1.5, y=-2.0,
+             stats=("+5 Int",), ascendancy=None, options=("Str", "Dex", "Int")),
+    TreeNode(id=6, sid="s", name="Start", kind="class_start", x=0.0, y=0.0, class_start=("Witch",)),
+    TreeEdge(a=1, b=2),
+    TreeEdge(a=1, b=2, orbit=-3),
+    TreeClass(name="Witch", internal_id=3, start_node=54447,
+              ascendancies=(("Witch1", "Infernalist"), ("Witch3", "Lich"))),
+    TreeLayout(
+        version="1_0", bounds=(-10.0, -20.0, 10.0, 20.0),
+        nodes=(TreeNode(id=1, sid="a", name="A", kind="small", x=0.0, y=1.0),),
+        edges=(TreeEdge(1, 2, 1),),
+        classes=(TreeClass("Witch", 3, 1, (("Witch3", "Lich"),)),),
+    ),
+    _STATE,
+    TreeState(source="guide"),
+    TreeEdit(ok=True, state=_STATE, added=(1, 2), removed=(3,), message="m"),
+    TreeEdit(ok=False, state=TreeState(source="none"), message="not connected"),
+    TreeRevisionRow(revision=7, source="pob", created_at="t", nodes=63),
+]  # fmt: skip
 
 MODELS = [
     BAND,
@@ -82,6 +176,7 @@ MODELS = [
     ),
     NextAction(kind="gear", text="Swap helm", source=ActionSource.POB, fact_ids=("a", "b")),
     NextAction(kind="x", text="y", source=ActionSource.GUIDE),
+    *INDEPENDENCE_MODELS,
 ]  # fmt: skip
 
 
@@ -94,6 +189,12 @@ def test_json_round_trip(model):
 
 def test_live_state_uses_class_key():
     assert json.loads(LiveState(class_="Witch").to_json())["class"] == "Witch"
+
+
+def test_live_state_ascendancy_round_trips_and_defaults_to_none():
+    assert LiveState.from_json(LiveState(ascendancy="Lich").to_json()).ascendancy == "Lich"
+    old = {"schema": "poecoach/1", "character": "Bob", "class": "Witch"}
+    assert LiveState.from_dict(old).ascendancy is None
 
 
 def test_wrong_schema_rejected():
@@ -141,3 +242,26 @@ def test_engine_state_status_coerces_and_defaults_to_unknown():
     assert bogus.status is EngineStatus.UNKNOWN
     assert EngineState.from_dict({"schema": SCHEMA}).status is EngineStatus.UNKNOWN
     assert EngineState.from_dict({"schema": SCHEMA, "status": "ready"}).status is EngineStatus.READY
+
+
+@pytest.mark.parametrize("model", INDEPENDENCE_MODELS)
+def test_independence_models_round_trip_via_dict_with_schema(model):
+    data = model.to_dict()
+    assert data["schema"] == SCHEMA
+    assert type(model).from_dict(json.loads(json.dumps(data))) == model
+
+
+def test_independence_json_keys():
+    assert json.loads(BuildState(class_="Witch").to_json())["class"] == "Witch"
+    assert json.loads(_STATE.to_json())["class"] == "Witch"
+    delta = json.loads(AttributeDelta(str_=_DELTA).to_json())
+    assert set(delta) == {"schema", "str", "dex", "int"} and delta["str"]["life"] == 42
+
+
+def test_tree_state_sets_sorted_and_int_keys_restored():
+    data = json.loads(_STATE.to_json())
+    assert data["nodes"] == [5, 12, 30]
+    assert data["weapon_sets"] == {"12": 1, "30": 0}  # JSON object keys are strings
+    back = TreeState.from_json(_STATE.to_json())
+    assert back.weapon_sets == {12: 1, 30: 0} and back.nodes == frozenset({5, 12, 30})
+    assert back.home == (-1.5, 2.0, 100.0, 200.5)

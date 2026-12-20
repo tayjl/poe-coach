@@ -36,7 +36,7 @@ def test_v1_db_migrates_to_v2_and_keeps_rows(conn, monkeypatch):
         "VALUES (5, 3, 7, 'rough', 'skip')"
     )
 
-    assert db.migrate(conn) == 2
+    assert db.migrate(conn) == 3
 
     snap = conn.execute("SELECT * FROM snapshots WHERE id = 7").fetchone()
     assert (snap["xml"], snap["source"], snap["role"]) == ("<xml/>", "code", "mine")
@@ -49,10 +49,120 @@ def test_v1_db_migrates_to_v2_and_keeps_rows(conn, monkeypatch):
     assert _cols(conn, "gear_overrides") == {"id", "snapshot_id", "slot", "raw", "item_hash", "ts"}
 
 
-def test_v2_rerun_is_noop(conn):
+def test_v3_rerun_is_noop(conn):
+    assert db.migrate(conn) == 3
+    assert db.migrate(conn) == 3
+    assert conn.execute("SELECT COUNT(*) FROM schema_version").fetchone()[0] == 3
+
+
+def _apply_v2(conn, monkeypatch):
+    all_migrations = db._migrations()
+    monkeypatch.setattr(db, "_migrations", lambda: all_migrations[:2])
     assert db.migrate(conn) == 2
-    assert db.migrate(conn) == 2
-    assert conn.execute("SELECT COUNT(*) FROM schema_version").fetchone()[0] == 2
+    monkeypatch.setattr(db, "_migrations", lambda: all_migrations)
+
+
+def test_v2_gear_overrides_migrate_to_captured_gear(conn, monkeypatch):
+    _apply_v2(conn, monkeypatch)
+    conn.execute("INSERT INTO characters (id, name) VALUES (1, 'Bob'), (2, 'Amy')")
+    conn.execute(
+        "INSERT INTO snapshots (id, character_id, source, taken_at) VALUES "
+        "(10, 1, 'code', 't0'), (11, 1, 'import', 't1'), (12, 2, 'code', 't0'), "
+        "(13, NULL, 'code', 't0')"
+    )
+    conn.execute(
+        "INSERT INTO gear_overrides (snapshot_id, slot, raw, item_hash, ts) VALUES "
+        "(11, 'Gloves', 'new gloves', 'h6', '2026-03-01'), "  # higher ts, lower id: must win
+        "(10, 'Gloves', 'old gloves', 'h7', '2026-01-01'), "  # lower ts, higher id
+        "(10, 'Helmet', 'old hat', 'h1', '2026-01-01'), "
+        "(11, 'Helmet', 'new hat', 'h2', '2026-02-01'), "
+        "(11, 'Ring 1', 'ring', 'h3', '2026-02-01'), "
+        "(12, 'Helmet', 'amy hat', 'h4', '2026-01-05'), "
+        "(13, 'Boots', 'orphan', 'h5', '2026-01-05')"
+    )
+    conn.execute(
+        "INSERT INTO log_events (ts, character_id, kind, payload, source, file_gen, file_offset) "
+        "VALUES ('t0', 1, 'level', '{}', 'Client.txt', 'g', 10), "
+        "('t1', NULL, 'log_opened', '{}', 'Client.txt', 'g', 20)"
+    )
+
+    assert db.migrate(conn) == 3
+
+    rows = conn.execute(
+        "SELECT character_id, slot, raw, item_hash, ts FROM captured_gear ORDER BY 1, 2"
+    ).fetchall()
+    assert [tuple(r) for r in rows] == [
+        (1, "Gloves", "new gloves", "h6", "2026-03-01"),  # newest ts wins, not highest id
+        (1, "Helmet", "new hat", "h2", "2026-02-01"),  # newest snapshot's override wins
+        (1, "Ring 1", "ring", "h3", "2026-02-01"),
+        (2, "Helmet", "amy hat", "h4", "2026-01-05"),
+    ]  # the snapshot with no character is skipped
+    # gear_overrides is untouched, so services keep working until I5
+    assert conn.execute("SELECT COUNT(*) FROM gear_overrides").fetchone()[0] == 7
+    # nothing else lost, and the old character rows carry the new columns as NULL
+    for table, n in (("characters", 2), ("snapshots", 4), ("log_events", 2)):
+        assert conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0] == n, table
+    assert conn.execute("SELECT ascendancy, class_internal_id FROM characters").fetchone()[:] == (
+        None,
+        None,
+    )
+
+    assert db.migrate(conn) == 3  # a second run changes nothing
+    again = conn.execute(
+        "SELECT character_id, slot, raw, item_hash, ts FROM captured_gear ORDER BY 1, 2"
+    ).fetchall()
+    assert [tuple(r) for r in again] == [tuple(r) for r in rows]
+    assert conn.execute("SELECT COUNT(*) FROM schema_version").fetchone()[0] == 3
+
+
+def test_v3_adds_tables_and_character_columns(conn):
+    db.migrate(conn)
+    assert {"ascendancy", "class_internal_id"} <= _cols(conn, "characters")
+    assert _cols(conn, "captured_gear") == {"id", "character_id", "slot", "raw", "item_hash", "ts"}
+    assert {"character_id", "quest_key", "value", "source", "updated_at"} == _cols(
+        conn, "quest_choices"
+    )
+    assert {"readings", "computed", "build_sha"} <= _cols(conn, "calibrations")
+    assert {"nodes", "weapon_sets", "attributes", "jewels", "log_event_id"} <= _cols(
+        conn, "tree_revisions"
+    )
+
+
+def test_v3_constraints_and_cascade(conn):
+    db.migrate(conn)
+    conn.execute("INSERT INTO characters (id, name) VALUES (1, 'Bob')")
+    gear = (
+        "INSERT INTO captured_gear (character_id, slot, raw, item_hash, ts) "
+        "VALUES (1, ?, 'r', 'h', 't')"
+    )
+    conn.execute(gear, ("Ring 1",))
+    with pytest.raises(sqlite3.IntegrityError):
+        conn.execute(gear, ("Ring 1",))
+    with pytest.raises(sqlite3.IntegrityError):  # bad revision source
+        conn.execute(
+            "INSERT INTO tree_revisions (character_id, source, tree_version, nodes, created_at) "
+            "VALUES (1, 'bogus', '1_0', '[]', 't')"
+        )
+    conn.execute(
+        "INSERT INTO tree_revisions (character_id, source, tree_version, nodes, created_at) "
+        "VALUES (1, 'pob', '1_0', '[1,2]', 't')"
+    )
+    assert conn.execute("SELECT weapon_sets, attributes, jewels FROM tree_revisions").fetchone()[
+        :
+    ] == ("{}", "{}", "{}")
+    quest = "INSERT INTO quest_choices VALUES (1, 'k', 'done', ?, 't')"
+    conn.execute(quest, ("user",))
+    with pytest.raises(sqlite3.IntegrityError):  # bad source
+        conn.execute("INSERT INTO quest_choices VALUES (1, 'k2', 'done', 'bogus', 't')")
+    with pytest.raises(sqlite3.IntegrityError):  # primary key (character, key)
+        conn.execute(quest, ("auto",))
+    conn.execute(
+        "INSERT INTO calibrations (character_id, ts, readings, computed, build_sha) "
+        "VALUES (1, 't', '{}', '{}', 'sha')"
+    )
+    conn.execute("DELETE FROM characters WHERE id = 1")
+    for table in ("captured_gear", "tree_revisions", "quest_choices", "calibrations"):
+        assert conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0] == 0, table
 
 
 def test_gear_overrides_unique_per_slot_and_cascades(conn):
