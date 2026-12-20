@@ -160,7 +160,25 @@ function ops.load(a)
 	if not calcFunc then error("PoB produced no calculator for this build", 0) end
 	baseShowAverage = mainShowAverage()
 	legacyTree = build.spec and build.spec.treeVersion == "0_5" and "0_5" or nil
-	return loadedStats()
+	local res = loadedStats()
+	-- What PoB actually loaded, so the caller can spot the silent default-Ranger load (a missing
+	-- targetVersion or nodes). `nodes` is the caller's list of node ids (optional); `allocated`
+	-- counts how many of them ended up allocated, which holds whether or not the list has the
+	-- class and ascendancy start nodes.
+	local spec = build.spec
+	local class = spec.tree.classes[spec.curClassId]
+	local asc = class and class.classes and class.classes[spec.curAscendClassId]
+	local allocated = 0
+	for _, id in ipairs(type(a.nodes) == "table" and a.nodes or {}) do
+		if spec.allocNodes[id] then allocated = allocated + 1 end
+	end
+	res.loaded = {
+		class = class and class.integerId,
+		ascendancy = asc and asc.internalId or "",
+		allocated = allocated,
+		level = build.characterLevel,
+	}
+	return res
 end
 
 function ops.stats()

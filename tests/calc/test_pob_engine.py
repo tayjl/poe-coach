@@ -64,7 +64,7 @@ def test_titan_loads_with_real_numbers(pob_client, load_fixture):
     assert stats["CombinedDPS"] > 0
     assert stats["showAverage"] == 0
     assert stats["dps"] == stats["CombinedDPS"]
-    assert pob_client.stats() == stats
+    assert pob_client.stats() == {k: v for k, v in stats.items() if k != "loaded"}
 
 
 def test_full_dps_via_calc_func(pob_client, load_fixture):

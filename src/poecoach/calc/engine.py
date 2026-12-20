@@ -10,6 +10,7 @@ from __future__ import annotations
 import dataclasses
 import json
 import queue
+import re
 import subprocess
 import sys
 import threading
@@ -20,6 +21,8 @@ from typing import Any
 
 from poecoach.core.models import Method, Verdict
 from poecoach.engine.manager import EngineManager
+from poecoach.ingest.pobcode import PobCodeError
+from poecoach.ingest.pobxml import parse_root
 
 BOOT_TIMEOUT = 60.0
 OP_TIMEOUT = 10.0
@@ -83,9 +86,14 @@ class EngineClient:
         with self._lock:
             self._xml = None  # a failed load must not be replayed after a restart
             self._ensure_running()
-            res = self._exchange({"op": "load", "xml": xml}, self._load_timeout)
-            self._xml = xml
+            res = self._exchange(
+                {"op": "load", "xml": xml, "nodes": _expected(xml).get("nodes", [])},
+                self._load_timeout,
+            )
             self._failures = 0
+            if (why := load_mismatch(xml, res)) is not None:
+                raise EngineError(f"load_mismatch: {why}")  # worker is fine; don't replay this xml
+            self._xml = xml
             return res
 
     def stats(self) -> dict[str, Any]:
@@ -238,6 +246,60 @@ class EngineClient:
                 except OSError:
                     pass
         proc.wait()
+
+
+def _expected(xml: str) -> dict[str, Any]:
+    """What the build XML asks for (class, ascendancy, level, node ids); a missing fact is absent.
+
+    Unreadable XML gives {}: the worker's own error is the better message.
+    """
+    try:
+        root = parse_root(xml)
+    except PobCodeError:
+        return {}
+    out: dict[str, Any] = {}
+    if (build := root.find("Build")) is not None:
+        if build.get("targetVersion") is None:
+            out["no_target_version"] = True
+        if build.get("level") is not None:
+            out["level"] = build.get("level")
+    specs = root.findall("Tree/Spec")
+    tree = root.find("Tree")
+    pick = (tree.get("activeSpec") or "1") if tree is not None else "1"
+    active = int(pick) if pick.isdigit() else 1
+    spec = specs[active - 1] if 0 < active <= len(specs) else (specs[0] if specs else None)
+    if spec is not None:
+        for key, attr in (("class", "classInternalId"), ("ascendancy", "ascendancyInternalId")):
+            if spec.get(attr) is not None:
+                out[key] = spec.get(attr)
+        out["nodes"] = [int(n) for n in dict.fromkeys(re.findall(r"\d+", spec.get("nodes", "")))]
+    return out
+
+
+def load_mismatch(xml: str, res: Any) -> str | None:
+    """Why PoB's loaded build differs from what `xml` asked for, else None.
+
+    PoB loads a default Ranger without a word when the Spec's `nodes` is missing, so the worker
+    reports what it loaded and we compare. A check is skipped when the xml or the reply doesn't
+    carry that fact (older saves, a worker that doesn't report). The node check only asks that
+    some listed node got allocated: old saves list nodes the current tree has dropped, so an
+    exact count would reject real builds (the composer checks node ids exactly, before writing).
+    """
+    loaded = res.get("loaded") if isinstance(res, dict) else None
+    if not isinstance(loaded, dict):
+        return None
+    want = _expected(xml)
+    if want.get("no_target_version"):
+        return "the build has no targetVersion, so PoB may keep the previous build's state"
+    if "class" in want and str(loaded.get("class")) != want["class"]:
+        return f"class is {loaded.get('class')}, build says {want['class']}"
+    if "ascendancy" in want and loaded.get("ascendancy") != want["ascendancy"]:
+        return f"ascendancy is {loaded.get('ascendancy')!r}, build says {want['ascendancy']!r}"
+    if "level" in want and str(loaded.get("level")) != want["level"]:
+        return f"level is {loaded.get('level')}, build says {want['level']}"
+    if want.get("nodes") and not loaded.get("allocated"):
+        return f"none of the {len(want['nodes'])} nodes are allocated"
+    return None
 
 
 def rough_fallback(verdict: Verdict, error: Exception | str) -> Verdict:

@@ -24,6 +24,9 @@ Third-party software and data
   src/poecoach/data/uniques.json is derived from the PoB2 v0.26.0 Data/Uniques and
   Data/Bases files and the 1_0 passive tree (unique facts, keystone names) by
   scripts/gen_uniques.py, and is distributed under PoB's MIT licence and copyright above.
+  src/poecoach/data/quests.json is derived from the PoB2 v0.26.0 Data/QuestRewards.lua (quest
+  reward facts and the config key format) by scripts/gen_quests.py, and is distributed under
+  PoB's MIT licence and copyright above.
 
 - Exiled Exchange 2, MIT licence.
   https://github.com/Kvan7/Exiled-Exchange-2

@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import dataclass, field
 from xml.etree import ElementTree as ET
 
 from poecoach.calc.slots import POB_GEAR_SLOTS
@@ -164,19 +165,154 @@ def penalty_for_act(act: int | None, endgame: bool = False) -> int:
     return -10 * (min(act, 6) - 1)
 
 
-def set_resistance_penalty(xml: str, value: int) -> str:
-    """Set PoB's own "Elemental Resistance penalty" config (Act 1 0 ... Endgame -60)."""
-    root = parse_root(xml)
+def _config_scope(root: ET.Element) -> ET.Element:
     config = root.find("Config")
     if config is None:
         config = ET.SubElement(root, "Config", activeConfigSet="1")
     scope = _pick(config, "ConfigSet", config.get("activeConfigSet"))
-    if scope is None:
-        scope = config
-    node = next((i for i in scope.findall("Input") if i.get("name") == "resistancePenalty"), None)
+    return scope if scope is not None else config
+
+
+def _set_input(scope: ET.Element, name: str, **value: str) -> None:
+    node = next((i for i in scope.findall("Input") if i.get("name") == name), None)
     if node is None:
-        node = ET.SubElement(scope, "Input", name="resistancePenalty")
-    for stale in ("string", "boolean"):
+        node = ET.SubElement(scope, "Input", name=name)
+    for stale in ("string", "boolean", "number"):
         node.attrib.pop(stale, None)
-    node.set("number", str(int(value)))
+    node.attrib.update(value)
+
+
+def set_resistance_penalty(xml: str, value: int) -> str:
+    """Set PoB's own "Elemental Resistance penalty" config (Act 1 0 ... Endgame -60)."""
+    root = parse_root(xml)
+    _set_input(_config_scope(root), "resistancePenalty", number=str(int(value)))
+    return _dump(root)
+
+
+def write_quest_inputs(xml: str, inputs: Mapping[str, str | bool]) -> str:
+    """Write each quest config input: a bool as `boolean`, a string as `string`.
+
+    Callers validate keys against data/quests.json first (PoB ignores a mistyped key silently).
+    """
+    root = parse_root(xml)
+    scope = _config_scope(root)
+    for name, value in inputs.items():
+        if isinstance(value, bool):
+            _set_input(scope, name, boolean="true" if value else "false")
+        else:
+            _set_input(scope, name, string=value)
+    return _dump(root)
+
+
+def quest_inputs(xml: str) -> dict[str, str | bool]:
+    """The quest inputs a build already carries (a bool for `boolean`, text for `string`)."""
+    out: dict[str, str | bool] = {}
+    for i in _config_scope(parse_root(xml)).findall("Input"):
+        name = i.get("name") or ""
+        if name.startswith("quest"):
+            if i.get("boolean") is not None:
+                out[name] = i.get("boolean") == "true"
+            elif i.get("string") is not None:
+                out[name] = i.get("string") or ""
+    return out
+
+
+@dataclass(frozen=True)
+class SpecData:
+    """The passive-tree choice of a build; PoB's `<Spec>`."""
+
+    class_internal_id: int
+    ascendancy_internal_id: str  # "" = not ascended
+    tree_version: str
+    nodes: tuple[int, ...]
+    weapon_sets: Mapping[int, tuple[int, ...]] = field(default_factory=dict)  # 1 | 2 -> nodes
+    attributes: Mapping[str, tuple[int, ...]] = field(default_factory=dict)  # str|dex|int -> nodes
+
+
+def _ids(nodes: Iterable[int]) -> str:
+    return ",".join(str(n) for n in sorted(set(nodes)))
+
+
+def write_spec(xml: str, spec: SpecData) -> str:
+    """Replace the active <Spec> (keeping its jewel <Sockets>), or add one."""
+    root = parse_root(xml)
+    tree = root.find("Tree")
+    if tree is None:
+        tree = ET.SubElement(root, "Tree", activeSpec="1")
+    old = _pick(tree, "Spec", tree.get("activeSpec"))
+    sockets = old.find("Sockets") if old is not None else None
+    new = ET.Element(
+        "Spec",
+        classInternalId=str(spec.class_internal_id),
+        ascendancyInternalId=spec.ascendancy_internal_id,
+        treeVersion=spec.tree_version,
+        masteryEffects="",
+        nodes=_ids(spec.nodes),
+    )
+    for n in (1, 2):
+        if spec.weapon_sets.get(n):
+            ET.SubElement(new, f"WeaponSet{n}", nodes=_ids(spec.weapon_sets[n]))
+    new.append(sockets if sockets is not None else ET.Element("Sockets"))
+    # Without an AttributeOverride a bare build reads Life 672 instead of 693 (the free Attribute
+    # nodes would all take PoB's default), so it is always written, even empty.
+    ET.SubElement(ET.SubElement(new, "Overrides"), "AttributeOverride").attrib.update(
+        {f"{a}Nodes": _ids(spec.attributes.get(a, ())) for a in ("str", "dex", "int")}
+    )
+    if old is None:
+        tree.append(new)
+    else:
+        tree[list(tree).index(old)] = new
+    return _dump(root)
+
+
+def write_build(xml: str, *, level: int | None = None, main_socket_group: int | None = None) -> str:
+    """Set the <Build> level and main skill group; `targetVersion` is added when missing."""
+    root = parse_root(xml)
+    build = root.find("Build")
+    if build is None:
+        build = ET.Element("Build")
+        root.insert(0, build)
+    build.attrib.setdefault("targetVersion", "0_1")  # missing: PoB loads a default Ranger
+    if level is not None:
+        build.set("level", str(level))
+    if main_socket_group is not None:
+        build.set("mainSocketGroup", str(main_socket_group))
+    return _dump(root)
+
+
+def write_skills(xml: str, groups: Sequence[Sequence[PobGem]]) -> str:
+    """Replace the active skill set with `groups` (one <Skill> per socket group).
+
+    Every gem gets `enableGlobal1/2`: without them a bare build reads DPS 1302.0 instead of 1846.1.
+    """
+    root = parse_root(xml)
+    skills = root.find("Skills")
+    if skills is None:
+        skills = ET.SubElement(root, "Skills", activeSkillSet="1")
+    scope = _pick(skills, "SkillSet", skills.get("activeSkillSet"))
+    if scope is None:
+        scope = ET.SubElement(skills, "SkillSet", id="1")
+    for child in list(scope):
+        scope.remove(child)
+    for group in groups:
+        skill = ET.SubElement(scope, "Skill", enabled="true", mainActiveSkill="1")
+        for g in group:
+            gem = ET.SubElement(skill, "Gem", nameSpec=g.name, level=str(g.level or 1), quality="0")
+            gem.set("enabled", "true" if g.enabled else "false")
+            gem.set("enableGlobal1", "true")
+            gem.set("enableGlobal2", "true")
+            if g.gem_id:
+                gem.set("gemId", g.gem_id)
+    return _dump(root)
+
+
+def bare_xml() -> str:
+    """An empty but loadable skeleton: the parts every composed build fills in."""
+    root = ET.Element("PathOfBuilding2")
+    ET.SubElement(root, "Build", targetVersion="0_1", level="1", mainSocketGroup="1")
+    ET.SubElement(ET.SubElement(root, "Tree", activeSpec="1"), "Spec")
+    items = ET.SubElement(root, "Items", activeItemSet="1")
+    ET.SubElement(items, "ItemSet", id="1")
+    ET.SubElement(ET.SubElement(root, "Skills", activeSkillSet="1"), "SkillSet", id="1")
+    ET.SubElement(ET.SubElement(root, "Config", activeConfigSet="1"), "ConfigSet", id="1")
     return _dump(root)

@@ -1,0 +1,195 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<PathOfBuilding2><Build level="50" mainSocketGroup="3" /><Tree activeSpec="1"><Spec classInternalId="1" ascendancyInternalId="Witch3" treeVersion="1_0" masteryEffects=""><WeaponSet1 nodes="3492,12367,12419,18913,19112,36358,39987,56063" /><Sockets /><Overrides><AttributeOverride strNodes="57710,61403" dexNodes="34058,48736,56935" intNodes="3251,5314,8616,10131,11672,11679,14446,14543,15885,29009,40783,46554,46819,47177,49512,59362,62677" /></Overrides></Spec></Tree><Items activeItemSet="1"><Item id="1">
+Rarity: UNIQUE
+Lifesprig
+Attuned Wand
+Unique ID: e9e77d39c368ee7f259e3322d9ef4359e64b37b35aea089d3f16bde789e7b6f2
+Item Level: 76
+Quality: 2
+Sockets: S
+Rune: Greater Iron Rune
+LevelReq: 30
+Implicits: 3
+{enchant}{rune}50% increased Spell Damage
+{enchant}{rune}Bonded: 15% increased Immobilisation Buildup
+Grants Skill: Level 17 Mana Drain
++18 to maximum Mana
++2 to Level of all Spell Skills
+8% increased Cast Speed
+Regenerate 9.7 Life per second if you have cast a Spell Recently
+After spending 200 mana your next Plant skill will be Overgrown
+</Item><Item id="2">
+Rarity: UNIQUE
+Threaded Light
+Woven Focus
+Energy Shield: 24
+Unique ID: 781c7592aa28f4dca686ed6a76c35cc3dc87ee984f0286f05fa4ac45a76c6be5
+Item Level: 25
+Quality: 0
+LevelReq: 6
+Implicits: 0
+60% increased Energy Shield
+31% increased Mana Regeneration Rate
+20% increased Light Radius
+11% increased Spell Damage per 10 Spirit
+</Item><Item id="3">
+Rarity: UNIQUE
+Atziri's Disdain
+Gold Circlet
+Energy Shield: 78
+Unique ID: 7387f005329540a32f3c5c644394889a5ae9eada46d11557c9c13467a565f08d
+Item Level: 69
+Quality: 11
+Sockets: S
+Rune: Lesser Iron Rune
+LevelReq: 40
+Implicits: 3
+{enchant}{rune}14% increased Armour, Evasion and Energy Shield
+{enchant}{rune}Bonded: +20 to maximum Life
+{enchant}{rune}Bonded: +20 to maximum Mana
++99 to maximum Mana
+10% increased Rarity of Items found
+Gain 15% of maximum Life as Extra maximum Energy Shield
+10% of Damage taken bypasses Energy Shield
+</Item><Item id="4">
+Rarity: UNIQUE
+Enfolding Dawn
+Pilgrim Vestments
+Armour: 53
+Energy Shield: 34
+Unique ID: 62dd6d10a0e90726c1a668d33ccde4705d7c648bb9615c7b70d638e39a64b1e9
+Item Level: 77
+Quality: 0
+Sockets: S S
+Rune: Iron Rune
+Rune: Desert Rune
+LevelReq: 15
+Implicits: 4
+{enchant}{rune}16% increased Armour, Evasion and Energy Shield
+{enchant}{rune}Bonded: +40 to maximum Life
+{enchant}{rune}Bonded: +40 to maximum Mana
+{enchant}{rune}+14% to Fire Resistance
+98% increased Armour and Energy Shield
++100 to Spirit
++19% to all Elemental Resistances
+Gain no inherent bonus from Intelligence
+</Item><Item id="5">
+Rarity: MAGIC
+Glowing Jewelled Gloves of the Storm
+Energy Shield: 55
+Unique ID: b3681e400a809afae1b50c6899ed79856aa4a6030909c328216d2c3065db7e62
+Item Level: 31
+Quality: 0
+LevelReq: 26
+Implicits: 0
++32 to maximum Energy Shield
++16% to Lightning Resistance
+</Item><Item id="6">
+Rarity: RARE
+Rapture Stride
+Silk Slippers
+Energy Shield: 79
+Unique ID: b25519a2b350ffeae5b85291c128e64a5d859f795c00571e7114a0d0852450a1
+Item Level: 38
+Quality: 0
+LevelReq: 28
+Implicits: 0
++27 to maximum Energy Shield
+25% increased Energy Shield
++18 to Intelligence
+10.2 Life Regeneration per second
+</Item><Item id="7">
+Rarity: RARE
+Apocalypse Scarab
+Lunar Amulet
+Unique ID: 1acc6270c2441fcda76827979aa397173b8432515da7705554bcaff91c4e3983
+Item Level: 41
+LevelReq: 26
+Implicits: 1
++21 to maximum Energy Shield
+25% increased Evasion Rating
++2 to all Attributes
++9 to Intelligence
++10% to Cold Resistance
+</Item><Item id="8">
+Rarity: RARE
+Cataclysm Circle
+Prismatic Ring
+Unique ID: dd915a93b1e20ff79e24138c5cf4ecdd75c8f86667c83740476c60d03081e544
+Item Level: 78
+LevelReq: 36
+Implicits: 1
++9% to all Elemental Resistances
++82 to maximum Mana
++16 to Intelligence
++15% to Cold Resistance
+</Item><Item id="9">
+Rarity: UNIQUE
+Glowswarm
+Lazuli Ring
+Unique ID: d40a4bb67f08b00adb52d2c5043822cfc97f78a146689c6a43c954d2576cd37d
+Item Level: 80
+LevelReq: 0
+Implicits: 1
++23 to maximum Mana
++59 to maximum Mana
+26% increased Flask Mana Recovery rate
+Mana Flasks gain 0.48 charges per Second
+Using a Mana Flask grants Guard equal to 100% of Flask's recovery amount for 4 seconds
+</Item><Item id="10">
+Rarity: UNIQUE
+Midnight Braid
+Linen Belt
+Charm Slots: 1
+Unique ID: 8ae05599e5bbd69b48ea4b1385a4bde503407ce481173b7b1c7e92f882fc6eec
+Item Level: 80
+LevelReq: 0
+Implicits: 2
+Has 1 Charm Slot
+38% increased Mana Recovery from Flasks
++36 to maximum Mana
++13% to all Elemental Resistances
+50% of Damage taken Recouped as Mana
+Gain Arcane Surge when you use a Mana Flask
+</Item><Item id="11">
+Rarity: MAGIC
+Investigator's Thawing Charm
+Unique ID: 6c1c6f559408ec845433ceb1738cfbf54f0ed8d502cd812f87dea4037c72e34e
+Item Level: 38
+Quality: 0
+LevelReq: 12
+Implicits: 1
+Used when you become Frozen
+18% increased Duration
+</Item><Item id="12">
+Rarity: MAGIC
+Floral Topaz Charm of the Copious
+Unique ID: 701f93fb183c4dbf69572c30d9117e4886d95e6f0cb73d0206c56526bbd4c6b2
+Item Level: 20
+Quality: 0
+LevelReq: 11
+Implicits: 1
+Used when you take Lightning damage from a Hit
+Recover 42 Life when Used
+31% increased maximum Charges
+</Item><Item id="13">
+Rarity: MAGIC
+Dense Gargantuan Life Flask of the Bountiful
+Unique ID: d5f1e5caa6ac6b9131c9b92e9dbba247858ec0d0ccb270ffd056e633a5fd81e8
+Item Level: 49
+Quality: 0
+LevelReq: 40
+Implicits: 0
+43% increased Recovery rate
+47% increased maximum Charges
+</Item><Item id="14">
+Rarity: MAGIC
+Dense Gargantuan Mana Flask of the Apprentice
+Unique ID: d6497f377723adc5735d57c7a6f594fc29bb80f011eb594ca8b9f780aa7e2895
+Item Level: 45
+Quality: 0
+LevelReq: 40
+Implicits: 0
+44% increased Recovery rate
+17% reduced Charges per use
+</Item><ItemSet id="1"><Slot name="Weapon 1" itemPbURL="" itemId="1" /><Slot name="Weapon 2" itemPbURL="" itemId="2" /><Slot name="Helmet" itemPbURL="" itemId="3" /><Slot name="Body Armour" itemPbURL="" itemId="4" /><Slot name="Gloves" itemPbURL="" itemId="5" /><Slot name="Boots" itemPbURL="" itemId="6" /><Slot name="Amulet" itemPbURL="" itemId="7" /><Slot name="Ring 1" itemPbURL="" itemId="8" /><Slot name="Ring 2" itemPbURL="" itemId="9" /><Slot name="Belt" itemPbURL="" itemId="10" /><Slot name="Charm 1" itemPbURL="" itemId="11" /><Slot name="Charm 2" itemPbURL="" itemId="12" /><Slot name="Flask 1" itemPbURL="" itemId="13" /><Slot name="Flask 2" itemPbURL="" itemId="14" /></ItemSet></Items><Skills activeSkillSet="1"><SkillSet id="1"><Skill enabled="true" mainActiveSkill="1"><Gem nameSpec="Mana Drain" level="12" quality="0" enabled="true" enableGlobal1="true" enableGlobal2="true" gemId="Metadata/Items/Gem/SkillGemManaDrain" /></Skill><Skill enabled="true" mainActiveSkill="1"><Gem nameSpec="Dark Effigy" level="12" quality="0" enabled="true" enableGlobal1="true" enableGlobal2="true" gemId="Metadata/Items/Gem/SkillGemDarkEffigy" /><Gem nameSpec="Urgent Totems I" level="1" quality="0" enabled="true" enableGlobal1="true" enableGlobal2="true" gemId="Metadata/Items/Gem/SupportGemAncestralUrgency" /><Gem nameSpec="Controlled Destruction" level="1" quality="0" enabled="true" enableGlobal1="true" enableGlobal2="true" gemId="Metadata/Items/Gems/SupportGemControlledDestruction" /></Skill><Skill enabled="true" mainActiveSkill="1"><Gem nameSpec="Soul Extraction" level="12" quality="0" enabled="true" enableGlobal1="true" enableGlobal2="true" gemId="Metadata/Items/Gems/SkillGemSoulExtraction" /><Gem nameSpec="Considered Casting" level="1" quality="0" enabled="true" enableGlobal1="true" enableGlobal2="true" gemId="Metadata/Items/Gem/SupportGemConsideredCasting" /><Gem nameSpec="Swift Affliction II" level="1" quality="0" enabled="true" enableGlobal1="true" enableGlobal2="true" gemId="Metadata/Items/Gem/SupportGemSwiftAfflictionTwo" /><Gem nameSpec="Acrimony" level="1" quality="0" enabled="true" enableGlobal1="true" enableGlobal2="true" gemId="Metadata/Items/Gem/SupportGemAcrimony" /></Skill><Skill enabled="true" mainActiveSkill="1"><Gem nameSpec="Blasphemy" level="10" quality="0" enabled="true" enableGlobal1="true" enableGlobal2="true" gemId="Metadata/Items/Gems/SkillGemBlasphemy" /><Gem nameSpec="Temporal Chains" level="9" quality="0" enabled="true" enableGlobal1="true" enableGlobal2="true" gemId="Metadata/Items/Gems/SkillGemTemporalChains" /><Gem nameSpec="Magnified Area II" level="1" quality="0" enabled="true" enableGlobal1="true" enableGlobal2="true" gemId="Metadata/Items/Gems/SupportGemMagnifiedEffectTwo" /><Gem nameSpec="Ritualistic Curse" level="1" quality="0" enabled="true" enableGlobal1="true" enableGlobal2="true" gemId="Metadata/Items/Gem/SupportGemRitualisticCurse" /></Skill><Skill enabled="true" mainActiveSkill="1"><Gem nameSpec="Essence Drain" level="12" quality="0" enabled="true" enableGlobal1="true" enableGlobal2="true" gemId="Metadata/Items/Gems/SkillGemEssenceDrain" /><Gem nameSpec="Swift Affliction II" level="1" quality="0" enabled="true" enableGlobal1="true" enableGlobal2="true" gemId="Metadata/Items/Gem/SupportGemSwiftAfflictionTwo" /><Gem nameSpec="Chain II" level="1" quality="0" enabled="true" enableGlobal1="true" enableGlobal2="true" gemId="Metadata/Items/Gems/SupportGemChainTwo" /><Gem nameSpec="Zenith II" level="1" quality="0" enabled="true" enableGlobal1="true" enableGlobal2="true" gemId="Metadata/Items/Gem/SupportGemZenithTwo" /></Skill><Skill enabled="true" mainActiveSkill="1"><Gem nameSpec="Despair" level="12" quality="0" enabled="true" enableGlobal1="true" enableGlobal2="true" gemId="Metadata/Items/Gems/SkillGemDespair" /><Gem nameSpec="Decaying Hex" level="1" quality="0" enabled="true" enableGlobal1="true" enableGlobal2="true" gemId="Metadata/Items/Gem/SupportGemDecayingHex" /></Skill><Skill enabled="true" mainActiveSkill="1"><Gem nameSpec="Withering Presence" level="6" quality="0" enabled="true" enableGlobal1="true" enableGlobal2="true" gemId="Metadata/Items/Gem/SkillGemWitheringPresence" /><Gem nameSpec="Prolonged Duration II" level="1" quality="0" enabled="true" enableGlobal1="true" enableGlobal2="true" gemId="Metadata/Items/Gems/SupportGemPersistenceTwo" /></Skill><Skill enabled="true" mainActiveSkill="1"><Gem nameSpec="Convalescence" level="10" quality="0" enabled="true" enableGlobal1="true" enableGlobal2="true" gemId="Metadata/Items/Gem/SkillGemConvalescence" /><Gem nameSpec="Prolonged Duration II" level="1" quality="0" enabled="true" enableGlobal1="true" enableGlobal2="true" gemId="Metadata/Items/Gems/SupportGemPersistenceTwo" /><Gem nameSpec="Cooldown Recovery II" level="1" quality="0" enabled="true" enableGlobal1="true" enableGlobal2="true" gemId="Metadata/Items/Gems/SupportGemIngenuityTwo" /></Skill><Skill enabled="true" mainActiveSkill="1"><Gem nameSpec="Contagion" level="11" quality="0" enabled="true" enableGlobal1="true" enableGlobal2="true" gemId="Metadata/Items/Gems/SkillGemContagion" /><Gem nameSpec="Unleash" level="1" quality="0" enabled="true" enableGlobal1="true" enableGlobal2="true" gemId="Metadata/Items/Gems/SupportGemUnleash" /><Gem nameSpec="Magnified Area II" level="1" quality="0" enabled="true" enableGlobal1="true" enableGlobal2="true" gemId="Metadata/Items/Gems/SupportGemMagnifiedEffectTwo" /><Gem nameSpec="Chaotic Freeze" level="1" quality="0" enabled="true" enableGlobal1="true" enableGlobal2="true" gemId="Metadata/Items/Gem/SupportGemChaoticFreeze" /></Skill></SkillSet></Skills><Config activeConfigSet="1"><ConfigSet id="1"><Input name="questAct 1ClearfellBeira" boolean="false" /><Input name="questAct 1FreythornKing In The Mists" boolean="false" /><Input name="questAct 1Ogham ManorCandlemass" boolean="false" /><Input name="questAct 2Valley of the TitansMedallion" string="None" /><Input name="questAct 2Spires of DesharSisters of Garukhan Shrine" boolean="false" /><Input name="questAct 3Azak BogIgnagduk" boolean="false" /><Input name="questAct 3Venom CryptsVenom Draught" string="None" /><Input name="questAct 3Jiquani's MachinariumBlackjaw" boolean="false" /><Input name="questAct 4Eye of HinekoraSilent Hall" boolean="false" /><Input name="questAct 4Eye of HinekoraTribal Medicine" string="None" /><Input name="questAct 4Halls Of The DeadTawhoa's Test" string="None" /><Input name="questAct 4Halls Of The DeadTasalio's Test" string="None" /><Input name="questAct 4Halls Of The DeadNgamahu's Test" string="None" /><Input name="questAct 4Abandoned PrisonGoddess of Justice" string="None" /><Input name="questInterlude 2Khari CrossingMolten Shrine" boolean="false" /><Input name="questInterlude 2QimahSeven Pillars" string="None" /><Input name="questInterlude 3Kriar VillageLythara" boolean="false" /><Input name="resistancePenalty" number="-60" /></ConfigSet></Config></PathOfBuilding2>

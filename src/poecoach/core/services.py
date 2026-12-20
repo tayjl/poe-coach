@@ -21,6 +21,7 @@ from pathlib import Path
 from typing import Any
 
 from poecoach.calc.compare import SlotDelta, best, candidate_slots, compare
+from poecoach.calc.compose import compose_xml, quest_inputs_by_key
 from poecoach.calc.engine import EngineClient, EngineError
 from poecoach.calc.heuristic import is_gear
 from poecoach.calc.slots import ITEM_SLOT_BUILD_IDS, POB_GEAR_SLOTS
@@ -51,10 +52,8 @@ from poecoach.ingest.itemtext import ParsedItem, parse_item, priority_stat_keys
 from poecoach.ingest.pobcode import PobCodeError
 from poecoach.ingest.pobsaves import FILE, NEWEST, SaveWatcher
 from poecoach.ingest.pobxml import (
-    apply_overrides,
     penalty_for_act,
     read_pob_xml,
-    set_resistance_penalty,
 )
 from poecoach.platform.paths import (
     buildplanner_dir,
@@ -331,16 +330,16 @@ class Services:
 
     def _build_for_engine(self) -> tuple[str | None, str | None]:
         """(xml for the engine, None) or (None, why not). Call with the lock held."""
-        xml = self.current_build_xml()
+        try:
+            xml = self.current_build_xml()
+        except (PobCodeError, ValueError) as e:  # ComposeError is a ValueError
+            return None, str(e)
         if xml is None:
             return None, (
                 "no gear synced yet. Import your character in Path of Building 2, "
                 "or paste a PoB code (Settings → My build)."
             )
-        try:
-            return set_resistance_penalty(xml, penalty_for_act(self._live.act)), None
-        except (PobCodeError, ValueError) as e:
-            return None, str(e)
+        return xml, None
 
     def _engine_client(self) -> EngineClient:
         if self._closed:
@@ -802,18 +801,42 @@ class Services:
             return self._pob_folder()
 
     def current_build_xml(self) -> str | None:
-        """My build's XML with the Ctrl+C overrides applied, or None. The engine load (step 2.9)
-        takes this, off the UI thread."""
+        """The XML the engine loads (step 2.9), or None: my build's snapshot with the Ctrl+C
+        overrides applied, all 17 quest inputs written (this character's choices, else the
+        snapshot's own, else PoB's defaults) and the resistance penalty for the current act.
+        Raises ComposeError (a ValueError) when that composition is invalid."""
         with self._lock:
             if self._mine is None:
                 return None
             row = self._db.execute(
-                "SELECT xml FROM snapshots WHERE id = ?", (self._mine["id"],)
+                "SELECT xml, character_id FROM snapshots WHERE id = ?", (self._mine["id"],)
             ).fetchone()
             overrides = self._overrides(self._mine["id"])
+            quests = self._quest_inputs(row["character_id"] if row else None)
+            act = self._live.act
         if row is None or row["xml"] is None:
             return None
-        return apply_overrides(row["xml"], overrides) if overrides else row["xml"]
+        return compose_xml(
+            base_xml=row["xml"],
+            items=overrides,
+            quests=quests,
+            resistance_penalty=penalty_for_act(act),
+        )
+
+    def _quest_inputs(self, character_id: int | None) -> dict[str, object]:
+        """The stored quest choices as composer inputs: a stat quest 'done'/'not_done' -> bool,
+        a list quest -> its option text. Keys the data no longer has are skipped."""
+        if character_id is None:
+            return {}
+        known = quest_inputs_by_key()
+        out: dict[str, object] = {}
+        for r in self._db.execute(
+            "SELECT quest_key, value FROM quest_choices WHERE character_id = ?", (character_id,)
+        ):
+            q = known.get(r["quest_key"])
+            if q is not None:
+                out[q.key] = (r["value"] == "done") if q.kind == "stat" else r["value"]
+        return out
 
     def _pob_folder(self) -> Path | None:
         folder = self.get_setting("mybuild.folder")

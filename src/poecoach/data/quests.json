@@ -1,0 +1,383 @@
+{
+ "engine": "v0.26.0",
+ "quests": [
+  {
+   "key": "questAct 1ClearfellBeira",
+   "act": 1,
+   "description": "Act 1",
+   "area": "Clearfell",
+   "info": "Beira",
+   "kind": "stat",
+   "use_config": true,
+   "area_level": 2,
+   "quest_points": 0,
+   "stat": "+10% to Cold Resistance"
+  },
+  {
+   "key": "questAct 1Hunting GroundsCrowbell",
+   "act": 1,
+   "description": "Act 1",
+   "area": "Hunting Grounds",
+   "info": "Crowbell",
+   "kind": "points",
+   "use_config": false,
+   "area_level": 10,
+   "quest_points": 2,
+   "stat": "+2 Weapon Set Passive Skill Points"
+  },
+  {
+   "key": "questAct 1FreythornKing In The Mists",
+   "act": 1,
+   "description": "Act 1",
+   "area": "Freythorn",
+   "info": "King In The Mists",
+   "kind": "stat",
+   "use_config": true,
+   "area_level": 11,
+   "quest_points": 0,
+   "stat": "+30 to Spirit"
+  },
+  {
+   "key": "questAct 1Ogham FarmlandsUna's Lute",
+   "act": 1,
+   "description": "Act 1",
+   "area": "Ogham Farmlands",
+   "info": "Una's Lute",
+   "kind": "points",
+   "use_config": false,
+   "area_level": 12,
+   "quest_points": 2,
+   "stat": "+2 Weapon Set Passive Skill Points"
+  },
+  {
+   "key": "questAct 1Ogham ManorCandlemass",
+   "act": 1,
+   "description": "Act 1",
+   "area": "Ogham Manor",
+   "info": "Candlemass",
+   "kind": "stat",
+   "use_config": true,
+   "area_level": 15,
+   "quest_points": 0,
+   "stat": "+20 to maximum Life"
+  },
+  {
+   "key": "questAct 2KethKabala",
+   "act": 2,
+   "description": "Act 2",
+   "area": "Keth",
+   "info": "Kabala",
+   "kind": "points",
+   "use_config": false,
+   "area_level": 25,
+   "quest_points": 2,
+   "stat": "+2 Weapon Set Passive Skill Points"
+  },
+  {
+   "key": "questAct 2Valley of the TitansMedallion",
+   "act": 2,
+   "description": "Act 2",
+   "area": "Valley of the Titans",
+   "info": "Medallion",
+   "kind": "choice",
+   "use_config": true,
+   "area_level": 26,
+   "quest_points": 0,
+   "options": [
+    "30% increased Charm Charges Gained\n\t+1 Charm Slot",
+    "30% increased Charm Effect Duration\n\t+1 Charm Slot"
+   ]
+  },
+  {
+   "key": "questAct 2DesharThe Final Letter",
+   "act": 2,
+   "description": "Act 2",
+   "area": "Deshar",
+   "info": "The Final Letter",
+   "kind": "points",
+   "use_config": false,
+   "area_level": 28,
+   "quest_points": 2,
+   "stat": "+2 Weapon Set Passive Skill Points"
+  },
+  {
+   "key": "questAct 2Spires of DesharSisters of Garukhan Shrine",
+   "act": 2,
+   "description": "Act 2",
+   "area": "Spires of Deshar",
+   "info": "Sisters of Garukhan Shrine",
+   "kind": "stat",
+   "use_config": true,
+   "area_level": 30,
+   "quest_points": 0,
+   "stat": "+10% to Lightning Resistance"
+  },
+  {
+   "key": "questAct 3Jungle RuinsMighty Silverfist",
+   "act": 3,
+   "description": "Act 3",
+   "area": "Jungle Ruins",
+   "info": "Mighty Silverfist",
+   "kind": "points",
+   "use_config": false,
+   "area_level": 34,
+   "quest_points": 2,
+   "stat": "+2 Weapon Set Passive Skill Points"
+  },
+  {
+   "key": "questAct 3Azak BogIgnagduk",
+   "act": 3,
+   "description": "Act 3",
+   "area": "Azak Bog",
+   "info": "Ignagduk",
+   "kind": "stat",
+   "use_config": true,
+   "area_level": 36,
+   "quest_points": 0,
+   "stat": "+30 to Spirit"
+  },
+  {
+   "key": "questAct 3Venom CryptsVenom Draught",
+   "act": 3,
+   "description": "Act 3",
+   "area": "Venom Crypts",
+   "info": "Venom Draught",
+   "kind": "choice",
+   "use_config": true,
+   "area_level": 35,
+   "quest_points": 0,
+   "options": [
+    "25% increased Stun Threshold",
+    "30% increased Elemental Ailment Threshold",
+    "25% increased Mana Regeneration Rate"
+   ]
+  },
+  {
+   "key": "questAct 3Jiquani's MachinariumBlackjaw",
+   "act": 3,
+   "description": "Act 3",
+   "area": "Jiquani's Machinarium",
+   "info": "Blackjaw",
+   "kind": "stat",
+   "use_config": true,
+   "area_level": 37,
+   "quest_points": 0,
+   "stat": "+10% to Fire Resistance"
+  },
+  {
+   "key": "questAct 3AggoratBlood Sacrifice",
+   "act": 3,
+   "description": "Act 3",
+   "area": "Aggorat",
+   "info": "Blood Sacrifice",
+   "kind": "points",
+   "use_config": false,
+   "area_level": 44,
+   "quest_points": 2,
+   "stat": "+2 Weapon Set Passive Skill Points"
+  },
+  {
+   "key": "questAct 4Isle Of KinBlind Beast",
+   "act": 4,
+   "description": "Act 4",
+   "area": "Isle Of Kin",
+   "info": "Blind Beast",
+   "kind": "points",
+   "use_config": false,
+   "area_level": 51,
+   "quest_points": 2,
+   "stat": "+2 Weapon Set Passive Skill Points"
+  },
+  {
+   "key": "questAct 4Eye of HinekoraSilent Hall",
+   "act": 4,
+   "description": "Act 4",
+   "area": "Eye of Hinekora",
+   "info": "Silent Hall",
+   "kind": "stat",
+   "use_config": true,
+   "area_level": 51,
+   "quest_points": 0,
+   "stat": "5% increased Maximum Mana"
+  },
+  {
+   "key": "questAct 4Eye of HinekoraTribal Medicine",
+   "act": 4,
+   "description": "Act 4",
+   "area": "Eye of Hinekora",
+   "info": "Tribal Medicine",
+   "kind": "choice",
+   "use_config": true,
+   "area_level": 51,
+   "quest_points": 0,
+   "options": [
+    "30% increased Global Armour, Evasion and Energy Shield",
+    "+15% of Armour also applies to Elemental Damage\n\tGain Deflection Rating equal to 12% of Evasion Rating\n\t12% faster start of Energy Shield Recharge"
+   ]
+  },
+  {
+   "key": "questAct 4Halls Of The DeadTawhoa's Test",
+   "act": 4,
+   "description": "Act 4",
+   "area": "Halls Of The Dead",
+   "info": "Tawhoa's Test",
+   "kind": "choice",
+   "use_config": true,
+   "area_level": 52,
+   "quest_points": 0,
+   "options": [
+    "+5 to Dexterity",
+    "+5% to Lightning Resistance"
+   ]
+  },
+  {
+   "key": "questAct 4Halls Of The DeadTasalio's Test",
+   "act": 4,
+   "description": "Act 4",
+   "area": "Halls Of The Dead",
+   "info": "Tasalio's Test",
+   "kind": "choice",
+   "use_config": true,
+   "area_level": 52,
+   "quest_points": 0,
+   "options": [
+    "+5 to Intelligence",
+    "+5% to Cold Resistance"
+   ]
+  },
+  {
+   "key": "questAct 4Halls Of The DeadNgamahu's Test",
+   "act": 4,
+   "description": "Act 4",
+   "area": "Halls Of The Dead",
+   "info": "Ngamahu's Test",
+   "kind": "choice",
+   "use_config": true,
+   "area_level": 52,
+   "quest_points": 0,
+   "options": [
+    "+5 to Strength",
+    "+5% to Fire Resistance"
+   ]
+  },
+  {
+   "key": "questAct 4Trial Of The AncestorsHinekora",
+   "act": 4,
+   "description": "Act 4",
+   "area": "Trial Of The Ancestors",
+   "info": "Hinekora",
+   "kind": "points",
+   "use_config": false,
+   "area_level": 51,
+   "quest_points": 2,
+   "stat": "+2 Weapon Set Passive Skill Points"
+  },
+  {
+   "key": "questAct 4Abandoned PrisonGoddess of Justice",
+   "act": 4,
+   "description": "Act 4",
+   "area": "Abandoned Prison",
+   "info": "Goddess of Justice",
+   "kind": "choice",
+   "use_config": true,
+   "area_level": 51,
+   "quest_points": 0,
+   "options": [
+    "30% increased Life Recovery from Flasks",
+    "30% increased Mana Recovery from Flasks"
+   ]
+  },
+  {
+   "key": "questInterlude 1WolvenholdOswin",
+   "act": 5,
+   "description": "Interlude 1",
+   "area": "Wolvenhold",
+   "info": "Oswin",
+   "kind": "points",
+   "use_config": false,
+   "area_level": 64,
+   "quest_points": 2,
+   "stat": "+2 Weapon Set Passive Skill Points"
+  },
+  {
+   "key": "questInterlude 2Khari BazaarClearing The Way",
+   "act": 5,
+   "description": "Interlude 2",
+   "area": "Khari Bazaar",
+   "info": "Clearing The Way",
+   "kind": "points",
+   "use_config": false,
+   "area_level": 61,
+   "quest_points": 2,
+   "stat": "+2 Weapon Set Passive Skill Points"
+  },
+  {
+   "key": "questInterlude 2Khari CrossingMolten Shrine",
+   "act": 5,
+   "description": "Interlude 2",
+   "area": "Khari Crossing",
+   "info": "Molten Shrine",
+   "kind": "stat",
+   "use_config": true,
+   "area_level": 61,
+   "quest_points": 0,
+   "stat": "5% increased maximum Life"
+  },
+  {
+   "key": "questInterlude 2QimahSeven Pillars",
+   "act": 5,
+   "description": "Interlude 2",
+   "area": "Qimah",
+   "info": "Seven Pillars",
+   "kind": "choice",
+   "use_config": true,
+   "area_level": 63,
+   "quest_points": 0,
+   "options": [
+    "+5% to all Elemental Resistances",
+    "3% increased Movement Speed",
+    "15% increased Global Armour, Evasion and Energy Shield",
+    "20% increased Presence Area Of Effect",
+    "12% increased Cooldown Recovery Rate",
+    "+5 to all Attributes",
+    "5% increased Experience Gain\n\t-5% to all Elemental Resistances\n\t3% reduced Movement Speed\n\t15% reduced Global Armour, Evasion and Energy Shield\n\t20% reduced Presence Area Of Effect\n\t12% reduced Cooldown Recovery Rate\n\t5% reduced Attributes"
+   ]
+  },
+  {
+   "key": "questInterlude 3Kriar VillageLythara",
+   "act": 5,
+   "description": "Interlude 3",
+   "area": "Kriar Village",
+   "info": "Lythara",
+   "kind": "stat",
+   "use_config": true,
+   "area_level": 61,
+   "quest_points": 0,
+   "stat": "+40 to Spirit"
+  },
+  {
+   "key": "questInterlude 3Howling CavesAbominable Yeti",
+   "act": 5,
+   "description": "Interlude 3",
+   "area": "Howling Caves",
+   "info": "Abominable Yeti",
+   "kind": "points",
+   "use_config": false,
+   "area_level": 62,
+   "quest_points": 2,
+   "stat": "+2 Weapon Set Passive Skill Points"
+  },
+  {
+   "key": "questEpilogKingsmarchSiege Of Oriath",
+   "act": 6,
+   "description": "Epilog",
+   "area": "Kingsmarch",
+   "info": "Siege Of Oriath",
+   "kind": "points",
+   "use_config": false,
+   "area_level": 62,
+   "quest_points": 2,
+   "stat": "+2 Weapon Set Passive Skill Points"
+  }
+ ]
+}
