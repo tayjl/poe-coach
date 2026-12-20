@@ -31,6 +31,7 @@ def env(tmp_path):
         "client_log": log,
         "config_ini": ini,
         "buildplanner": bp,
+        "engine_root": tmp_path / "engine",  # never the machine's real engine
     }
 
 

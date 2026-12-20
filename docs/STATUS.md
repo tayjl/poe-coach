@@ -30,7 +30,7 @@ Last updated: 2026-12-19. Source of truth for the plan: [docs/design/architectur
   - `--json` uses schema `poecoach/1`.
   - Exit codes: 0 ok, 1 no data, 2 usage, 3 DB busy.
 
-- **Phase 2 step 2.1** (engine manager): suite green, reviewed. Not committed yet; commit hash to be added.
+- **Phase 2 step 2.1** (engine manager): suite green, reviewed. Commit `61c42cd`; not pushed yet.
   - `src/poecoach/engine/manager.py`; `pin.toml` pins PoB2 v0.26.0; `_SimpleGraphic.def.lua` shipped in the repo, hash-checked.
   - Downloads the 402 MiB release only on a click. Checks size and SHA-256.
   - Extracts an allow-list (~92 MB). Checks the two DLL hashes.

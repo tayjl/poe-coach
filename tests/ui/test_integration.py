@@ -30,6 +30,7 @@ def real_services(tmp_path):
         client_log=log,
         config_ini=ini,
         buildplanner=FIX / "build",
+        engine_root=tmp_path / "engine",  # never the machine's real engine
     )
     yield s
     s.close()
