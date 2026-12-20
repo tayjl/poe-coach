@@ -1,8 +1,10 @@
+import dataclasses
 import os
 import shutil
 import sqlite3
 import threading
 import time
+import types
 from pathlib import Path
 
 import pytest
@@ -666,5 +668,152 @@ def test_check_item_with_the_real_engine_gives_pob_numbers(env):
         assert v.dps_pct is not None and v.ehp_pct is not None
         assert v.lines[1].startswith("DPS ")
         assert (v.dps_pct, v.ehp_pct) != (0, 0) or v.life  # a real swap moved something
+        from poecoach.calc.compare import best, compare
+
+        assert s._client is not None
+        both = compare(s._client, _item("01"), ("Ring 1", "Ring 2"))
+        assert len(both) == 2
+        assert v.slot == best(both).slot  # type: ignore[union-attr]
     finally:
         s.close()
+
+
+def _eval_reply():
+    elements = ("Fire", "Cold", "Lightning", "Chaos")
+    side = {"dps": 100.0, "TotalEHP": 1000.0, "Life": 50, "EnergyShield": 0}
+    for e in elements:
+        side[f"{e}Resist"] = 75
+        side[f"Missing{e}Resist"] = 0
+    after = {**side, "dps": 110.0, "TotalEHP": 1050.0}
+    return {
+        "before": side,
+        "after": after,
+        "delta": {"dps": 10.0, "TotalEHP": 50.0, "Life": 0, "EnergyShield": 0},
+    }
+
+
+class _CountingClient:
+    def __init__(self):
+        self.loads = 0
+        self.closed = False
+
+    def load(self, xml):
+        self.loads += 1
+        return {}
+
+    def eval_item(self, slot, text):
+        return _eval_reply()
+
+    def close(self):
+        self.closed = True
+
+
+def _checked(svc, n="01"):
+    return svc.check_item(_item(n), svc.evaluate_item_text(_item(n)))
+
+
+def test_the_build_is_loaded_once_for_repeated_checks(svc):
+    svc.paste_pob_code(encode_pob_code(JANE))
+    svc._client = client = _CountingClient()
+    assert _checked(svc).verdict.method.value == "pob"
+    assert _checked(svc).verdict.method.value == "pob"
+    assert client.loads == 1
+
+
+def test_an_override_reloads_the_build(svc):
+    svc.paste_pob_code(encode_pob_code(JANE))
+    svc._client = client = _CountingClient()
+    _checked(svc)
+    svc.mark_equipped("Ring 1", _item("20"))
+    _checked(svc)
+    assert client.loads == 2
+
+
+def test_a_new_act_reloads_the_build(svc):
+    svc.paste_pob_code(encode_pob_code(JANE))
+    svc._client = client = _CountingClient()
+    svc._live = dataclasses.replace(svc._live, act=1)
+    _checked(svc)
+    svc._live = dataclasses.replace(svc._live, act=3)
+    _checked(svc)
+    assert client.loads == 2
+
+
+def test_an_act_below_one_is_an_unavailable_check_not_a_crash(svc):
+    svc.paste_pob_code(encode_pob_code(JANE))
+    svc._client = _CountingClient()
+    svc._live = dataclasses.replace(svc._live, act=0)
+    v = _checked(svc).verdict
+    assert v.method.value == "rough" and "act must be 1 or more" in v.warnings[-1]
+
+
+def test_the_check_stores_the_pob_numbers_in_the_fast_cards_row(svc, env):
+    svc.paste_pob_code(encode_pob_code(JANE))
+    svc._client = _CountingClient()
+    _checked(svc)
+    rows = _rows(env["db_path"], "SELECT method, dps_pct, ehp_pct FROM evaluations")
+    assert [tuple(r) for r in rows] == [("pob", pytest.approx(10.0), pytest.approx(5.0))]
+
+
+def test_close_during_a_check_returns_without_touching_the_database(svc):
+    svc.paste_pob_code(encode_pob_code(JANE))
+    entered, release = threading.Event(), threading.Event()
+
+    class Blocking(_CountingClient):
+        def load(self, xml):
+            entered.set()
+            release.wait(10)
+            raise EngineError("PoB worker was stopped")
+
+        def close(self):
+            release.set()
+
+    svc._client = Blocking()
+    fast = svc.evaluate_item_text(_item("01"))
+    out = {}
+
+    def run():
+        try:
+            out["card"] = svc.check_item(_item("01"), fast)
+        except Exception as e:  # noqa: BLE001 - the test reports whatever escaped
+            out["error"] = e
+
+    worker = threading.Thread(target=run)
+    worker.start()
+    assert entered.wait(10)
+    svc.close()
+    worker.join(10)
+    assert "error" not in out and out["card"] is fast
+
+
+def test_a_client_created_while_closing_is_closed_not_leaked(svc, monkeypatch):
+    svc.paste_pob_code(encode_pob_code(JANE))
+    made = _CountingClient()
+
+    def from_manager(manager):
+        svc._closed = True  # close() ran while the worker was starting
+        return made
+
+    monkeypatch.setattr(svc._engine, "status", lambda: types.SimpleNamespace(state="ready"))
+    monkeypatch.setattr("poecoach.core.services.EngineClient.from_manager", from_manager)
+    fast = svc.evaluate_item_text(_item("01"))
+    assert svc.check_item(_item("01"), fast) is fast
+    assert made.closed and made.loads == 0
+
+
+def test_close_between_the_pob_phase_and_the_final_lock_does_not_raise(svc, monkeypatch):
+    svc.paste_pob_code(encode_pob_code(JANE))
+    svc._client = _CountingClient()
+    # engine.status() runs right after the PoB phase, before the final lock: close() lands there.
+    monkeypatch.setattr(
+        svc._engine,
+        "status",
+        lambda: svc.close() or types.SimpleNamespace(state="ready", active_version="1"),
+    )
+    fast = svc.evaluate_item_text(_item("01"))
+    assert svc.check_item(_item("01"), fast) is fast
+
+
+def test_my_build_folder_is_the_folder_sync_reads(svc, env):
+    assert svc.my_build_folder() == env["pob_builds"]
+    assert svc.sync_my_build() == "none"  # an empty folder: nothing to read

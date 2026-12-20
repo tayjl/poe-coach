@@ -119,6 +119,13 @@ def test_row5_a_later_unique_that_is_an_upgrade_now_falls_through_to_upgrade():
     assert "Guide: Death Rush from ENDGAME" in v.lines
 
 
+def test_row5_a_later_unique_that_opens_a_gap_stays_keep_for_later():
+    g = GuideRef(status="later", **RING_GUIDE, from_stage="ENDGAME", from_level=40)
+    v = run(UNIQUE, guide=g, delta=delta(dps=8, gap={"Fire": 12}), level=33)
+    assert v.kind is VerdictKind.LATER and v.reason_code == "guide_later"
+    assert v.reason.endswith("Keep it.")
+
+
 def test_row6_no_build_example_f():
     v = run(unavailable="no gear synced yet. Import it.", compared=None)
     assert v.kind is VerdictKind.SIDEGRADE and v.method is Method.ROUGH

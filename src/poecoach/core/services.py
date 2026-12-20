@@ -280,6 +280,9 @@ class Services:
             if found is None:
                 return result
             xml, unavailable = self._build_for_engine()
+            # Taken now so the final card names the item the numbers were computed against.
+            worn = self._worn_items()
+            snapshot = self._gear_ref(self._mine) if self._mine else None
         slots = candidate_slots(item.item_class) or result.candidate_slots[:1]
         delta: SlotDelta | None = None
         legacy = False
@@ -294,15 +297,19 @@ class Services:
             except (KeyError, TypeError, ValueError) as e:  # a reply we don't understand
                 log.warning("unexpected PoB reply: %r", e)
                 unavailable = "PoB gave an answer poe-coach can't read."
+        engine_version = self._engine.status().active_version if delta is not None else None
         with self._lock:
+            # Checked under the lock: close() takes it to shut the database, so it can't slip in
+            # between this check and the writes below.
+            if self._closed:  # close() ran during the check: the database is gone
+                return result
             found = self._current_family_stage(self._live) or found
-            verdict = self._judge(item, *found, delta, unavailable, legacy)
+            verdict = self._judge(item, *found, delta, unavailable, legacy, worn, snapshot)
             if delta is not None:
-                verdict = dataclasses.replace(
-                    verdict, engine_version=self._engine.status().active_version
-                )
+                verdict = dataclasses.replace(verdict, engine_version=engine_version)
             card = dataclasses.replace(result, verdict=verdict)
-            self._remember(text, item, verdict)
+            # The PoB numbers replace the fast card's row; a Rough fallback changes nothing stored.
+            self._remember(text, item, verdict, update=delta is not None)
             if self._last_card is result:  # a newer copy may have replaced it meanwhile
                 self._last_card = card
             return card
@@ -317,7 +324,7 @@ class Services:
             )
         try:
             return set_resistance_penalty(xml, penalty_for_act(self._live.act)), None
-        except PobCodeError as e:
+        except (PobCodeError, ValueError) as e:
             return None, str(e)
 
     def _engine_client(self) -> EngineClient:
@@ -327,6 +334,9 @@ class Services:
             if self._engine.status().state == "not_installed":
                 raise EngineError("Path of Building isn't installed (Settings → Engine).")
             self._client = EngineClient.from_manager(self._engine)
+            if self._closed:  # close() ran meanwhile and saw no client to stop
+                self._client.close()
+                raise EngineError("PoB engine is closed")
         return self._client
 
     def _run_pob(self, xml: str, text: str, slots: tuple[str, ...]) -> tuple[SlotDelta, bool]:
@@ -747,6 +757,11 @@ class Services:
             folder = self._pob_folder()
         return list_saves(folder) if folder is not None else []
 
+    def my_build_folder(self) -> Path | None:
+        """The PoB2 Builds folder Sync reads, or None if none exists."""
+        with self._lock:
+            return self._pob_folder()
+
     def current_build_xml(self) -> str | None:
         """My build's XML with the Ctrl+C overrides applied, or None. The engine load (step 2.9)
         takes this, off the UI thread."""
@@ -921,6 +936,8 @@ class Services:
         delta: SlotDelta | None = None,
         unavailable: str | None = None,
         legacy_tree: bool = False,
+        worn: dict[str, str] | None = None,
+        snapshot: SnapshotRef | None = None,
     ) -> Verdict:
         """Gather the inputs of the decision table (cheap, no engine) and apply it. Call with the
         lock held."""
@@ -937,7 +954,11 @@ class Services:
             if (record := unique_facts(item.name)) is not None:
                 unique = to_facts(record, is_used_by(record, self._build_gem_texts(stage)))
         compared = None
-        if delta is not None and (raw := self._worn_items().get(delta.slot)):
+        if worn is None:
+            worn = self._worn_items()
+        if snapshot is None and self._mine:
+            snapshot = self._gear_ref(self._mine)
+        if delta is not None and (raw := worn.get(delta.slot)):
             compared = worn_ref(delta.slot, raw)
         return decide(
             item,
@@ -948,7 +969,7 @@ class Services:
             level=level,
             legacy_tree=legacy_tree,
             compared=compared,
-            snapshot=self._gear_ref(self._mine) if self._mine else None,
+            snapshot=snapshot,
             unavailable=unavailable,
         )
 
@@ -966,7 +987,9 @@ class Services:
             texts += [t for g in gems if g.enabled for t in (g.name, g.gem_id)]
         return texts
 
-    def _remember(self, text: str, item: ParsedItem, verdict: Verdict | None) -> None:
+    def _remember(
+        self, text: str, item: ParsedItem, verdict: Verdict | None, update: bool = False
+    ) -> None:
         digest = hashlib.sha256(text.strip().encode("utf-8")).hexdigest()
         now = datetime.now(UTC).isoformat(timespec="seconds")
         self._db.execute(
@@ -978,17 +1001,28 @@ class Services:
         item_id = self._db.execute(
             "SELECT id FROM items_seen WHERE hash = ?", (digest,)
         ).fetchone()["id"]
+        row = (
+            verdict.slot,
+            verdict.method.value,
+            verdict.dps_pct,
+            verdict.ehp_pct,
+            json.dumps(verdict.res_deltas),
+            verdict.kind.value,
+            verdict.reason,
+        )
+        if update:  # the checked card takes over this item's newest row (the fast card's)
+            cur = self._db.execute(
+                "UPDATE evaluations SET slot = ?, method = ?, dps_pct = ?, ehp_pct = ?, "
+                "res_json = ?, verdict = ?, reason = ? WHERE id = "
+                "(SELECT MAX(id) FROM evaluations WHERE item_id = ?)",
+                (*row, item_id),
+            )
+            if cur.rowcount:
+                return
         self._db.execute(
             "INSERT INTO evaluations (item_id, slot, method, dps_pct, ehp_pct, res_json, "
-            "verdict, reason) VALUES (?, ?, ?, NULL, NULL, ?, ?, ?)",
-            (
-                item_id,
-                verdict.slot,
-                verdict.method.value,
-                json.dumps(verdict.res_deltas),
-                verdict.kind.value,
-                verdict.reason,
-            ),
+            "verdict, reason) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (item_id, *row),
         )
 
 

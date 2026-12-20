@@ -102,7 +102,7 @@ def decide(
     elif g == "now":  # row 4
         kind, code, headline_guide, show_numbers = VerdictKind.LATER, "guide_now_level", True, False
         reason = f"Your guide uses it now, but it needs level {need}; you're {level}."
-    elif g == "later" and not (is_up and lvl_ok):  # row 5
+    elif g == "later" and not (is_up and not opened and lvl_ok):  # row 5
         assert guide is not None
         kind, code, headline_guide, show_numbers = VerdictKind.LATER, "guide_later", True, lvl_ok
         reach = f" (level {guide.from_level}+)" if guide.from_level else ""
