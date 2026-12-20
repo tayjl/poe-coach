@@ -2,7 +2,7 @@ from pathlib import Path
 
 from poecoach.ingest.itemtext import ParsedItem, parse_item
 from poecoach.ingest.pobxml import apply_overrides, read_pob_xml
-from poecoach.verdict.worn import match_worn
+from poecoach.verdict.worn import match_worn, worn_conflict
 
 FIX = Path(__file__).parent.parent / "fixtures"
 JANE = (FIX / "pob" / "jane_lich.xml").read_text(encoding="utf-8")
@@ -78,3 +78,22 @@ def test_no_worn_items_and_non_items():
 def test_magic_items_are_never_changed_matches():
     magic = (FIX / "items" / "28_ring_magic_unidentified_tier.txt").read_text(encoding="utf-8")
     assert match_worn(magic, {"Ring 1": magic.replace("Unidentified", "Edited")}).kind == "new"
+
+
+def test_a_rerolled_rare_with_the_same_name_is_a_worn_conflict():
+    worn = _worn(ring_1=UNIQUE_RING, ring_2=RARE_RING)
+    edited = RARE_RING.replace("+12(9-12) to Strength", "+10(9-12) to Strength")
+    c = worn_conflict(edited, worn)
+    assert c is not None and c.slot == "Ring 2"
+    parsed = parse_item(RARE_RING)
+    assert isinstance(parsed, ParsedItem) and c.worn_name == parsed.name
+    assert c.text == "This looks like a changed version of your worn Ring 2. Replace?"
+    assert worn_conflict(RARE_RING.replace("Prismatic Ring", "Ruby Ring"), worn) is None
+
+
+def test_no_worn_conflict_for_an_exact_copy_a_new_item_or_non_item():
+    worn = _worn(ring_1=RARE_RING)
+    assert worn_conflict(RARE_RING, worn) is None
+    assert worn_conflict(OTHER_RING, worn) is None
+    assert worn_conflict("hello", worn) is None
+    assert worn_conflict(RARE_RING, {}) is None

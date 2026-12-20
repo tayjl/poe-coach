@@ -21,17 +21,20 @@ from pathlib import Path
 from typing import Any
 
 from poecoach.calc.compare import SlotDelta, best, candidate_slots, compare
-from poecoach.calc.compose import compose_xml, quest_inputs_by_key
+from poecoach.calc.compose import ComposeError, compose_xml, quest_inputs_by_key
 from poecoach.calc.engine import EngineClient, EngineError
 from poecoach.calc.heuristic import is_gear
-from poecoach.calc.slots import ITEM_SLOT_BUILD_IDS, POB_GEAR_SLOTS
+from poecoach.calc.slots import ITEM_SLOT_BUILD_IDS, POB_GEAR_SLOTS, pob_slot
 from poecoach.core.models import (
+    CaptureResult,
+    CaptureSlot,
     EngineState,
     GuideRef,
     LiveState,
     SnapshotRef,
     UniqueFacts,
     Verdict,
+    WornConflict,
 )
 from poecoach.core.models import EngineStatus as EngineLiveStatus
 from poecoach.engine.manager import (
@@ -66,7 +69,7 @@ from poecoach.verdict.decide import decide
 from poecoach.verdict.explain import worn_line
 from poecoach.verdict.score import score_item
 from poecoach.verdict.uniques import is_used_by, to_facts, unique_facts
-from poecoach.verdict.worn import item_hash, match_worn, worn_ref
+from poecoach.verdict.worn import item_hash, match_worn, worn_conflict, worn_ref
 
 # On the first run (or after a long gap) only this much of the end of Client.txt is read;
 # the whole file can be hundreds of MB and tick() runs on the UI thread.
@@ -127,11 +130,62 @@ class CardResult:
     item_base: str | None = None
     rarity: str | None = None
     worn_slot: str | None = None  # PoB slot of the copied item when status is WORN
-    worn_updated: bool = (
-        False  # WORN from a changed copy: show "Updated your {slot} from this copy."
-    )
+    worn_conflict: WornConflict | None = None  # WORN from a changed copy: ask, then confirm
     candidate_slots: tuple[str, ...] = ()  # PoB slots the item could go in ("I'm wearing this")
     lines: tuple[str, ...] = ()  # WORN: the one line to show ("You're wearing this in Ring 2.")
+
+
+_MY_CHARACTER = "My character"  # owner of captured gear until the log names the real character
+_CAPTURE_ORDER = (
+    "Weapon 1",
+    "Weapon 2",
+    "Helmet",
+    "Body Armour",
+    "Gloves",
+    "Boots",
+    "Amulet",
+    "Ring 1",
+    "Ring 2",
+    "Belt",
+    "Weapon 1 Swap",
+    "Weapon 2 Swap",
+)
+_LABELS = {
+    "Weapon 1": "Weapon set 1: main hand",
+    "Weapon 2": "Weapon set 1: off hand",
+    "Weapon 1 Swap": "Weapon set 2: main hand",
+    "Weapon 2 Swap": "Weapon set 2: off hand",
+}
+_NOUN = {  # ParsedItem.slot -> "That's ..."
+    "ring": "a ring",
+    "amulet": "an amulet",
+    "belt": "a belt",
+    "helmet": "a helmet",
+    "body": "a body armour",
+    "gloves": "a pair of gloves",
+    "boots": "a pair of boots",
+    "weapon": "a weapon",
+    "offhand": "an off-hand item",
+}
+
+
+def _label(slot: str) -> str:
+    return _LABELS.get(slot, slot)
+
+
+def _check_capture_slot(slot: str) -> None:
+    if slot not in POB_GEAR_SLOTS and not slot.startswith("Jewel:"):
+        raise ValueError(f"Unknown capture slot: {slot}")
+
+
+def _jewel_no(slot: str) -> int:
+    tail = slot.removeprefix("Jewel:")
+    return int(tail) if tail.isdigit() else 0
+
+
+def _item_name(raw: str) -> str | None:
+    item = parse_item(raw)
+    return (item.name or item.base) if isinstance(item, ParsedItem) else None
 
 
 def _sig(path: Path | None) -> tuple[int, int] | None:
@@ -213,6 +267,7 @@ class Services:
         self._saves = SaveWatcher()
         self._mine: dict[str, Any] | None = None  # newest 'mine' snapshot row (without the xml)
         self._worn_cache: tuple[int, dict[str, str]] | None = None
+        self._capture_skipped: set[str] = set()
         self._pasted_guide: Family | None = None
         # The engine: one client, owned here, created on the first PoB check. _engine_lock
         # serialises load/compare; it is never taken together with _lock held, so a slow PoB
@@ -221,6 +276,8 @@ class Services:
         self._client: EngineClient | None = None
         self._loaded: tuple[str, bool] | None = None  # (sha of the loaded xml, legacy_tree)
         self._closed = False
+        self._gear_rekeyed = False  # 'My character' gear moves to a roster character once a session
+        self._started = False
 
         self._tailer: Tailer | None = None
         self._cursor: dict[str, Any] = {}
@@ -231,6 +288,9 @@ class Services:
         self._signal_char = self._last_signal_char()
         self._poll(session=False)
         self._fold_stored_events()
+        self._started = True
+        if self._char.get("character") in self._roster:
+            self._rekey_once(self._char["character"])
         self._load_mine()
         self._live = self._compute_live()
 
@@ -293,7 +353,7 @@ class Services:
             found = self._current_family_stage(self._live)
             if found is None:
                 return result
-            xml, unavailable = self._build_for_engine()
+            xml, unavailable, _code = self._build_for_engine()
             # Taken now so the final card names the item the numbers were computed against.
             worn = self._worn_items()
             snapshot = self._gear_ref(self._mine) if self._mine else None
@@ -328,18 +388,23 @@ class Services:
                 self._last_card = card
             return card
 
-    def _build_for_engine(self) -> tuple[str | None, str | None]:
-        """(xml for the engine, None) or (None, why not). Call with the lock held."""
+    def _build_for_engine(self) -> tuple[str | None, str | None, str | None]:
+        """(xml for the engine, None, None) or (None, why not, a stable code to branch on: a
+        ComposeError's own code, "no_build" or "bad_pob_code"). Call with the lock held."""
         try:
             xml = self.current_build_xml()
-        except (PobCodeError, ValueError) as e:  # ComposeError is a ValueError
-            return None, str(e)
+        except ComposeError as e:
+            return None, str(e), e.code
+        except (PobCodeError, ValueError) as e:
+            return None, str(e), "bad_pob_code"
         if xml is None:
-            return None, (
+            return (
+                None,
                 "no gear synced yet. Import your character in Path of Building 2, "
-                "or paste a PoB code (Settings → My build)."
+                "or paste a PoB code (Settings → My build).",
+                "no_build",
             )
-        return xml, None
+        return xml, None, None
 
     def _engine_client(self) -> EngineClient:
         if self._closed:
@@ -658,6 +723,8 @@ class Services:
                 )
             row = self._db.execute("SELECT id FROM characters WHERE name = ?", (name,)).fetchone()
             char_id = row["id"] if row else None
+            if kind == "level" and self._started and name in self._roster:
+                self._rekey_once(name)
         cur = self._db.execute(
             "INSERT OR IGNORE INTO log_events "
             "(ts, character_id, kind, payload, source, file_gen, file_offset) "
@@ -665,6 +732,49 @@ class Services:
             (ts.isoformat(), char_id, kind, json.dumps(payload, sort_keys=True), gen, offset),
         )
         return cur.rowcount == 1
+
+    def _rekey_once(self, name: str) -> None:
+        """At most once per session: startup (active character in the roster) or the first
+        roster level line after it, so later level lines never move the gear again."""
+        if self._gear_rekeyed:
+            return
+        self._gear_rekeyed = True
+        row = self._db.execute("SELECT id FROM characters WHERE name = ?", (name,)).fetchone()
+        if row is not None:
+            self._rekey_captured_gear(row["id"])
+
+    def _rekey_captured_gear(self, char_id: int) -> None:
+        """Gear captured before the log named the character sits under 'My character': move it
+        to the real one (its own rows win a slot clash) and drop the placeholder once nothing
+        else uses it. Only called for the user's own characters, never a party member."""
+        db = self._db
+        mine = db.execute("SELECT id FROM characters WHERE name = ?", (_MY_CHARACTER,)).fetchone()
+        if mine is None or mine["id"] == char_id:
+            return
+        db.execute("BEGIN IMMEDIATE")
+        try:
+            db.execute(
+                "UPDATE OR IGNORE captured_gear SET character_id = ? WHERE character_id = ?",
+                (char_id, mine["id"]),
+            )
+            db.execute("DELETE FROM captured_gear WHERE character_id = ?", (mine["id"],))
+            used = " OR ".join(
+                f"EXISTS (SELECT 1 FROM {t} WHERE character_id = c.id)"
+                for t in (
+                    "snapshots",
+                    "log_events",
+                    "tree_revisions",
+                    "quest_choices",
+                    "calibrations",
+                )
+            )
+            db.execute(
+                f"DELETE FROM characters AS c WHERE c.id = ? AND NOT ({used})", (mine["id"],)
+            )
+            db.execute("COMMIT")
+        except BaseException:
+            db.execute("ROLLBACK")
+            raise
 
     def _last_signal_char(self) -> str | None:
         row = self._db.execute(
@@ -781,13 +891,162 @@ class Services:
             self._pasted_guide = None
 
     def mark_equipped(self, slot: str, item_text: str) -> None:
-        """Record that `item_text` is now worn in PoB slot `slot` (until the next newer save)."""
+        """Record that `item_text` is worn in PoB slot `slot`. Needs no PoB build."""
         if slot not in POB_GEAR_SLOTS:
             raise ValueError(f"Unknown PoB slot: {slot}")
         with self._lock:
-            if self._mine is None:
-                raise ValueError("No build loaded: sync or paste a PoB build first.")
-            self._set_override(self._mine["id"], slot, item_text)
+            self._set_captured(slot, item_text)
+
+    def confirm_worn_replacement(self, slot: str, item_text: str) -> None:
+        """The user said yes to a CardResult.worn_conflict: `item_text` replaces what `slot` has."""
+        self.mark_equipped(slot, item_text)
+
+    # -- worn-gear capture (Ctrl+C into captured_gear; plan §2) --------------------------
+
+    def capture_plan(self) -> tuple[CaptureSlot, ...]:
+        with self._lock:
+            return self._plan()
+
+    def capture_begin(self) -> CaptureSlot | None:
+        """Turn capture mode on and name the first slot still needed."""
+        with self._lock:
+            self._capture_skipped.clear()
+            self.set_setting("capture.active", True)
+            return self._next_needed()
+
+    def capture_end(self) -> None:
+        self.set_setting("capture.active", False)
+
+    def capture_skip(self, slot: str) -> CaptureSlot | None:
+        _check_capture_slot(slot)
+        with self._lock:
+            self._capture_skipped.add(slot)
+            return self._next_needed()
+
+    def clear_captured(self, slot: str) -> None:
+        _check_capture_slot(slot)
+        with self._lock:
+            cid = self._character_id(create=False)
+            if cid is not None:
+                self._db.execute(
+                    "DELETE FROM captured_gear WHERE character_id = ? AND slot = ?", (cid, slot)
+                )
+            self._capture_skipped.discard(slot)
+
+    def capture_item(self, text: str, slot: str | None = None) -> CaptureResult:
+        """Store a copied item as worn. `slot` None = the first slot still needed. Never raises
+        for bad text: the reason_code says what to tell the user."""
+        if slot is not None:
+            _check_capture_slot(slot)
+        item = parse_item(text)
+        with self._lock:
+            if not isinstance(item, ParsedItem):
+                return self._refuse("not_item", "That isn't an item. Copy it in game with Ctrl+C.")
+            item_class = (item.item_class or "").lower()
+            if item.rarity.lower() == "gem" or "gem" in item_class:
+                # A Ctrl+C on a socketed support copies its parent skill: never ask to unsocket.
+                return self._refuse(
+                    "gem_later",
+                    "Gems aren't captured yet. Your skills come from your PoB code or guide.",
+                )
+            if item_class.startswith("jewel"):
+                return self._capture_jewel(text, slot)
+            cands = tuple(
+                s
+                for b in ITEM_SLOT_BUILD_IDS.get(item.slot or "", ())
+                if (s := pob_slot(b)) is not None
+            )
+            if not cands:
+                return self._refuse("not_gear", "That doesn't go in a worn slot.")
+            worn = self._worn_items()
+            wanted = slot or (n.slot if (n := self._next_needed()) else None)
+            if wanted is not None and wanted not in cands:
+                return self._refuse(
+                    "wrong_slot",
+                    f"That's {_NOUN[item.slot or '']}. Copy your {_label(wanted)}.",
+                    wanted,
+                )
+            target = wanted or next((s for s in cands if s not in worn), cands[0])
+            if item.slot == "ring":
+                twin = match_worn(text, worn)
+                if twin.kind == "exact" and twin.slot not in (None, target):
+                    return self._refuse(
+                        "duplicate", f"Already have that ring as {twin.slot}.", target
+                    )
+            self._set_captured(target, text)
+            return self._captured_result(target, f"Captured your {_label(target)}.")
+
+    def _capture_jewel(self, text: str, slot: str | None) -> CaptureResult:
+        if slot is not None and not slot.startswith("Jewel:"):
+            return self._refuse("wrong_slot", f"That's a jewel. Copy your {_label(slot)}.", slot)
+        if slot is None:
+            free = self._free_jewel_sockets()
+            if len(free) == 1:
+                slot = f"Jewel:{free[0]}"
+            else:
+                used = set(self._captured(all_slots=True))
+                n = next(i for i in range(1, 1000) if f"Jewel:{i}" not in used)
+                self._set_captured(f"Jewel:{n}", text)
+                return self._captured_result(
+                    f"Jewel:{n}", "Pick its socket in the tree.", "jewel_unassigned"
+                )
+        self._set_captured(slot, text)
+        return self._captured_result(slot, "Captured your jewel.", "jewel_assigned")
+
+    def _free_jewel_sockets(self) -> list[int]:
+        """Allocated jewel sockets with no jewel yet. No tree state exists before I10, so none."""
+        return []
+
+    def _refuse(self, code: str, message: str, slot: str | None = None) -> CaptureResult:
+        return CaptureResult(
+            ok=False, slot=slot, reason_code=code, message=message, next=self._next_needed()
+        )
+
+    def _captured_result(self, slot: str, message: str, code: str = "captured") -> CaptureResult:
+        return CaptureResult(
+            ok=True, slot=slot, reason_code=code, message=message, next=self._next_needed()
+        )
+
+    def _plan(self) -> tuple[CaptureSlot, ...]:
+        captured = self._captured(all_slots=True)
+        pob = self._pob_slots()
+        rows: list[CaptureSlot] = []
+        for slot in _CAPTURE_ORDER:
+            if slot in captured:
+                state, raw = "captured", captured[slot]
+            elif slot in pob:
+                state, raw = "from_pob", pob[slot]
+            else:
+                state, raw = ("skipped" if slot in self._capture_skipped else "needed"), None
+            rows.append(CaptureSlot(slot, _label(slot), state, _item_name(raw) if raw else None))
+        jewels = sorted((s for s in captured if s.startswith("Jewel:")), key=_jewel_no)
+        rows += [CaptureSlot(s, "Jewel", "captured", _item_name(captured[s])) for s in jewels]
+        return tuple(rows)
+
+    def _next_needed(self) -> CaptureSlot | None:
+        return next((p for p in self._plan() if p.state == "needed"), None)
+
+    def _character_id(self, create: bool) -> int | None:
+        """The character the capture belongs to: the one in the log, else one row named
+        'My character' (re-keyed when a level line names the real one)."""
+        # No roster: gear is global, and a level line may be a party member's.
+        name = (self._roster and self._char.get("character")) or _MY_CHARACTER
+        sql = "SELECT id FROM characters WHERE name = ?"
+        row = self._db.execute(sql, (name,)).fetchone()
+        if row is None and create:
+            self._db.execute("INSERT OR IGNORE INTO characters (name) VALUES (?)", (name,))
+            row = self._db.execute(sql, (name,)).fetchone()
+        return row["id"] if row else None
+
+    def _captured(self, all_slots: bool = False) -> dict[str, str]:
+        """slot -> raw text of this character's captured gear (jewels only if `all_slots`)."""
+        cid = self._character_id(create=False)
+        if cid is None:
+            return {}
+        rows = self._db.execute(
+            "SELECT slot, raw FROM captured_gear WHERE character_id = ?", (cid,)
+        )
+        return {r["slot"]: r["raw"] for r in rows if all_slots or r["slot"] in POB_GEAR_SLOTS}
 
     def list_my_build_saves(self) -> list[Path]:
         """The saves the picker offers, newest first."""
@@ -801,24 +1060,29 @@ class Services:
             return self._pob_folder()
 
     def current_build_xml(self) -> str | None:
-        """The XML the engine loads (step 2.9), or None: my build's snapshot with the Ctrl+C
-        overrides applied, all 17 quest inputs written (this character's choices, else the
+        """The XML the engine loads (step 2.9), or None: my build's snapshot with the captured
+        gear on top, all 17 quest inputs written (this character's choices, else the
         snapshot's own, else PoB's defaults) and the resistance penalty for the current act.
+        With no snapshot it composes from the captured gear alone; until a tree exists (I10)
+        that raises ComposeError("incomplete"). None = nothing to compose from.
         Raises ComposeError (a ValueError) when that composition is invalid."""
         with self._lock:
-            if self._mine is None:
+            captured = self._captured()
+            row = None
+            if self._mine is not None:
+                row = self._db.execute(
+                    "SELECT xml, character_id FROM snapshots WHERE id = ?", (self._mine["id"],)
+                ).fetchone()
+            if row is None and not captured:
                 return None
-            row = self._db.execute(
-                "SELECT xml, character_id FROM snapshots WHERE id = ?", (self._mine["id"],)
-            ).fetchone()
-            overrides = self._overrides(self._mine["id"])
-            quests = self._quest_inputs(row["character_id"] if row else None)
+            cid = row["character_id"] if row else self._character_id(create=False)
+            quests = self._quest_inputs(cid)
             act = self._live.act
-        if row is None or row["xml"] is None:
-            return None
+            level = self._live.level
         return compose_xml(
-            base_xml=row["xml"],
-            items=overrides,
+            base_xml=row["xml"] if row else None,
+            level=None if row else level,
+            items=captured,
             quests=quests,
             resistance_penalty=penalty_for_act(act),
         )
@@ -878,7 +1142,7 @@ class Services:
         c = self._db
         c.execute("BEGIN IMMEDIATE")
         try:
-            sid = c.execute(
+            c.execute(
                 "INSERT INTO snapshots (source, taken_at, xml, role, origin_path, origin_mtime_ns, "
                 "sha256, build_name, level, tree_version) "
                 "VALUES (?, ?, ?, 'mine', ?, ?, ?, ?, ?, ?)",
@@ -893,8 +1157,16 @@ class Services:
                     build.level,
                     build.tree_version,
                 ),
-            ).lastrowid
-            c.execute("DELETE FROM gear_overrides WHERE snapshot_id != ?", (sid,))
+            )
+            # The import is newer than every captured item, so it wins the slots it supplies
+            # (plan §1.3, per slot); a slot it leaves empty and the jewels keep their capture.
+            cid = self._character_id(create=False)
+            if cid is not None and build.slots:
+                marks = ",".join("?" * len(build.slots))
+                c.execute(
+                    f"DELETE FROM captured_gear WHERE character_id = ? AND slot IN ({marks})",
+                    (cid, *build.slots),
+                )
             c.execute("COMMIT")
         except BaseException:
             c.execute("ROLLBACK")
@@ -919,19 +1191,14 @@ class Services:
             level_at=mine["level"],
         )
 
-    def _overrides(self, snapshot_id: int) -> dict[str, str]:
-        rows = self._db.execute(
-            "SELECT slot, raw FROM gear_overrides WHERE snapshot_id = ?", (snapshot_id,)
-        )
-        return {r["slot"]: r["raw"] for r in rows}
-
-    def _set_override(self, snapshot_id: int, slot: str, item_text: str) -> None:
+    def _set_captured(self, slot: str, item_text: str) -> None:
+        cid = self._character_id(create=True)
         self._db.execute(
-            "INSERT INTO gear_overrides (snapshot_id, slot, raw, item_hash, ts) "
-            "VALUES (?, ?, ?, ?, ?) ON CONFLICT(snapshot_id, slot) DO UPDATE SET "
+            "INSERT INTO captured_gear (character_id, slot, raw, item_hash, ts) "
+            "VALUES (?, ?, ?, ?, ?) ON CONFLICT(character_id, slot) DO UPDATE SET "
             "raw = excluded.raw, item_hash = excluded.item_hash, ts = excluded.ts",
             (
-                snapshot_id,
+                cid,
                 slot,
                 item_text.strip(),
                 item_hash(item_text),
@@ -939,8 +1206,8 @@ class Services:
             ),
         )
 
-    def _worn_items(self) -> dict[str, str]:
-        """PoB slot -> raw item text of My build, with the overrides on top."""
+    def _pob_slots(self) -> dict[str, str]:
+        """PoB slot -> raw item text of My build's snapshot alone."""
         if self._mine is None:
             return {}
         sid = self._mine["id"]
@@ -951,7 +1218,11 @@ class Services:
             except PobCodeError:
                 slots = {}
             self._worn_cache = (sid, slots)
-        return {**self._worn_cache[1], **self._overrides(sid)}
+        return self._worn_cache[1]
+
+    def _worn_items(self) -> dict[str, str]:
+        """PoB slot -> raw item text: My build's snapshot, with the captured gear on top."""
+        return {**self._pob_slots(), **self._captured()}
 
     # -- items --------------------------------------------------------------------------
 
@@ -970,16 +1241,16 @@ class Services:
             return CardResult(CardStatus.NOT_GEAR, **fields)
         worn = match_worn(text, self._worn_items())
         fields["candidate_slots"] = worn.candidate_slots
-        if worn.kind != "new" and self._mine is not None:
-            if worn.kind == "changed" and worn.slot is not None:
-                # Decision 4: same item, other mods -> the slot follows the copy.
-                self._set_override(self._mine["id"], worn.slot, text)
+        if worn.kind != "new":
             self._remember(text, item, None)
+            # Same item, other mods: never replace silently (plan §6); the card asks first and
+            # confirm_worn_replacement() does it.
+            conflict = worn_conflict(text, self._worn_items()) if worn.kind == "changed" else None
             return CardResult(
                 CardStatus.WORN,
                 worn_slot=worn.slot,
-                worn_updated=worn.kind == "changed",
-                lines=(worn_line(worn.slot, worn.kind == "changed"),),
+                lines=(conflict.text if conflict else worn_line(worn.slot, False),),
+                worn_conflict=conflict,
                 **fields,
             )
         found = self._current_family_stage(self._live)

@@ -1,0 +1,30 @@
+Item Class: Skill Gems
+Rarity: Gem
+Essence Drain
+--------
+Spell, Projectile, Chaos, Duration, Repeatable
+Level: 15 (augmented)
+12 Levels from Gem
++3 Levels from Global Modifiers (augmented)
+Cost: 34 Mana
+Cast Time: 0.80s
+Critical Hit Chance: 7.00%
+--------
+Requires: Level 46, 82 Int
+--------
+Sockets: G G G 
+--------
+Fire a Projectile that applies a powerful Chaos damage over time debuff to enemies it hits.
+--------
+Projectile
+--------
+Deals 71 to 133 Chaos Damage
+--------
+Damage over Time
+--------
+Deals 201.2 Chaos damage per second
+Inflicts 100.6 Decay per second
+Modifiers to Spell Damage apply to Debuff's Damage over Time
+Debuff duration is 4 seconds
+--------
+Skills can be managed in the Skills Panel.

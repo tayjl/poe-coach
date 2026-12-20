@@ -467,7 +467,7 @@ def test_a_newer_save_clears_overrides_and_changes_the_build(svc, env):
     _save(env["pob_builds"], "b.xml", TITAN)
     _settle(svc)
     assert svc.live_state().gear.name == "b"
-    assert _rows(env["db_path"], "SELECT COUNT(*) FROM gear_overrides") == [(0,)]
+    assert _rows(env["db_path"], "SELECT COUNT(*) FROM captured_gear") == [(0,)]
     assert "Rune Loop" not in svc.current_build_xml()
 
 
@@ -551,14 +551,12 @@ def test_a_pasted_code_stays_until_a_newer_save_appears(svc, env):
 
 
 def test_mark_equipped_validates_and_upserts(svc, env):
-    with pytest.raises(ValueError, match="No build"):
-        svc.mark_equipped("Ring 1", _item("01"))
     svc.paste_pob_code(encode_pob_code(JANE))
     with pytest.raises(ValueError, match="Ring 9"):
         svc.mark_equipped("Ring 9", _item("01"))
     svc.mark_equipped("Ring 2", _item("01"))
     svc.mark_equipped("Ring 2", _item("20"))
-    assert _rows(env["db_path"], "SELECT slot, raw FROM gear_overrides") == [
+    assert _rows(env["db_path"], "SELECT slot, raw FROM captured_gear") == [
         ("Ring 2", _item("20").strip())
     ]
     assert read_pob_xml(svc.current_build_xml()).slots["Ring 2"] == _item("20").strip()
@@ -572,20 +570,28 @@ def test_copying_a_worn_item_gives_a_worn_card(svc):
     svc.paste_pob_code(encode_pob_code(JANE))
     svc.mark_equipped("Ring 2", _item("01"))
     r = svc.evaluate_item_text(_item("01"))
-    assert (r.status, r.worn_slot, r.worn_updated) == (CardStatus.WORN, "Ring 2", False)
+    assert (r.status, r.worn_slot) == (CardStatus.WORN, "Ring 2")
     assert r.candidate_slots == ("Ring 1", "Ring 2") and r.verdict is None
 
 
-def test_copying_a_changed_worn_item_updates_the_slot_once(svc, env):
+def test_copying_a_changed_worn_item_asks_and_confirming_replaces_it(svc, env):
     svc.paste_pob_code(encode_pob_code(JANE))
     svc.mark_equipped("Ring 1", _item("20"))
     edited = _item("20").replace("+55(40-60) to maximum Life", "+41(40-60) to maximum Life")
     r = svc.evaluate_item_text(edited)
-    assert (r.status, r.worn_slot, r.worn_updated) == (CardStatus.WORN, "Ring 1", True)
+    assert (r.status, r.worn_slot) == (CardStatus.WORN, "Ring 1")
+    assert r.worn_conflict is not None and r.worn_conflict.slot == "Ring 1"
+    assert r.lines == ("This looks like a changed version of your worn Ring 1. Replace?",)
+    # Nothing changed until the user says yes, however often the item is copied.
+    assert svc.evaluate_item_text(edited).worn_conflict is not None
+    assert read_pob_xml(svc.current_build_xml()).slots["Ring 1"] == _item("20").strip()
+    svc.confirm_worn_replacement("Ring 1", edited)
     assert read_pob_xml(svc.current_build_xml()).slots["Ring 1"] == edited.strip()
     again = svc.evaluate_item_text(edited)
-    assert (again.status, again.worn_updated) == (CardStatus.WORN, False)
-    assert _rows(env["db_path"], "SELECT COUNT(*) FROM gear_overrides") == [(1,)]
+    assert (again.status, again.worn_conflict) == (CardStatus.WORN, None)
+    assert _rows(env["db_path"], "SELECT COUNT(*) FROM captured_gear") == [(1,)]
+    with pytest.raises(ValueError, match="Ring 9"):
+        svc.confirm_worn_replacement("Ring 9", edited)
 
 
 def test_copying_a_new_ring_is_judged_and_offers_both_rings(svc):

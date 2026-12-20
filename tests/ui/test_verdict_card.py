@@ -6,7 +6,7 @@ import pytest
 from conftest import CardResult, ok
 from PySide6.QtCore import QThreadPool
 
-from poecoach.core.models import LiveState, Method, SnapshotRef
+from poecoach.core.models import LiveState, Method, SnapshotRef, WornConflict
 from poecoach.ui.app import CardController
 from poecoach.ui.card import CHECKING, view_from_result
 
@@ -68,27 +68,45 @@ def test_pob_checked_card_says_pob_checked(card):
     assert card.method_label.text() == "PoB-checked"
 
 
-def test_worn_card_shows_word_slot_and_updated_line(card):
+def test_worn_card_shows_word_slot_and_lines(card):
     result = CardResult(
         "worn",
         worn_slot="Ring 2",
-        worn_updated=True,
-        lines=("You're wearing this in Ring 2.", "Updated your Ring 2 from this copy."),
+        lines=("You're wearing this in Ring 2.",),
     )
     show(card, result)
     assert card.verdict_label.text() == "✓ You're wearing this"
     assert card.slot_label.toolTip() == "Ring 2"
-    assert card.lines_label.text().split("\n") == [
-        "You're wearing this in Ring 2.",
-        "Updated your Ring 2 from this copy.",
-    ]
-    assert card.lines_label.text().count("Updated your Ring 2") == 1
+    assert card.lines_label.text().split("\n") == ["You're wearing this in Ring 2."]
+    assert card.replace_button() is None
     assert not card.method_label.isVisibleTo(card)
 
 
-def test_worn_card_without_update_has_no_updated_line(card):
-    show(card, CardResult("worn", worn_slot="Ring 2", lines=("You're wearing this in Ring 2.",)))
-    assert "Updated" not in card.lines_label.text()
+QUESTION = "This looks like a changed version of your worn Ring 2. Replace?"
+
+
+def conflict_result():
+    return CardResult(
+        "worn",
+        worn_conflict=WornConflict(slot="Ring 2", worn_name="Doom Loop", text="Rarity: Rare"),
+        lines=(QUESTION,),
+        candidate_slots=("Ring 1", "Ring 2"),
+    )
+
+
+def test_changed_worn_item_asks_instead_of_saying_wearing_this(card):
+    show(card, conflict_result())
+    assert "wearing this" not in card.verdict_label.text()
+    assert card.lines_label.text() == QUESTION
+    assert card.slot_label.toolTip() == "Ring 2"
+    assert [b.text() for b in card.equip_buttons()] == ["Replace"]
+
+
+def test_replace_button_emits_the_conflict_slot(card, qtbot):
+    show(card, conflict_result())
+    with qtbot.waitSignal(card.replace_requested) as got:
+        card.replace_button().click()
+    assert got.args == ["Ring 2"]
 
 
 def test_ring_buttons_put_the_compared_slot_first_and_emit_the_slot(card, qtbot):
@@ -260,6 +278,19 @@ def test_ring_button_calls_mark_equipped_with_that_slot(qtbot, controller, card,
     ring2.click()
     assert services.equipped == [("Ring 2", "Rarity: Rare\nRing")]
     assert tips == ["Ring 2 noted. Your next PoB2 save replaces this."]
+    assert not card.isVisible()
+
+
+def test_replace_button_confirms_with_slot_and_copied_text(qtbot, controller, card, services):
+    services.default = conflict_result()
+    tips: list[str] = []
+    controller.tip_requested.connect(tips.append)
+    controller.on_clipboard_changed("Rarity: Rare\nRing")
+    qtbot.waitUntil(card.isVisible, timeout=1500)
+    card.replace_button().click()
+    assert services.replaced == [("Ring 2", "Rarity: Rare\nRing")]
+    assert services.equipped == []
+    assert tips == ["Replaced your worn Ring 2."]
     assert not card.isVisible()
 
 

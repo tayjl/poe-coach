@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from typing import Literal
 
 from poecoach.calc.slots import ITEM_SLOT_BUILD_IDS, pob_slot
-from poecoach.core.models import WornRef
+from poecoach.core.models import WornConflict, WornRef
 from poecoach.ingest.itemtext import ParsedItem, parse_item
 from poecoach.ingest.pobitem import item_signature, mod_signature
 
@@ -71,6 +71,20 @@ def match_worn(item: str | ParsedItem, worn: dict[str, str]) -> WornMatch:
                 same = isinstance(item, str) and item_signature(worn[slot]) == mod_signature(parsed)
                 return WornMatch("exact" if same else "changed", slot, candidates)
     return WornMatch("new", None, candidates)
+
+
+def worn_conflict(text: str, worn: dict[str, str]) -> WornConflict | None:
+    """A copied rare/unique with the same name and base as a worn one but other mods: the worn
+    item was re-rolled or re-crafted, so ask before replacing it. Never for an exact copy."""
+    m = match_worn(text, worn)
+    if m.kind != "changed" or m.slot is None:
+        return None
+    ident = _identity(worn[m.slot])
+    return WornConflict(
+        slot=m.slot,
+        worn_name=ident[1] if ident else "",
+        text=f"This looks like a changed version of your worn {m.slot}. Replace?",
+    )
 
 
 def worn_ref(slot: str, raw: str) -> WornRef:

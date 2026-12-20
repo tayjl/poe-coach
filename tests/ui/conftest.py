@@ -21,6 +21,7 @@ from poecoach.core.models import (  # noqa: E402
     SnapshotRef,
     Verdict,
     VerdictKind,
+    WornConflict,
 )
 from poecoach.ui.card import VerdictCard  # noqa: E402
 
@@ -33,7 +34,7 @@ class CardResult:
     item_base: str | None = None
     rarity: str | None = None
     worn_slot: str | None = None
-    worn_updated: bool = False
+    worn_conflict: WornConflict | None = None
     candidate_slots: tuple[str, ...] = ()
     lines: tuple[str, ...] = ()
 
@@ -91,6 +92,7 @@ class FakeServices:
         self.check_delay_s = 0.0
         self.checks: list[str] = []
         self.equipped: list[tuple[str, str]] = []
+        self.replaced: list[tuple[str, str]] = []
         self.sync_result = "unchanged"
         self.saves: list[Path] = []
         self.paste_error: Exception | None = None
@@ -104,6 +106,9 @@ class FakeServices:
 
     def mark_equipped(self, slot: str, item_text: str) -> None:
         self.equipped.append((slot, item_text))
+
+    def confirm_worn_replacement(self, slot: str, item_text: str) -> None:
+        self.replaced.append((slot, item_text))
 
     def sync_my_build(self) -> str:
         return self.sync_result

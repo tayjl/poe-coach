@@ -30,7 +30,7 @@ def evaluate_item(svc: Services, text: str) -> dict[str, Any]:
         "rarity": card.rarity,
         "verdict": card.verdict.to_dict() if card.verdict else None,
         "worn_slot": card.worn_slot,
-        "worn_updated": card.worn_updated,
+        "worn_conflict": card.worn_conflict is not None,
         "lines": list(card.lines),
     }
 

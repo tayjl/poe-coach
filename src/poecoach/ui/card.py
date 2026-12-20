@@ -45,6 +45,7 @@ WORDS = {
     "skip": "▼ SKIP",
 }
 WORN_WORD = "✓ You're wearing this"
+CHANGED_WORD = "? Changed worn item"
 CHECKING = "Checking with PoB…"
 SPOKEN = {
     "guide_pick": "Guide pick",
@@ -93,6 +94,7 @@ class CardView:
     candidates: tuple[str, ...] = ()  # slots for the "I'm wearing this" buttons
     checking: bool = False  # the PoB check is still running
     gear: str | None = None  # footer: "gear 2h" or "no gear"
+    conflict_slot: str | None = None  # worn cards: a changed copy of this slot's item; ask first
 
 
 def _value(x: Any) -> str:
@@ -111,9 +113,16 @@ def view_from_result(
     if status == "not_gear":
         return CardView("not_gear")
     if status == "worn":
-        slot = getattr(result, "worn_slot", None)
-        lines = tuple(getattr(result, "lines", ()) or ())  # the backend adds the "Updated…" line
-        return CardView("worn", slot=slot, lines=lines, candidates=candidates)
+        conflict = getattr(result, "worn_conflict", None)
+        slot = conflict.slot if conflict else getattr(result, "worn_slot", None)
+        lines = tuple(getattr(result, "lines", ()) or ())  # the backend words the question
+        return CardView(
+            "worn",
+            slot=slot,
+            lines=lines,
+            candidates=() if conflict else candidates,
+            conflict_slot=conflict.slot if conflict else None,
+        )
     if status in ("verdict", "no_guide") and verdict is not None:
         lines = tuple(verdict.lines)
         if _value(verdict.kind) == "unknown" and not lines:
@@ -194,6 +203,7 @@ class VerdictCard(QWidget):
     visibility_changed = Signal(bool)
     pinned_changed = Signal(bool)
     equip_requested = Signal(str)  # a PoB slot: "I'm wearing this" was clicked
+    replace_requested = Signal(str)  # a PoB slot: "Replace" on a changed worn item was clicked
 
     def __init__(
         self,
@@ -358,17 +368,26 @@ class VerdictCard(QWidget):
             if self.chips_box.itemAt(i).widget()
         ]
 
-    def _set_actions(self, slots: tuple[str, ...]) -> None:
+    def _set_actions(self, slots: tuple[str, ...], replace_slot: str | None = None) -> None:
         while self.actions_box.count():
             item = self.actions_box.takeAt(0)
             if item.widget():
                 item.widget().deleteLater()
+        if replace_slot:
+            button = QPushButton("Replace")
+            button.setObjectName("replace")
+            button.setToolTip(f"Use this copy as your worn {replace_slot}")
+            button.clicked.connect(lambda _=False: self.replace_requested.emit(replace_slot))
+            self.actions_box.addWidget(button)
         for slot in slots:
             text = "I'm wearing this" if len(slots) == 1 else f"Wearing it in {slot}"
             button = QPushButton(text)
             button.setToolTip(f"Tell poe-coach this item is in your {slot}")
             button.clicked.connect(lambda _=False, s=slot: self.equip_requested.emit(s))
             self.actions_box.addWidget(button)
+
+    def replace_button(self) -> QPushButton | None:
+        return next((b for b in self.equip_buttons() if b.objectName() == "replace"), None)
 
     def equip_buttons(self) -> list[QPushButton]:
         return [
@@ -433,10 +452,11 @@ class VerdictCard(QWidget):
             self.stage_label.setText(" · ".join(footer))
             spoken = [SPOKEN[kind]]
         elif view.state == "worn":
-            word, reason, tone, slot, warnings = WORN_WORD, "", "neutral", view.slot, []
+            word = CHANGED_WORD if view.conflict_slot else WORN_WORD
+            reason, tone, slot, warnings = "", "neutral", view.slot, []
             self.method_label.setText("")
             self.stage_label.setText("")
-            spoken = ["You're wearing this"]
+            spoken = ["Changed worn item" if view.conflict_slot else "You're wearing this"]
         else:
             word, reason = PLAIN_STATES[view.state]
             if view.state == "parse_error" and v is not None and v.reason:
@@ -479,8 +499,9 @@ class VerdictCard(QWidget):
             self._set_chips(chips + [f"⚠ {w}" for w in warnings], "")
             self.warnings_label.setText("")
         self.warnings_label.setVisible(use_lines and bool(warnings))
-        self._set_actions(view.candidates if view.state in ("verdict", "worn") else ())
-
+        self._set_actions(
+            view.candidates if view.state in ("verdict", "worn") else (), view.conflict_slot
+        )
         dps = getattr(v, "dps_pct", None) if v is not None else None
         ehp = getattr(v, "ehp_pct", None) if v is not None else None
         self.headline.setVisible(dps is not None or ehp is not None)

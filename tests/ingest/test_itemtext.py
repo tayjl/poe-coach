@@ -1,4 +1,4 @@
-"""Item text parser tests: 30 fixtures (see tests/fixtures/items/SOURCES.md)."""
+"""Item text parser tests: 31 fixtures (see tests/fixtures/items/SOURCES.md)."""
 
 from __future__ import annotations
 
@@ -32,8 +32,8 @@ def item(name: str) -> ParsedItem:
     return result
 
 
-def test_thirty_fixtures():
-    assert len(NAMES) == 30
+def test_fixture_count():
+    assert len(NAMES) == 31
 
 
 @pytest.mark.parametrize("name", NAMES)

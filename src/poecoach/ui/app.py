@@ -193,6 +193,7 @@ class CardController(QObject):
         self._signals.checked.connect(self._on_checked)
         self._text = ""  # the item the card shows, for "I'm wearing this"
         card.equip_requested.connect(self.equip)
+        card.replace_requested.connect(self.replace_worn)
         self._loading = QTimer(self, singleShot=True, interval=LOADING_MS)
         self._loading.timeout.connect(self._show_loading)
         self._slow = QTimer(self, singleShot=True, interval=TOO_SLOW_MS)
@@ -333,6 +334,17 @@ class CardController(QObject):
         self._cache.clear()  # PoB's numbers change with the worn item
         self._card.close_card()
         self.tip_requested.emit(f"{slot} noted. Your next PoB2 save replaces this.")
+
+    def replace_worn(self, slot: str) -> None:
+        """The card's 'Replace' button: the user confirmed this copy replaces their worn `slot`."""
+        try:
+            self._services.confirm_worn_replacement(slot, self._text)
+        except ValueError as e:
+            self.tip_requested.emit(str(e))
+            return
+        self._cache.clear()  # PoB's numbers change with the worn item
+        self._card.close_card()
+        self.tip_requested.emit(f"Replaced your worn {slot}.")
 
     def _show_loading(self) -> None:
         self._card.present(CardView("loading"), anchor=self._anchor)
