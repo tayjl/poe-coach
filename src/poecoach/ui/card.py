@@ -13,6 +13,7 @@ from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
     QLabel,
+    QPushButton,
     QSizePolicy,
     QToolButton,
     QVBoxLayout,
@@ -20,11 +21,11 @@ from PySide6.QtWidgets import (
 )
 
 from poecoach.platform.win32 import VK_ESCAPE
-from poecoach.ui.theme import QSS
+from poecoach.ui.theme import BAR_COLOURS, QSS
 
 CARD_WIDTH = 300
 SLOT_MAX_SHARE = 0.4  # of the bar; longer slot names are elided (full name in the tooltip)
-CARD_MAX_HEIGHT = 240
+CARD_MAX_HEIGHT = 420  # room for a PoB-checked card's lines, chips, warnings and buttons
 ESC_HOTKEY_ID = 0x5043  # arbitrary, unique per app
 TIMEOUT_MS = 10_000
 SHORT_TIMEOUT_MS = 4_000
@@ -35,12 +36,20 @@ BAR_SPACING = 8
 FOOTER_SPACING = 6
 CHIP_MAX_WIDTH = CARD_WIDTH - 2 - 24 - 2  # card border, body margins, 2px safety
 WORDS = {
+    "guide_pick": "★ GUIDE PICK",
+    "later": "⏳ KEEP FOR LATER",
+    "unknown": "? NO VERDICT",
     "upgrade": "▲ UPGRADE",
     "sidegrade": "◆ SIDEGRADE",
     "fix_resists": "◆ FIX RESISTS",
     "skip": "▼ SKIP",
 }
+WORN_WORD = "✓ You're wearing this"
+CHECKING = "Checking with PoB…"
 SPOKEN = {
+    "guide_pick": "Guide pick",
+    "later": "Keep for later",
+    "unknown": "No verdict",
     "upgrade": "Upgrade",
     "sidegrade": "Sidegrade",
     "fix_resists": "Fix resists",
@@ -79,25 +88,38 @@ class CardView:
     state: str
     verdict: Any = None  # poecoach.core.models.Verdict, duck-typed
     no_guide: bool = False
+    lines: tuple[str, ...] = ()  # the card's text in order, composed by the backend
+    slot: str | None = None  # worn cards: the slot the copy matched
+    candidates: tuple[str, ...] = ()  # slots for the "I'm wearing this" buttons
+    checking: bool = False  # the PoB check is still running
+    gear: str | None = None  # footer: "gear 2h" or "no gear"
 
 
 def _value(x: Any) -> str:
     return str(getattr(x, "value", x))
 
 
-def view_from_result(result: Any) -> CardView | None:
+def view_from_result(
+    result: Any, *, gear: str | None = None, checking: bool = False
+) -> CardView | None:
     """Map a CardResult to a view; None means 'not an item': show no card."""
     status = _value(result.status)
     verdict = result.verdict
+    candidates = tuple(getattr(result, "candidate_slots", ()) or ())
     if status == "not_item":
         return None
     if status == "not_gear":
         return CardView("not_gear")
+    if status == "worn":
+        slot = getattr(result, "worn_slot", None)
+        lines = tuple(getattr(result, "lines", ()) or ())  # the backend adds the "Updated…" line
+        return CardView("worn", slot=slot, lines=lines, candidates=candidates)
     if status in ("verdict", "no_guide") and verdict is not None:
-        if _value(verdict.kind) == "unknown":
+        lines = tuple(verdict.lines)
+        if _value(verdict.kind) == "unknown" and not lines:
             return CardView("parse_error", verdict)  # keeps a backend reason, if any
         no_guide = status == "no_guide" or getattr(verdict, "stage_label", None) is None
-        return CardView("verdict", verdict, no_guide)
+        return CardView("verdict", verdict, no_guide, lines, None, candidates, checking, gear)
     return CardView("parse_error")
 
 
@@ -171,6 +193,7 @@ class VerdictCard(QWidget):
 
     visibility_changed = Signal(bool)
     pinned_changed = Signal(bool)
+    equip_requested = Signal(str)  # a PoB slot: "I'm wearing this" was clicked
 
     def __init__(
         self,
@@ -252,6 +275,14 @@ class VerdictCard(QWidget):
         self.reason_label = QLabel(body)
         self.reason_label.setObjectName("reason")
         self.reason_label.setWordWrap(True)
+        self.lines_label = QLabel(body)
+        self.lines_label.setProperty("role", "lg")
+        self.lines_label.setWordWrap(True)
+        self.warnings_label = QLabel(body)
+        self.warnings_label.setProperty("role", "help")
+        self.warnings_label.setWordWrap(True)
+        self.actions_box = QVBoxLayout()
+        self.actions_box.setSpacing(4)
         self.info_label = QLabel(NO_GUIDE_INFO, body)
         self.info_label.setObjectName("info")
         self.info_label.setWordWrap(True)
@@ -259,9 +290,11 @@ class VerdictCard(QWidget):
         self.chips_box.setSpacing(4)
         self.worth = QWidget(body)
         self.worth.setObjectName("worth")
-        for w in (self.headline, self.reason_label, self.info_label):
+        for w in (self.headline, self.lines_label, self.reason_label, self.info_label):
             body_l.addWidget(w)
         body_l.addLayout(self.chips_box)
+        body_l.addWidget(self.warnings_label)
+        body_l.addLayout(self.actions_box)
         body_l.addWidget(self.worth)
         root.addWidget(body)
 
@@ -298,17 +331,17 @@ class VerdictCard(QWidget):
 
     # -- content ------------------------------------------------------------------------------
 
-    def _set_chips(self, warnings: list[str]) -> None:
+    def _set_chips(self, texts: list[str], glyph: str = "⚠ ") -> None:
         while self.chips_box.count():
             item = self.chips_box.takeAt(0)
             if item.widget():
                 item.widget().deleteLater()
-        for text in warnings[:MAX_CHIPS]:
+        for text in texts[:MAX_CHIPS]:
             chip = QLabel(self)
             chip.setProperty("role", "chip")
             chip.ensurePolished()
             fm = QFontMetrics(chip.font())
-            full = f"⚠ {text}"
+            full = f"{glyph}{text}"
             width = CARD_WIDTH - 24 - 24
             chip.setText(fm.elidedText(full, Qt.TextElideMode.ElideRight, width))
             # Padding, border and fallback-font glyphs make the real hint wider than the metrics.
@@ -323,6 +356,25 @@ class VerdictCard(QWidget):
             self.chips_box.itemAt(i).widget()
             for i in range(self.chips_box.count())
             if self.chips_box.itemAt(i).widget()
+        ]
+
+    def _set_actions(self, slots: tuple[str, ...]) -> None:
+        while self.actions_box.count():
+            item = self.actions_box.takeAt(0)
+            if item.widget():
+                item.widget().deleteLater()
+        for slot in slots:
+            text = "I'm wearing this" if len(slots) == 1 else f"Wearing it in {slot}"
+            button = QPushButton(text)
+            button.setToolTip(f"Tell poe-coach this item is in your {slot}")
+            button.clicked.connect(lambda _=False, s=slot: self.equip_requested.emit(s))
+            self.actions_box.addWidget(button)
+
+    def equip_buttons(self) -> list[QPushButton]:
+        return [
+            self.actions_box.itemAt(i).widget()
+            for i in range(self.actions_box.count())
+            if self.actions_box.itemAt(i).widget()
         ]
 
     def _set_reason(self, text: str) -> None:
@@ -357,17 +409,34 @@ class VerdictCard(QWidget):
         self.view = view
         v = view.verdict
         spoken: list[str]
+        chips: list[str] = []
         if view.state == "verdict":
             kind = _value(v.kind)
-            word, tone = WORDS[kind], kind
-            reason = v.reason or FALLBACK_REASONS[kind]
+            word, tone = WORDS[kind], kind if kind in BAR_COLOURS else "neutral"
+            reason = v.reason or FALLBACK_REASONS.get(kind, "")
             slot = v.slot
             warnings = list(v.warnings)
+            chips = list(v.chips)
             stage = v.stage_label if not view.no_guide else None
-            self.method_label.setText("PoB-checked" if _value(v.method) == "pob" else "Rough")
-            self.method_label.setToolTip(ROUGH_TIP if _value(v.method) != "pob" else "")
-            self.stage_label.setText(f"· {stage or 'No guide'}")
+            checked = _value(v.method) == "pob"
+            if view.checking:
+                method = CHECKING
+            else:
+                method = "PoB-checked" if checked else "Rough"
+            self.method_label.setText(method)
+            self.method_label.setToolTip(ROUGH_TIP if method == "Rough" else "")
+            footer = [f"· {stage or 'No guide'}"]
+            if view.gear:
+                footer.append(view.gear)
+            if kind == "guide_pick":
+                footer.append("Guide pick")
+            self.stage_label.setText(" · ".join(footer))
             spoken = [SPOKEN[kind]]
+        elif view.state == "worn":
+            word, reason, tone, slot, warnings = WORN_WORD, "", "neutral", view.slot, []
+            self.method_label.setText("")
+            self.stage_label.setText("")
+            spoken = ["You're wearing this"]
         else:
             word, reason = PLAIN_STATES[view.state]
             if view.state == "parse_error" and v is not None and v.reason:
@@ -396,9 +465,21 @@ class VerdictCard(QWidget):
         self.slot_label.setToolTip(slot or "")
         self.slot_label.setVisible(bool(slot))
         self._set_stage(self.stage_label.text() if has_footer_meta else "")
+        # Cards from the verdict engine carry their own lines; older ones fall back to the reason.
+        use_lines = bool(view.lines)
+        self.lines_label.setText("\n".join(view.lines))
+        self.lines_label.setVisible(use_lines)
+        self.reason_label.setVisible(not use_lines)
         self._set_reason(reason)
         self.info_label.setVisible(view.state == "verdict" and view.no_guide)
-        self._set_chips(warnings)
+        if use_lines:
+            self._set_chips(chips, "")
+            self.warnings_label.setText("\n".join(f"⚠ {w}" for w in warnings))
+        else:
+            self._set_chips(chips + [f"⚠ {w}" for w in warnings], "")
+            self.warnings_label.setText("")
+        self.warnings_label.setVisible(use_lines and bool(warnings))
+        self._set_actions(view.candidates if view.state in ("verdict", "worn") else ())
 
         dps = getattr(v, "dps_pct", None) if v is not None else None
         ehp = getattr(v, "ehp_pct", None) if v is not None else None
@@ -410,16 +491,19 @@ class VerdictCard(QWidget):
         self.worth.setVisible(False)
         self.method_label.setVisible(has_footer_meta)
         self.stage_label.setVisible(has_footer_meta)
-        self.pin_button.setVisible(view.state in ("verdict", "parse_error"))
+        self.pin_button.setVisible(view.state in ("verdict", "parse_error", "worn"))
         self._timeout = SHORT_TIMEOUT_MS if view.state in ("not_gear", "no_item") else TIMEOUT_MS
 
         if slot:
             spoken.append(slot)
-        spoken.append(reason)
-        spoken += [f"Warning: {w}" for w in warnings[:MAX_CHIPS]]
+        spoken += list(view.lines) if use_lines else [reason]
+        spoken += chips[:MAX_CHIPS]
+        spoken += [f"Warning: {w}" for w in (warnings if use_lines else warnings[:MAX_CHIPS])]
         if has_footer_meta:
             stage_text = stage if view.state == "verdict" and stage else "no guide"
-            check = "Rough check" if self.method_label.text() == "Rough" else "PoB-checked"
+            check = {"Rough": "Rough check", CHECKING: "Checking with PoB"}.get(
+                self.method_label.text(), "PoB-checked"
+            )
             spoken.append(f"{check}, {stage_text}")
         self.setAccessibleDescription(". ".join(s.rstrip(".") for s in spoken if s) + ".")
 

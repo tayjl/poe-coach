@@ -5,7 +5,7 @@ from conftest import CardResult, ok
 from PySide6.QtCore import QElapsedTimer, QThreadPool
 from PySide6.QtWidgets import QApplication
 
-from poecoach.core.models import LiveState
+from poecoach.core.models import LiveState, Method
 from poecoach.platform import win32 as real_win32
 from poecoach.ui.app import (
     CARD_HOTKEY_ID,
@@ -114,6 +114,7 @@ def test_exception_in_evaluation_shows_cant_read(qtbot, controller, card, servic
 def test_same_item_again_uses_cache_and_double_signal_is_ignored(
     qtbot, controller, card, services, clock
 ):
+    services.default = ok(method=Method.POB)  # only PoB-checked cards are cached
     controller.on_clipboard_changed("A")
     wait_visible(qtbot, card)
     clock.now += 100
@@ -343,6 +344,7 @@ def test_clipboard_text_read_when_poe_foreground(qtbot, controller, card):
 
 
 def test_cache_not_reused_after_level_change(qtbot, controller, card, services):
+    services.default = ok(method=Method.POB)
     text = "Rarity: Rare\nItem"
     controller.on_clipboard_changed(text)
     qtbot.waitUntil(lambda: len(services.evaluated) == 1, timeout=1000)
@@ -390,6 +392,7 @@ def test_quit_closes_hotkeys_before_services(qtbot, services, win32, hotkeys, mo
 
 
 def test_cache_not_reused_after_guides_signature_change(qtbot, controller, card, services):
+    services.default = ok(method=Method.POB)
     text = "Rarity: Rare\nItem"
     services.settings["guides.signature"] = "a"
     controller.on_clipboard_changed(text)

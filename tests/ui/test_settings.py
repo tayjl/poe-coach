@@ -164,13 +164,14 @@ def test_hint_and_accessible_name(panel):
 def test_later_sections_say_so(panel):
     from PySide6.QtWidgets import QLabel
 
-    assert [panel.sections.item(i).text() for i in range(4)] == [
+    assert [panel.sections.item(i).text() for i in range(5)] == [
         "Card trigger",
         "Engine",
+        "My build",
         "Prices",
         "AI",
     ]
-    for row in (2, 3):
+    for row in (3, 4):
         panel.sections.setCurrentRow(row)
         labels = [lab.text() for lab in panel.pages.currentWidget().findChildren(QLabel)]
         assert labels == ["These settings come in a later version."]

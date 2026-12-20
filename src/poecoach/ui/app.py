@@ -100,16 +100,44 @@ def chord_to_win32(text: str) -> tuple[int, int] | None:
 
 class _Signals(QObject):
     done = Signal(int, str, object)
+    checked = Signal(int, str, object, object)  # seq, key, the fast card, the PoB-checked card
+
+
+def needs_check(result: Any) -> bool:
+    """Only a Rough verdict card gets the second, PoB-checked pass."""
+    verdict = getattr(result, "verdict", None)
+    return (
+        result is not None
+        and str(getattr(result.status, "value", result.status)) == "verdict"
+        and verdict is not None
+        and str(getattr(verdict.method, "value", verdict.method)) == "rough"
+    )
+
+
+def _age(seconds: float) -> str:
+    minutes = max(1, int(seconds // 60))
+    if minutes < 60:
+        return f"{minutes}m"
+    return f"{minutes // 60}h" if minutes < 24 * 60 else f"{minutes // (24 * 60)}d"
 
 
 class _Job(QRunnable):
-    def __init__(self, services: Any, text: str, seq: int, key: str, signals: _Signals) -> None:
+    def __init__(
+        self,
+        services: Any,
+        text: str,
+        seq: int,
+        key: str,
+        signals: _Signals,
+        is_current: Callable[[], bool] = lambda: True,
+    ) -> None:
         super().__init__()
         self._services = services
         self._text = text
         self._seq = seq
         self._key = key
         self._signals = signals
+        self._is_current = is_current
 
     def run(self) -> None:
         try:
@@ -118,6 +146,14 @@ class _Job(QRunnable):
             log.exception("evaluating copied item failed")
             result = None
         self._signals.done.emit(self._seq, self._key, result)
+        if not needs_check(result) or not self._is_current():
+            return
+        try:  # blocking: loads the build into PoB on the first call
+            checked = self._services.check_item(self._text, result)
+        except Exception:  # shutdown races; the fast card stays
+            log.exception("PoB check failed")
+            checked = result
+        self._signals.checked.emit(self._seq, self._key, result, checked)
 
 
 class CardController(QObject):
@@ -154,6 +190,9 @@ class CardController(QObject):
         self._cache: OrderedDict[str, Any] = OrderedDict()
         self._signals = _Signals()
         self._signals.done.connect(self._on_done)
+        self._signals.checked.connect(self._on_checked)
+        self._text = ""  # the item the card shows, for "I'm wearing this"
+        card.equip_requested.connect(self.equip)
         self._loading = QTimer(self, singleShot=True, interval=LOADING_MS)
         self._loading.timeout.connect(self._show_loading)
         self._slow = QTimer(self, singleShot=True, interval=TOO_SLOW_MS)
@@ -193,7 +232,7 @@ class CardController(QObject):
     def show_last(self) -> None:
         """Tray → Show last card: active mode, so keyboard users can reach Pin and Close."""
         result = self._services.last_card()
-        view = view_from_result(result) if result is not None else None
+        view = view_from_result(result, gear=self._gear_text()) if result is not None else None
         if view:
             self._card.present(view, active=True, anchor=self._cursor_pos())
 
@@ -222,39 +261,78 @@ class CardController(QObject):
         self._loading.stop()
         self._slow.stop()
 
+    def _gear_text(self) -> str:
+        live = self._services.live_state()
+        if live.gear is None:
+            return "no gear"
+        age = live.snapshot_age_s
+        return f"gear {_age(age)}" if age is not None else "gear synced"
+
     def _evaluate(self, text: str, key: str) -> None:
         self._cancel_pending()
+        self._text = text
         self._anchor = self._cursor_pos()
         live = self._services.live_state()  # a new level/stage/character changes the verdict
         # a rewritten guide may reuse stage ids; its signature stops stale verdicts being served
         signature = self._services.get_setting("guides.signature", "")
-        key = f"{signature}|{live.character}|{live.level}|{live.stage_id}|{key}"
+        gear = live.gear.taken_at if live.gear else None  # a new sync changes PoB's numbers
+        key = f"{signature}|{live.character}|{live.level}|{live.stage_id}|{gear}|{key}"
         if key in self._cache:
             self._cache.move_to_end(key)
             self._deliver(self._cache[key])
             return
         self._loading.start()
         self._slow.start()
-        self._pool.start(_Job(self._services, text, self._seq, key, self._signals))
+        seq = self._seq
+        self._pool.start(
+            _Job(self._services, text, seq, key, self._signals, lambda: seq == self._seq)
+        )
 
     def _on_done(self, seq: int, key: str, result: Any) -> None:
         if seq != self._seq:
             return  # a newer copy superseded this one
         self._loading.stop()
         self._slow.stop()
-        if result is not None:
-            self._cache[key] = result
-            while len(self._cache) > CACHE_SIZE:
-                self._cache.popitem(last=False)
-        self._deliver(result)
+        if result is not None and not needs_check(result):
+            self._remember(key, result)
+        self._deliver(result, checking=needs_check(result))
 
-    def _deliver(self, result: Any) -> None:
-        view = view_from_result(result) if result is not None else CardView("parse_error")
+    def _on_checked(self, seq: int, key: str, fast: Any, checked: Any) -> None:
+        if seq != self._seq:
+            return  # a newer copy superseded this one
+        verdict = getattr(checked, "verdict", None)
+        method = getattr(verdict, "method", None)
+        if str(getattr(method, "value", method)) == "pob":  # a Rough fallback is re-checked
+            self._remember(key, checked)
+        self._deliver(checked)
+
+    def _remember(self, key: str, result: Any) -> None:
+        self._cache[key] = result
+        while len(self._cache) > CACHE_SIZE:
+            self._cache.popitem(last=False)
+
+    def _deliver(self, result: Any, checking: bool = False) -> None:
+        view = (
+            view_from_result(result, gear=self._gear_text(), checking=checking)
+            if result is not None
+            else CardView("parse_error")
+        )
         if view is None:  # not an item: no card (and drop a "checking" card if one is up)
             self._card.close_card()
             return
         self._card.present(view, anchor=self._anchor)
         self.has_last_card.emit(True)
+
+    def equip(self, slot: str) -> None:
+        """The card's 'I'm wearing this' button: record the item in `slot`."""
+        try:
+            self._services.mark_equipped(slot, self._text)
+        except ValueError as e:  # no build loaded, unknown slot
+            self.tip_requested.emit(str(e))
+            return
+        self._cache.clear()  # PoB's numbers change with the worn item
+        self._card.close_card()
+        self.tip_requested.emit(f"{slot} noted. Your next PoB2 save replaces this.")
 
     def _show_loading(self) -> None:
         self._card.present(CardView("loading"), anchor=self._anchor)

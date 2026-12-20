@@ -30,6 +30,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from poecoach.ui.my_build import MyBuildPage, describe_build
 from poecoach.ui.theme import QSS
 
 HOTKEY_ROW_HEIGHT = 28
@@ -132,6 +133,9 @@ class NowPanel(QWidget):
         outer = QVBoxLayout(self)
         outer.setContentsMargins(24, 24, 24, 24)
         outer.setSpacing(12)
+        self.build = _label("", "secondary", wrap=True)  # shown in every state
+        self.build.setAccessibleName("Current build")
+        outer.addWidget(self.build)
         self.stack = QStackedWidget()
 
         form_page = QWidget()
@@ -184,6 +188,7 @@ class NowPanel(QWidget):
 
     def update_state(self, live: Any, log_found: bool = True) -> None:
         """Re-render from a LiveState. Never touches focus."""
+        self.build.setText(describe_build(getattr(live, "gear", None)))
         if not log_found:
             self.empty_title.setText("Can't find the game log")
             self.empty_body.setText(
@@ -225,7 +230,7 @@ class SettingsPanel(QWidget):
     settings_changed = Signal()
     engine_changed = Signal(object)  # the facade's EngineStatus after any refresh
 
-    SECTIONS = ("Card trigger", "Engine", "Prices", "AI")
+    SECTIONS = ("Card trigger", "Engine", "My build", "Prices", "AI")
 
     def __init__(
         self,
@@ -246,7 +251,9 @@ class SettingsPanel(QWidget):
         self.pages = QStackedWidget()
         self.pages.addWidget(self._build_card_trigger())
         self.pages.addWidget(self._build_engine())
-        for _ in self.SECTIONS[2:]:
+        self.my_build = MyBuildPage(services)
+        self.pages.addWidget(self.my_build)
+        for _ in self.SECTIONS[3:]:
             page = QWidget()
             QVBoxLayout(page).addWidget(_label(LATER, "secondary"), 0, Qt.AlignmentFlag.AlignTop)
             self.pages.addWidget(page)
@@ -683,6 +690,7 @@ class MainWindow(QMainWindow):
 
     def refresh(self, live: Any, log_found: bool = True) -> None:
         self.now.update_state(live, log_found)
+        self.settings.my_build.refresh(live)
         self.now.set_engine(self._services.engine_status())  # no network; picks up broken/rollback
 
     def closeEvent(self, event: QCloseEvent) -> None:

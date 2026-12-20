@@ -147,3 +147,17 @@ def test_arrow_keys_move_between_tabs(window, qtbot):
     assert window.tabs.currentIndex() == 1
     qtbot.keyClick(window.tabs.tabBar(), Qt.Key.Key_Left)
     assert window.tabs.currentIndex() == 0
+
+
+def test_now_tab_shows_the_current_build_and_follows_changes(window):
+    from poecoach.core.models import SnapshotRef
+
+    window.refresh(full_state())  # a build is not required
+    assert window.now.build.text() == "No build yet. Sync a PoB2 save or paste a PoB code."
+    ref = SnapshotRef(source="code", name="Pasted code", level_at=45)
+    window.refresh(full_state(gear=ref))
+    assert window.now.build.text() == "Pasted code · Level 45 · from a pasted PoB code"
+    window.refresh(LiveState(gear=ref))  # also while no character is seen yet
+    assert window.now.build.text() == "Pasted code · Level 45 · from a pasted PoB code"
+    window.refresh(full_state(gear=SnapshotRef(source="save", name="Witch", level_at=46)))
+    assert window.now.build.text() == "Witch · Level 46 · from a PoB2 save"

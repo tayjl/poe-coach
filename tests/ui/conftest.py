@@ -6,6 +6,7 @@ import os
 import threading
 import time
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -17,6 +18,7 @@ from poecoach.core.models import (  # noqa: E402
     EngineState,
     LiveState,
     Method,
+    SnapshotRef,
     Verdict,
     VerdictKind,
 )
@@ -30,6 +32,10 @@ class CardResult:
     item_name: str | None = None
     item_base: str | None = None
     rarity: str | None = None
+    worn_slot: str | None = None
+    worn_updated: bool = False
+    candidate_slots: tuple[str, ...] = ()
+    lines: tuple[str, ...] = ()
 
 
 def verdict(kind: str = "upgrade", **kw: Any) -> Verdict:
@@ -81,6 +87,40 @@ class FakeServices:
         self.last: CardResult | None = None
         self.closed = False
         self.log_found = True
+        self.checked: dict[int, CardResult] = {}  # id(fast card) -> the PoB-checked card
+        self.check_delay_s = 0.0
+        self.checks: list[str] = []
+        self.equipped: list[tuple[str, str]] = []
+        self.sync_result = "unchanged"
+        self.saves: list[Path] = []
+        self.paste_error: Exception | None = None
+        self.pasted: list[tuple[str, str]] = []
+
+    def check_item(self, text: str, result: CardResult) -> CardResult:
+        self.checks.append(text)
+        if self.check_delay_s:
+            time.sleep(self.check_delay_s)
+        return self.checked.get(id(result), result)
+
+    def mark_equipped(self, slot: str, item_text: str) -> None:
+        self.equipped.append((slot, item_text))
+
+    def sync_my_build(self) -> str:
+        return self.sync_result
+
+    def list_my_build_saves(self) -> list[Path]:
+        return self.saves
+
+    folder: Path | None = None
+
+    def my_build_folder(self) -> Path | None:
+        return self.folder
+
+    def paste_pob_code(self, text: str, role: str = "mine") -> SnapshotRef:
+        if self.paste_error:
+            raise self.paste_error
+        self.pasted.append((role, text))
+        return SnapshotRef(source="code", name="Pasted", level_at=40)
 
     def tick(self) -> bool:
         changed, self.changed = self.changed, False

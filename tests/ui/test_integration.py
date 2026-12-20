@@ -61,5 +61,5 @@ def test_real_services_drive_window_and_card(qtbot, real_services):
     assert shown == reason or (shown.endswith("…") and app.card.reason_label.toolTip() == reason)
     assert shown.startswith("Matches +60 to maximum Life")
     stage = app.card.stage_label
-    assert (stage.toolTip() or stage.text()) == "· ACT 1"
+    assert (stage.toolTip() or stage.text()).startswith("· ACT 1")
     app.card.close_card()

@@ -23,6 +23,8 @@ SIZE_CHIP = 13
 
 # verdict state -> (bar colour, glyph + word)
 BAR_COLOURS = {
+    "guide_pick": GOOD,
+    "later": WARN,
     "upgrade": GOOD,
     "sidegrade": WARN,
     "fix_resists": WARN,
@@ -68,8 +70,9 @@ QToolTip {{ background: {RAISED}; color: {TEXT}; border: 1px solid {BORDER}; }}
 QFrame#card {{ background: {BG}; border: 1px solid {BORDER}; border-radius: 6px; }}
 QFrame#bar {{ border: none; border-top-left-radius: 5px; border-top-right-radius: 5px; }}
 QFrame#bar QLabel {{ color: {ON_VERDICT}; background: transparent; }}
-QFrame#bar[tone="upgrade"] {{ background: {GOOD}; }}
-QFrame#bar[tone="sidegrade"], QFrame#bar[tone="fix_resists"] {{ background: {WARN}; }}
+QFrame#bar[tone="upgrade"], QFrame#bar[tone="guide_pick"] {{ background: {GOOD}; }}
+QFrame#bar[tone="sidegrade"], QFrame#bar[tone="fix_resists"], QFrame#bar[tone="later"] {{
+    background: {WARN}; }}
 QFrame#bar[tone="skip"] {{ background: {BAD}; }}
 QFrame#bar[tone="neutral"] {{ background: {NEUTRAL}; }}
 QLabel#verdict {{ font-size: {SIZE_VERDICT}px; font-weight: bold; }}
