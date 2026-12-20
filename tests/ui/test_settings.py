@@ -222,6 +222,6 @@ def test_hotkey_field_border_paints_when_focused_and_invalid(panel):
     go_hotkey_mode(panel)
     inner = panel.key_edit.findChild(QLineEdit)
     QApplication.sendEvent(inner, QFocusEvent(QEvent.Type.FocusIn))
-    assert "#7FB4FF" in _border_colours(panel)
+    assert "#FFD780" in _border_colours(panel)
     type_key(panel, "Ctrl+D")
-    assert "#FF8A80" in _border_colours(panel)
+    assert "#FF8F82" in _border_colours(panel)

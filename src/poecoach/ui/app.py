@@ -27,7 +27,7 @@ from PySide6.QtWidgets import QApplication
 from poecoach.platform import win32 as real_win32
 from poecoach.ui.card import CardView, VerdictCard, view_from_result
 from poecoach.ui.main_window import MainWindow
-from poecoach.ui.theme import QSS
+from poecoach.ui.theme import QSS, load_fonts
 from poecoach.ui.tray import STILL_RUNNING, Tray
 
 log = logging.getLogger(__name__)
@@ -466,6 +466,7 @@ class PoeCoachApp(QObject):
     def quit(self) -> None:
         self.timer.stop()
         self.card.close_card()
+        self.window.save_geometry()
         self.window.settings.shutdown()  # cancel a running engine download first
         QThreadPool.globalInstance().waitForDone(3000)  # bounded, never blocks quit forever
         self.hotkeys.close()
@@ -479,6 +480,8 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     app = QApplication(list(argv) if argv is not None else sys.argv)
     app.setQuitOnLastWindowClosed(False)
+    for name in load_fonts():
+        log.warning("bundled font failed to load: %s (falling back to Georgia/Segoe UI)", name)
     app.setStyleSheet(QSS)
     shell = PoeCoachApp(Services())
     if isinstance(shell.hotkeys, QAbstractNativeEventFilter):

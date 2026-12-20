@@ -261,3 +261,11 @@ def card(qtbot, services, hotkeys, clock, cursor) -> VerdictCard:
 
 def engine(status: str = "ready", version: str | None = "0.9") -> EngineState:
     return EngineState(version=version, status=status)
+
+
+@pytest.fixture(autouse=True)
+def _bundled_fonts(qapp):
+    """Load the bundled fonts so layout tests measure the faces the app really uses."""
+    from poecoach.ui.theme import load_fonts
+
+    assert load_fonts() == []

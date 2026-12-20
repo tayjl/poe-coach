@@ -1,4 +1,4 @@
-"""Main window: Now panel, placeholder tabs and Settings → Card trigger (Phase 1 UI spec §3)."""
+"""Main window: Character shell, placeholder tabs and Settings (Phase 1 UI spec §3)."""
 
 from __future__ import annotations
 
@@ -7,7 +7,7 @@ import threading
 from collections.abc import Callable
 from typing import Any
 
-from PySide6.QtCore import QObject, QRunnable, Qt, QThreadPool, Signal
+from PySide6.QtCore import QByteArray, QObject, QRunnable, Qt, QThreadPool, Signal
 from PySide6.QtGui import QCloseEvent, QKeySequence
 from PySide6.QtWidgets import (
     QCheckBox,
@@ -31,6 +31,7 @@ from PySide6.QtWidgets import (
 )
 
 from poecoach.ui.my_build import MyBuildPage, describe_build
+from poecoach.ui.ornament import OrnamentTabBar
 from poecoach.ui.theme import QSS
 
 HOTKEY_ROW_HEIGHT = 28
@@ -38,11 +39,12 @@ HOTKEY_ROW_HEIGHT = 28
 NOT_SEEN = "Not seen yet"
 LATER = "These settings come in a later version."
 PLACEHOLDERS = {
+    "Tree": "Your passive tree will show here in a later version.",
     "Guide": "Your guide's next steps will show here in a later version.",
     "Items": "Items you copy will show here in a later version.",
-    "Prices": "Prices will show here in a later version.",
-    "Ask": "Ask about your build here in a later version. AI is optional.",
 }
+DEFAULT_SIZE = (1180, 760)
+MIN_SIZE = (960, 640)
 NO_KEY = "Record a hotkey. Until then the card shows when you copy an item."
 ENGINE_OFF = "◆ Exact numbers are off. Go to Settings → Engine to download."
 ENGINE_NOTE = (
@@ -664,18 +666,27 @@ class MainWindow(QMainWindow):
         super().__init__()
         self._services = services
         self.setWindowTitle("poe-coach")
-        self.resize(880, 600)
-        self.setMinimumSize(720, 480)
+        self.setMinimumSize(*MIN_SIZE)
+        self.resize(*DEFAULT_SIZE)
+        saved = services.get_setting("ui.main_geometry")
+        if isinstance(saved, str):  # a bad value just leaves the default size
+            self.restoreGeometry(QByteArray.fromBase64(saved.encode("ascii", "ignore")))
         self.setStyleSheet(QSS)
         self.tabs = QTabWidget()
+        self.tabs.setTabBar(OrnamentTabBar())
+        # `now` is the Character tab's content until step 3.2 builds the real view.
         self.now = NowPanel()
         self.settings = SettingsPanel(services, reload_settings, try_hotkey)
-        self.tabs.addTab(self.now, "Now")
+        self.tabs.addTab(self.now, "Character")
         for name, text in PLACEHOLDERS.items():
             page = QWidget()
-            QVBoxLayout(page).addWidget(_label(text, "muted"), 0, Qt.AlignmentFlag.AlignCenter)
+            label = _label(text, "muted")
+            label.setAccessibleName(f"{name} (coming soon)")
+            QVBoxLayout(page).addWidget(label, 0, Qt.AlignmentFlag.AlignCenter)
             self.tabs.addTab(page, name)
         self.tabs.addTab(self.settings, "Settings")
+        for i in range(self.tabs.count()):
+            self.tabs.tabBar().setAccessibleTabName(i, self.tabs.tabText(i))
         self.setCentralWidget(self.tabs)
         self.now.open_engine_settings.connect(lambda: self.show_settings("Engine"))
         self.settings.engine_changed.connect(self.now.set_engine)
@@ -693,8 +704,13 @@ class MainWindow(QMainWindow):
         self.settings.my_build.refresh(live)
         self.now.set_engine(self._services.engine_status())  # no network; picks up broken/rollback
 
+    def save_geometry(self) -> None:
+        data = bytes(self.saveGeometry().toBase64().data()).decode("ascii")
+        self._services.set_setting("ui.main_geometry", data)
+
     def closeEvent(self, event: QCloseEvent) -> None:
         event.ignore()
+        self.save_geometry()
         self.hide()
         if not self._services.get_setting("ui.tray_hint_shown", False):
             self._services.set_setting("ui.tray_hint_shown", True)

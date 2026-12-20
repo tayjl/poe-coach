@@ -38,5 +38,13 @@ Third-party software and data
   see tests/fixtures/items/SOURCES.md) are adapted from its parser tests, and the item
   parser (src/poecoach/ingest/itemtext.py) draws on its parsing ideas.
 
+- Alegreya SC (Medium, Bold) and Source Sans 3 (Regular, Semibold, Bold), SIL Open Font
+  License 1.1, bundled in src/poecoach/ui/fonts/ with their licence texts
+  (OFL-AlegreyaSC.txt, OFL-SourceSans3.txt). Unmodified.
+  Alegreya SC: Copyright 2011 The Alegreya Project Authors (Juan Pablo del Peral, Huerta
+  Tipografica), https://github.com/google/fonts/tree/main/ofl/alegreyasc
+  Source Sans 3: Copyright 2010-2024 Adobe, with Reserved Font Name 'Source',
+  https://github.com/adobe-fonts/source-sans (release 3.052R, TTF folder)
+
 poe-coach is not affiliated with or endorsed by Grinding Gear Games.
 Path of Exile is a trademark of Grinding Gear Games.

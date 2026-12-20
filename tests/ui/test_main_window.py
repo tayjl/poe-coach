@@ -33,10 +33,10 @@ def full_state(**kw):
 
 def test_window_basics(window):
     assert window.windowTitle() == "poe-coach"
-    assert (window.width(), window.height()) == (880, 600)
-    assert (window.minimumWidth(), window.minimumHeight()) == (720, 480)
+    assert (window.width(), window.height()) == (1180, 760)
+    assert (window.minimumWidth(), window.minimumHeight()) == (960, 640)
     names = [window.tabs.tabText(i) for i in range(window.tabs.count())]
-    assert names == ["Now", "Guide", "Items", "Prices", "Ask", "Settings"]
+    assert names == ["Character", "Tree", "Guide", "Items", "Settings"]
 
 
 def test_placeholder_tabs_text(window):
@@ -161,3 +161,41 @@ def test_now_tab_shows_the_current_build_and_follows_changes(window):
     assert window.now.build.text() == "Pasted code · Level 45 · from a pasted PoB code"
     window.refresh(full_state(gear=SnapshotRef(source="save", name="Witch", level_at=46)))
     assert window.now.build.text() == "Witch · Level 46 · from a PoB2 save"
+
+
+def test_prices_and_ask_tabs_are_gone_and_tree_is_a_placeholder(window):
+    names = [window.tabs.tabText(i) for i in range(window.tabs.count())]
+    assert "Prices" not in names and "Ask" not in names
+    tree = window.tabs.widget(names.index("Tree"))
+    assert [lab.text() for lab in tree.findChildren(QLabel)] == [
+        "Your passive tree will show here in a later version."
+    ]
+
+
+def test_geometry_is_saved_on_close_and_restored(qtbot, services):
+    first = MainWindow(services)
+    qtbot.addWidget(first)
+    first.show()
+    first.resize(1000, 700)
+    first.close()
+    saved = services.settings["ui.main_geometry"]
+    assert isinstance(saved, str) and saved
+    second = MainWindow(services)
+    qtbot.addWidget(second)
+    assert second.height() == 700  # restored, not the 760 default
+
+
+def test_bad_saved_geometry_keeps_the_default_size(qtbot, services):
+    services.settings["ui.main_geometry"] = "not base64 geometry"
+    w = MainWindow(services)
+    qtbot.addWidget(w)
+    assert (w.width(), w.height()) == (1180, 760)
+
+
+def test_tabs_and_tree_placeholder_have_accessible_names(window):
+    bar = window.tabs.tabBar()
+    names = [bar.accessibleTabName(i) for i in range(window.tabs.count())]
+    assert names == [window.tabs.tabText(i) for i in range(window.tabs.count())]
+    assert "Tree" in names
+    tree_label = window.tabs.widget(names.index("Tree")).findChild(QLabel)
+    assert tree_label.accessibleName().startswith("Tree")
