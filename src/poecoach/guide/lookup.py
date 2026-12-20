@@ -11,7 +11,7 @@ from poecoach.ingest.buildfile import Slot
 _DIGITS = re.compile(r"\d+$")
 
 
-def _kind(slot_id: str) -> str:
+def slot_kind(slot_id: str) -> str:
     # Ring1/Ring2 and Weapon1/Weapon2 are interchangeable: compare without the number.
     return _DIGITS.sub("", slot_id).lower()
 
@@ -20,7 +20,7 @@ def _matches(slot: Slot, kind: str, name: str) -> bool:
     return (
         slot.unique_name is not None
         and slot.unique_name.casefold() == name
-        and _kind(slot.slot) == kind
+        and slot_kind(slot.slot) == kind
     )
 
 
@@ -31,7 +31,7 @@ def guide_status(
 
     `level` None skips the interval check (every listing in the stage counts as now).
     """
-    kind, name = _kind(slot_prefix), unique_name.casefold()
+    kind, name = slot_kind(slot_prefix), unique_name.casefold()
     if stage is None:
         return GuideRef("not_listed", slot_prefix, unique_name)
 

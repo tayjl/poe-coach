@@ -18,6 +18,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from enum import StrEnum
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
@@ -25,18 +26,25 @@ from poecoach.calc.compare import SlotDelta, best, candidate_slots, compare
 from poecoach.calc.compose import ComposeError, compose_xml, quest_inputs_by_key
 from poecoach.calc.engine import EngineClient, EngineError
 from poecoach.calc.heuristic import is_gear
-from poecoach.calc.slots import ITEM_SLOT_BUILD_IDS, POB_GEAR_SLOTS, pob_slot
+from poecoach.calc.slots import ITEM_SLOT_BUILD_IDS, POB_GEAR_SLOTS, POB_TO_BUILD, pob_slot
 from poecoach.core.models import (
     BuildStats,
     CaptureResult,
     CaptureSlot,
     CardHistoryRow,
+    DigestLine,
     EngineState,
     GuideRef,
+    GuideSkill,
+    GuideTarget,
+    GuideView,
     LiveState,
     Method,
+    OverlayDigest,
     QuestRow,
+    SlotView,
     SnapshotRef,
+    StageView,
     StatDelta,
     UniqueFacts,
     Verdict,
@@ -51,11 +59,12 @@ from poecoach.engine.manager import (
     LegacyTreeError,
 )
 from poecoach.guide import quests as quests_mod
-from poecoach.guide.lookup import guide_status
+from poecoach.guide.lines import check_priorities, gem_name, look_for, top_priorities
+from poecoach.guide.lookup import guide_status, slot_kind
 from poecoach.guide.pobguide import choose_guide, pob_guide_family
-from poecoach.guide.stages import Family, Stage, group_families, pick_stage
+from poecoach.guide.stages import MAX_LEVEL, Family, Stage, group_families, pick_stage
 from poecoach.ingest import clientlog
-from poecoach.ingest.buildfile import scan_folder
+from poecoach.ingest.buildfile import Slot, scan_folder
 from poecoach.ingest.clientlog import Tailer
 from poecoach.ingest.configini import read_active_builds, read_display_mode
 from poecoach.ingest.gearsource import GearXml, PobCodeSource, list_saves
@@ -108,6 +117,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "overlay.auto_hide": True,  # hide when neither PoE2 nor poe-coach is in front
     "overlay.hotkey": None,  # None = off
     "ui.main_geometry": None,
+    "guide.stage_pin": None,  # a stage's ordinal or label: compare against it, not the level's
 }
 
 _CURSOR_KEY = "log.cursor"
@@ -178,7 +188,22 @@ _LABELS = {
     "Weapon 2": "Weapon set 1: off hand",
     "Weapon 1 Swap": "Weapon set 2: main hand",
     "Weapon 2 Swap": "Weapon set 2: off hand",
+    "Weapon 1 Set 3": "Weapon set 3: main hand",
+    "Weapon 2 Set 3": "Weapon set 3: off hand",
 }
+_WEAPON_SET = {
+    "Weapon 1": 1,
+    "Weapon 2": 1,
+    "Weapon 1 Swap": 2,
+    "Weapon 2 Swap": 2,
+    "Weapon 1 Set 3": 3,
+    "Weapon 2 Set 3": 3,
+}
+# Character view order: the capture slots always, then the others (Ring 3, charms, flasks,
+# weapon set 3) only when something is known for them.
+_SLOT_ORDER = (*_CAPTURE_ORDER, *(s for s in POB_GEAR_SLOTS if s not in _CAPTURE_ORDER))
+_DIGEST_NOW = 4
+_DIGEST_NEXT = 3
 _NOUN = {  # ParsedItem.slot -> "That's ..."
     "ring": "a ring",
     "amulet": "an amulet",
@@ -224,9 +249,16 @@ def _jewel_no(slot: str) -> int:
     return int(tail) if tail.isdigit() else 0
 
 
-def _item_name(raw: str) -> str | None:
+@lru_cache(maxsize=64)
+def _parsed(raw: str) -> ParsedItem | None:
+    """parse_item for gear read on every refresh (the overlay's 1 s tick): same text, same item."""
     item = parse_item(raw)
-    return (item.name or item.base) if isinstance(item, ParsedItem) else None
+    return item if isinstance(item, ParsedItem) else None
+
+
+def _item_name(raw: str) -> str | None:
+    item = _parsed(raw)
+    return (item.name or item.base) if item else None
 
 
 def _sig(path: Path | None) -> tuple[int, int] | None:
@@ -301,6 +333,7 @@ class Services:
         self._guide_sig: tuple | None = None
         self._stage_ids: dict[str, int] = {}
         self._last_card: CardResult | None = None
+        self._last_card_at: str | None = None
         self._deaths = 0
         self._char: dict[str, Any] = {}  # character, class, level, zone, act
         self._live = LiveState()
@@ -371,8 +404,220 @@ class Services:
         if found is None:
             return None
         fam, cur = found
-        nxt = next((s for s in fam.stages if s.variant is None and s.rank > cur.rank), None)
-        return cur, nxt
+        return cur, self._next_stage(fam, cur)
+
+    @staticmethod
+    def _next_stage(fam: Family, cur: Stage) -> Stage | None:
+        return next((s for s in fam.stages if s.variant is None and s.rank > cur.rank), None)
+
+    def character_slots(self) -> list[SlotView]:
+        """One row per worn slot (G2), no engine. The capture slots are always listed; the
+        others (Ring 3, charms, flasks, weapon set 3) only when an item is known. Per slot the
+        newer source wins (plan §1.3): a PoB import deletes the captured rows it supplies, so a
+        captured row is always newer than the build's item in the same slot."""
+        with self._lock:
+            captured = self._captured_rows()
+            pob = self._pob_slots()
+            pob_at = self._mine["taken_at"] if self._mine else None
+            found = self._current_family_stage(self._live)
+            level = self._live.level
+            rows: list[SlotView] = []
+            for slot in _SLOT_ORDER:
+                if slot in captured:
+                    (raw, at), source = captured[slot], "captured"
+                elif slot in pob:
+                    raw, at, source = pob[slot], pob_at, "pob"
+                elif slot in _CAPTURE_ORDER:
+                    rows.append(SlotView(slot, _label(slot), _WEAPON_SET.get(slot)))
+                    continue
+                else:
+                    continue
+                item = _parsed(raw)
+                guide: GuideRef | None = None
+                hit: list[str] = []
+                missing: list[str] = []
+                if item is not None and found is not None:
+                    fam, stage = found
+                    build_id = POB_TO_BUILD[slot]
+                    if item.rarity.upper() == "UNIQUE":
+                        guide = guide_status(fam, stage, build_id, item.name, level)
+                    elif not item.unidentified and (gs := self._guide_slot(stage, build_id)):
+                        hit, missing = check_priorities(gs, item)
+                rows.append(
+                    SlotView(
+                        slot=slot,
+                        label=_label(slot),
+                        weapon_set=_WEAPON_SET.get(slot),
+                        name=(item.name or item.base) if item else None,
+                        base=item.base if item else None,
+                        rarity=item.rarity if item else None,
+                        item_text=raw,
+                        source=source,
+                        at=at,
+                        guide=guide,
+                        mods_hit=tuple(hit),
+                        mods_missing=tuple(missing),
+                    )
+                )
+            return rows
+
+    @staticmethod
+    def _guide_slot(stage: Stage, build_id: str) -> Slot | None:
+        return next((s for s in stage.build.slots if s.slot == build_id), None)
+
+    def guide_view(self) -> GuideView | None:
+        """The character's whole guide for the Guide tab (G4), or None without one."""
+        with self._lock:
+            found = self._current_family_stage(self._live)
+            if found is None:
+                return None
+            fam, cur = found
+            who = self._live.ascendancy or self._live.class_
+            return GuideView(
+                family=f"{who} guide" if who else "Guide",
+                author=fam.author,
+                link=(fam.stages[0].build.link or None) if fam.stages else None,
+                current=cur.ordinal,
+                pinned=self._stage_pin(),
+                stages=tuple(self._stage_view(s) for s in fam.stages),
+            )
+
+    def _stage_pin(self) -> int | str | None:
+        pin = self.get_setting("guide.stage_pin")
+        return pin if isinstance(pin, (int, str)) and not isinstance(pin, bool) else None
+
+    @staticmethod
+    def _stage_view(stage: Stage) -> StageView:
+        b = stage.build
+        return StageView(
+            ordinal=stage.ordinal,
+            label=stage.label,
+            lvl_min=stage.lvl_min,
+            lvl_max=stage.lvl_max,
+            act_from=stage.act_from,
+            act_to=stage.act_to,
+            variant=stage.variant,
+            targets=tuple(
+                GuideTarget(
+                    slot=(pob := pob_slot(s.slot) or s.slot),
+                    label=_label(pob),
+                    unique_name=s.unique_name,
+                    item_name=s.item_name,
+                    priorities=tuple(p.text_raw for p in top_priorities(s)),
+                    from_level=s.level_interval[0] if s.level_interval else None,
+                )
+                for s in b.slots
+            ),
+            skills=tuple(
+                GuideSkill(
+                    name=gem_name(k.id),
+                    supports=tuple(gem_name(g) for g in k.supports),
+                    from_level=k.level_interval[0] if k.level_interval else None,
+                )
+                for k in b.skills
+            ),
+            passives=len(b.passives),
+        )
+
+    def overlay_digest(self) -> OverlayDigest:
+        """What the overlay shows (G5). Cheap enough for a 1 s tick: no engine, no file or
+        network access, no writes. It takes the lock for a few dict walks, one SELECT on the
+        captured gear and (cached) item parses; it shares `look_for` with `guide next`."""
+        with self._lock:
+            live, stats, card = self._live, self._stats, self._last_card
+            gaps = {e: v for e, v in stats.res_missing.items() if v > 0} if stats else {}
+            digest = OverlayDigest(
+                level=live.level,
+                act=live.act,
+                zone=live.zone,
+                deaths=live.deaths_session,
+                res_gaps=gaps,
+                res_capped=tuple(e for e in _ELEMENTS if e not in gaps) if stats else (),
+                res_penalty=stats.res_penalty if stats else None,
+                last_card_name=(card.item_name or card.item_base) if card else None,
+                last_card_kind=card.verdict.kind if card and card.verdict else None,
+                last_card_at=self._last_card_at if card else None,
+            )
+            found = self._current_family_stage(live)
+            if found is None:
+                return digest
+            fam, cur = found
+            nxt = self._next_stage(fam, cur)
+            worn = self._worn_items()
+            span = f"{cur.lvl_min}+" if cur.lvl_max >= MAX_LEVEL else f"{cur.lvl_min}–{cur.lvl_max}"
+            return dataclasses.replace(
+                digest,
+                stage=cur.label,
+                stage_levels=span,
+                now=self._digest_now(cur, worn, live.level),
+                next_stage=nxt.label if nxt else None,
+                next_from_level=nxt.lvl_min if nxt else None,
+                next=self._digest_next(cur, nxt, worn) if nxt else (),
+            )
+
+    @staticmethod
+    def _wears_unique(worn: dict[str, str], guide_slot: Slot) -> bool:
+        kind, name = slot_kind(guide_slot.slot), (guide_slot.unique_name or "").casefold()
+        return any(
+            slot_kind(POB_TO_BUILD.get(s, "")) == kind
+            and (_item_name(raw) or "").casefold() == name
+            for s, raw in worn.items()
+        )
+
+    def _digest_now(
+        self, cur: Stage, worn: dict[str, str], level: int | None
+    ) -> tuple[DigestLine, ...]:
+        """What the stage asks for in each slot that the worn gear doesn't already give."""
+        out: list[DigestLine] = []
+        for gs in cur.build.slots:
+            slot = pob_slot(gs.slot)
+            if slot is None:
+                continue
+            if len(out) == _DIGEST_NOW:
+                break
+            if gs.level_interval and level is not None:
+                if not gs.level_interval[0] <= level <= gs.level_interval[1]:
+                    continue
+            label = _label(slot)
+            if gs.unique_name:
+                if not self._wears_unique(worn, gs):
+                    out.append(DigestLine("unique_now", f"Get {gs.unique_name} for {label}", "now"))
+                continue
+            item = _parsed(worn[slot]) if slot in worn else None
+            if item is None:
+                text = look_for(gs, label)
+            elif item.unidentified or item.rarity.upper() == "UNIQUE":
+                continue  # nothing readable to compare, or the player chose a unique here
+            else:
+                missing = check_priorities(gs, item)[1]
+                text = f"{label}: " + "; ".join(missing) if missing else None
+            if text:
+                out.append(DigestLine("rare_mods", text, "rare"))
+        return tuple(out)
+
+    def _digest_next(self, cur: Stage, nxt: Stage, worn: dict[str, str]) -> tuple[DigestLine, ...]:
+        """New uniques (that aren't worn) and new skills of the next stage."""
+        out: list[DigestLine] = []
+        listed = {
+            (slot_kind(s.slot), s.unique_name.casefold()) for s in cur.build.slots if s.unique_name
+        }
+        for gs in nxt.build.slots:
+            slot = pob_slot(gs.slot)
+            if slot is None or not gs.unique_name:
+                continue
+            if (slot_kind(gs.slot), gs.unique_name.casefold()) in listed:
+                continue  # the current stage already asks for it
+            if not self._wears_unique(worn, gs):
+                start = gs.level_interval[0] if gs.level_interval else nxt.lvl_min
+                out.append(
+                    DigestLine("unique_later", f"{gs.unique_name} in {_label(slot)}", f"Lv {start}")
+                )
+        have = {k.id for k in cur.build.skills}
+        for k in nxt.build.skills:
+            if k.id not in have:
+                start = k.level_interval[0] if k.level_interval else nxt.lvl_min
+                out.append(DigestLine("skill", f"Add {gem_name(k.id)}", f"Lv {start}"))
+        return tuple(out[:_DIGEST_NEXT])
 
     def last_card(self) -> CardResult | None:
         with self._lock:
@@ -383,6 +628,7 @@ class Services:
         verdict. Call check_item next for the PoB-checked card."""
         with self._lock:
             self._last_card = result = self._evaluate(text)
+            self._last_card_at = datetime.now(UTC).isoformat(timespec="seconds")
             return result
 
     def check_item(self, text: str, result: CardResult) -> CardResult:
@@ -679,6 +925,8 @@ class Services:
                 "ON CONFLICT(key) DO UPDATE SET json = excluded.json",
                 (key, json.dumps(value)),
             )
+            if key == "guide.stage_pin":
+                self._live = self._compute_live()
 
     def engine_status(self) -> EngineStatus:
         """Fast, no network."""
@@ -925,7 +1173,7 @@ class Services:
         fam = choose_guide(files, self._pasted_guide, self.get_setting("guide.pinned") is True)
         if fam is None:
             return None
-        stage = pick_stage(fam, live.act, live.level)
+        stage = pick_stage(fam, live.act, live.level, self._stage_pin())
         return (fam, stage) if stage else None
 
     # -- Client.txt ---------------------------------------------------------------------
@@ -1324,6 +1572,16 @@ class Services:
             "SELECT slot, raw FROM captured_gear WHERE character_id = ?", (cid,)
         )
         return {r["slot"]: r["raw"] for r in rows if all_slots or r["slot"] in POB_GEAR_SLOTS}
+
+    def _captured_rows(self) -> dict[str, tuple[str, str]]:
+        """slot -> (raw text, captured at) of this character's worn-slot captures."""
+        cid = self._character_id(create=False)
+        if cid is None:
+            return {}
+        rows = self._db.execute(
+            "SELECT slot, raw, ts FROM captured_gear WHERE character_id = ?", (cid,)
+        )
+        return {r["slot"]: (r["raw"], r["ts"]) for r in rows if r["slot"] in POB_GEAR_SLOTS}
 
     def list_my_build_saves(self) -> list[Path]:
         """The saves the picker offers, newest first."""

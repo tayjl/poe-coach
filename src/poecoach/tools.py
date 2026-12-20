@@ -9,8 +9,7 @@ from typing import Any
 
 from poecoach.core.models import SCHEMA, ActionSource, NextAction
 from poecoach.core.services import CardStatus, Services
-
-TOP_PRIORITIES = 3  # per slot, in guide rank order
+from poecoach.guide.lines import look_for
 
 
 def status(svc: Services) -> dict[str, Any]:
@@ -52,9 +51,7 @@ def guide_next(svc: Services) -> dict[str, Any]:
     cur, nxt = pos
     actions = []
     for slot in cur.build.slots:
-        lines = sorted(slot.priorities, key=lambda p: p.rank)[:TOP_PRIORITIES]
-        if lines:
-            text = f"{slot.slot}: " + "; ".join(p.text_raw for p in lines)
+        if text := look_for(slot):
             actions.append(NextAction("look_for", text, ActionSource.GUIDE).to_dict())
     return {
         "schema": SCHEMA,

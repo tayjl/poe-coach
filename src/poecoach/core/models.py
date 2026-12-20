@@ -907,3 +907,187 @@ class CardHistoryRow(_Model):
             ehp_pct=data.get("ehp_pct"),
             stage_label=data.get("stage_label"),
         )
+
+
+# --- surfaces models (surfaces spec §1.6): character slots (G2), guide view (G4), overlay (G5) ---
+
+
+@dataclass(frozen=True)
+class SlotView(_Model):
+    slot: str  # PoB slot name, e.g. "Ring 1"
+    label: str
+    weapon_set: int | None = None  # 1, 2, 3 for the weapon slots, else None
+    name: str | None = None  # None: nothing known for this slot
+    base: str | None = None
+    rarity: str | None = None
+    item_text: str | None = None
+    source: str = "unknown"  # captured | pob | unknown
+    at: str | None = None  # when that item was captured / when the PoB build was read
+    guide: GuideRef | None = None  # where the guide puts this unique (unique items only)
+    mods_hit: tuple[str, ...] = ()  # the guide's top mods for this slot that the item has
+    mods_missing: tuple[str, ...] = ()  # ... and the ones it lacks
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> Self:
+        _check_schema(data)
+        return cls(
+            slot=data["slot"],
+            label=data["label"],
+            weapon_set=data.get("weapon_set"),
+            name=data.get("name"),
+            base=data.get("base"),
+            rarity=data.get("rarity"),
+            item_text=data.get("item_text"),
+            source=data.get("source", "unknown"),
+            at=data.get("at"),
+            guide=_opt(GuideRef, data.get("guide")),
+            mods_hit=tuple(data.get("mods_hit", ())),
+            mods_missing=tuple(data.get("mods_missing", ())),
+        )
+
+
+@dataclass(frozen=True)
+class GuideTarget(_Model):
+    slot: str  # PoB slot name
+    label: str
+    unique_name: str | None = None
+    item_name: str | None = None  # the guide's base type, for a rare target
+    priorities: tuple[str, ...] = ()  # top mods in rank order
+    from_level: int | None = None
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> Self:
+        _check_schema(data)
+        return cls(
+            slot=data["slot"],
+            label=data["label"],
+            unique_name=data.get("unique_name"),
+            item_name=data.get("item_name"),
+            priorities=tuple(data.get("priorities", ())),
+            from_level=data.get("from_level"),
+        )
+
+
+@dataclass(frozen=True)
+class GuideSkill(_Model):
+    name: str
+    supports: tuple[str, ...] = ()
+    from_level: int | None = None
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> Self:
+        _check_schema(data)
+        return cls(
+            name=data["name"],
+            supports=tuple(data.get("supports", ())),
+            from_level=data.get("from_level"),
+        )
+
+
+@dataclass(frozen=True)
+class StageView(_Model):
+    ordinal: int
+    label: str
+    lvl_min: int
+    lvl_max: int
+    act_from: int | None = None
+    act_to: int | None = None
+    variant: str | None = None
+    targets: tuple[GuideTarget, ...] = ()
+    skills: tuple[GuideSkill, ...] = ()
+    passives: int = 0
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> Self:
+        _check_schema(data)
+        return cls(
+            ordinal=data["ordinal"],
+            label=data["label"],
+            lvl_min=data["lvl_min"],
+            lvl_max=data["lvl_max"],
+            act_from=data.get("act_from"),
+            act_to=data.get("act_to"),
+            variant=data.get("variant"),
+            targets=_tuple_of(GuideTarget, data.get("targets")),
+            skills=_tuple_of(GuideSkill, data.get("skills")),
+            passives=data.get("passives", 0),
+        )
+
+
+@dataclass(frozen=True)
+class GuideView(_Model):
+    family: str
+    author: str = ""
+    link: str | None = None
+    current: int | None = None  # ordinal of the stage the character is at
+    pinned: int | str | None = None  # ordinal or label of the pinned stage
+    stages: tuple[StageView, ...] = ()
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> Self:
+        _check_schema(data)
+        return cls(
+            family=data["family"],
+            author=data.get("author", ""),
+            link=data.get("link"),
+            current=data.get("current"),
+            pinned=data.get("pinned"),
+            stages=_tuple_of(StageView, data.get("stages")),
+        )
+
+
+@dataclass(frozen=True)
+class DigestLine(_Model):
+    kind: str  # unique_now | rare_mods | unique_later | skill
+    text: str
+    when: str  # "now", "rare" or "Lv 52"
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> Self:
+        _check_schema(data)
+        return cls(kind=data["kind"], text=data["text"], when=data["when"])
+
+
+@dataclass(frozen=True)
+class OverlayDigest(_Model):
+    """What the overlay shows, composed in core. The last card itself is `Services.last_card()`."""
+
+    level: int | None = None
+    act: int | None = None
+    zone: str | None = None
+    deaths: int = 0
+    stage: str | None = None
+    stage_levels: str | None = None  # "33–51" or "52+"
+    now: tuple[DigestLine, ...] = ()  # max 4
+    next_stage: str | None = None
+    next_from_level: int | None = None
+    next: tuple[DigestLine, ...] = ()  # max 3
+    res_gaps: dict[str, float] = field(default_factory=dict)  # element -> points under cap
+    res_capped: tuple[str, ...] = ()
+    res_penalty: int | None = None  # None until the build's numbers exist
+    last_card_name: str | None = None
+    last_card_kind: VerdictKind | None = None  # None: no verdict (worn, not gear, ...)
+    last_card_at: str | None = None
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> Self:
+        _check_schema(data)
+        kind = data.get("last_card_kind")
+        return cls(
+            level=data.get("level"),
+            act=data.get("act"),
+            zone=data.get("zone"),
+            deaths=data.get("deaths", 0),
+            stage=data.get("stage"),
+            stage_levels=data.get("stage_levels"),
+            now=_tuple_of(DigestLine, data.get("now")),
+            next_stage=data.get("next_stage"),
+            next_from_level=data.get("next_from_level"),
+            next=_tuple_of(DigestLine, data.get("next")),
+            res_gaps=dict(data.get("res_gaps") or {}),
+            res_capped=tuple(data.get("res_capped", ())),
+            res_penalty=data.get("res_penalty"),
+            last_card_name=data.get("last_card_name"),
+            last_card_kind=VerdictKind(kind) if kind else None,
+            last_card_at=data.get("last_card_at"),
+        )
