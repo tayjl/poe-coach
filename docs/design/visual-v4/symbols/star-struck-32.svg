@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" width="32" height="32">
+<!-- struck star, drawing for 32 px and up: three gouges of unequal length struck one over another like a mason's mark; each gouge split lit and shade along its length -->
+<title>poe-coach star: struck star</title>
+<path fill="#060708" d="M2 24.5 L7 30 L30.5 1.5 Z"/>
+<path fill="#E8742C" d="M3.5 24.5 L5.5 26.5 L28.5 3.5 Z"/>
+<path fill="#4E1018" d="M5.5 26.5 L7 28.5 L28.5 3.5 Z"/>
+<path fill="#060708" d="M8 6.5 L3.5 12.5 L27.5 23 Z"/>
+<path fill="#E8742C" d="M8 8 L6.5 9.5 L25.5 22 Z"/>
+<path fill="#4E1018" d="M6.5 9.5 L5 11.5 L25.5 22 Z"/>
+<path fill="#060708" d="M12.5 30.5 L19 30 L20 8 Z"/>
+<path fill="#C9353F" d="M14 29.5 L16 29 L19.5 10 Z"/>
+<path fill="#4E1018" d="M16 29 L18 28.5 L19.5 10 Z"/>
+</svg>

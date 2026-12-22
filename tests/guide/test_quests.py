@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 
 from poecoach.calc.compose import quest_inputs_by_key
-from poecoach.core.services import Services
+from poecoach.core.services import PairError, Services
 from poecoach.guide import quests
 from poecoach.guide.quests import QuestError
 from poecoach.ingest.pobcode import encode_pob_code
@@ -86,7 +86,7 @@ def test_auto_done_is_the_stat_quests_of_finished_acts_only():
 def _svc(tmp_path, *lines: str) -> Services:
     log = tmp_path / "Client.txt"
     log.write_text("".join(LINE + ln + "\n" for ln in lines), encoding="utf-8", newline="\n")
-    return Services(
+    s = Services(
         db_path=tmp_path / "coach.db",
         engine_root=tmp_path / "engine",
         client_log=log,
@@ -94,9 +94,16 @@ def _svc(tmp_path, *lines: str) -> Services:
         buildplanner=tmp_path / "bp",
         pob_builds=tmp_path / "pob",
     )
+    s.create_pair("TestLich", activate=True)
+    return s
 
 
-ACT2 = ('Generating level 21 area "G2_4_1" with seed 1', "[SCENE] Set Source [Keth]")
+# the level line is the character's own signal: it confirms the act the zones showed
+ACT2 = (
+    'Generating level 21 area "G2_4_1" with seed 1',
+    "[SCENE] Set Source [Keth]",
+    ": TestLich (Lich) is now level 22",
+)
 
 
 def _xml(s) -> str:
@@ -146,7 +153,7 @@ def test_the_user_wins_over_auto(tmp_path):
         s.set_quest(BEIRA, "not_done")
         row = _row(s, BEIRA)
         assert (row.value, row.source) == ("not_done", "user")
-        assert s._quest_inputs(s._quest_character())[BEIRA] is False
+        assert s._quest_inputs(s._character_id())[BEIRA] is False
         s.set_quest(BEIRA, "done")  # changing the answer overwrites it
         assert _row(s, BEIRA).value == "done"
     finally:
@@ -173,7 +180,7 @@ def test_a_stored_value_that_is_not_valid_is_ignored(tmp_path):
     s = _svc(tmp_path)
     try:
         s.set_quest(MEDALLION, "None")
-        cid = s._quest_character()
+        cid = s._character_id()
         s._db.execute(
             "INSERT INTO quest_choices VALUES (?, ?, 'garbage', 'user', 't')", (cid, BEIRA)
         )
@@ -202,7 +209,7 @@ def test_a_pasted_builds_own_quest_config_is_not_overridden_by_auto(tmp_path):
 
 
 def _db_source(s, key):
-    cid = s._quest_character()
+    cid = s._character_id()
     return s._db.execute(
         "SELECT source FROM quest_choices WHERE character_id = ? AND quest_key = ?", (cid, key)
     ).fetchone()["source"]
@@ -240,13 +247,9 @@ def test_a_user_row_still_beats_the_snapshot(tmp_path):
         s.close()
 
 
-def test_quest_answers_under_my_character_follow_the_rekey(tmp_path):
+def test_quest_answers_under_my_character_are_claimed_by_the_first_chosen_pair(tmp_path):
     log = tmp_path / "Client.txt"
     log.write_text("", encoding="utf-8")
-    (tmp_path / "Config.ini").write_text(
-        '[UI]\nactive_builds=[{"character":"TestLich","path":"file:C:/x/a.build"}]\n',
-        encoding="utf-8",
-    )
     s = Services(
         db_path=tmp_path / "coach.db",
         engine_root=tmp_path / "engine",
@@ -256,20 +259,17 @@ def test_quest_answers_under_my_character_follow_the_rekey(tmp_path):
         pob_builds=tmp_path / "pob",
     )
     try:
-        s.set_quest(BEIRA, "not_done")  # no character known yet: stored under 'My character'
-        with log.open("a", encoding="utf-8", newline="\n") as f:
-            f.write(LINE + ": TestLich (Lich) is now level 22\n")
-        s.tick()
-        s.tick()
-        assert s.live_state().character == "TestLich"
-        owners = s._db.execute(
-            "SELECT c.name FROM quest_choices q JOIN characters c ON c.id = q.character_id "
-            "WHERE q.quest_key = ?",
+        with pytest.raises(PairError):  # no pair: nothing to answer for
+            s.set_quest(BEIRA, "not_done")
+        s._db.execute("INSERT INTO characters (name, own) VALUES ('My character', 0)")
+        s._db.execute(
+            "INSERT INTO quest_choices SELECT id, ?, 'not_done', 'user', 't' FROM characters",
             (BEIRA,),
-        ).fetchall()
-        assert [r["name"] for r in owners] == ["TestLich"]
+        )
+        s.create_pair("TestLich", activate=True)
         row = _row(s, BEIRA)
         assert (row.value, row.source) == ("not_done", "user")
-        assert s._quest_inputs(s._quest_character())[BEIRA] is False
+        assert s._quest_inputs(s._character_id())[BEIRA] is False
+        assert [r["name"] for r in s._db.execute("SELECT name FROM characters")] == ["TestLich"]
     finally:
         s.close()

@@ -166,6 +166,12 @@ def decide(
             es=round(delta.es),
             res_after={e.lower(): float(v) for e, v in delta.resists.items()},
             res_gaps={e.lower(): float(v) for e, v in delta.resist_gap.items() if v > 0},
+            # The build's real cap before the swap (raised max res), straight from PoB.
+            res_gaps_before={
+                e.lower(): max(0, int(v))
+                for e, v in delta.resist_gap_before.items()
+                if e in delta.resists and e in delta.resists_before
+            },
             res_deltas={
                 e.lower(): float(v - delta.resists_before[e])
                 for e, v in delta.resists.items()

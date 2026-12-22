@@ -1,0 +1,692 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>poe-coach v4 mock: Character</title>
+<!-- Source of mock.html. build_pages_v4b.py inlines fonts (OFL, subset WOFF2), tokens, grain, symbols and star. -->
+<!-- Mock CSS stays inside what Qt can paint: solid fills, 1-2 px borders, outline, clip-path polygons, one grain tile. -->
+<!-- inline:css -->
+<style>
+  html, body { margin: 0; background: var(--PIT); }
+  body { font: 400 14px/20px "Vollkorn", serif; font-feature-settings: "lnum", "tnum", "kern"; color: var(--BONE); }
+  button { font: inherit; color: inherit; border-radius: 0; }
+  .sc { font-feature-settings: "smcp", "kern"; }
+  .vh { position: absolute !important; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  :focus { outline: none; }
+  :focus-visible { outline: 2px solid var(--MOLTEN); outline-offset: 2px; }
+  .grain { background-image: url(GRAIN); background-repeat: repeat; }
+  @media (forced-colors: active) { .grain { background-image: none; } }
+
+  #win { position: relative; width: 100%; height: 100vh; min-width: 960px; min-height: 640px; overflow: hidden;
+         background-color: var(--PIT); display: flex; flex-direction: column; }
+
+  /* Native caption (only with ?titlebar=native): a stand-in for the Windows caption, dark via DWM */
+  .caption { display: none; flex: none; height: 32px; background: var(--GROUND); align-items: center;
+             font: 400 12px/16px "Segoe UI", system-ui, sans-serif; color: var(--BONE); }
+  .caption .ic { width: 16px; height: 16px; margin: 0 8px 0 12px; display: block; }
+  .caption .sp { flex: 1; }
+  .caption i { width: 46px; height: 32px; display: grid; place-items: center; }
+  #win.native .caption { display: flex; }
+
+  /* Title strip */
+  .strip { position: relative; flex: none; height: 44px; background-color: var(--GROUND); display: flex; align-items: stretch; }
+  #win.native .strip { height: 40px; }
+  .strip::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 2px; background: var(--COOLED); }
+  .starbtn { width: 50px; padding: 0; border: 0; background: none; display: grid; place-items: center; cursor: pointer; }
+  .starbtn svg { display: block; width: 24px; height: 24px; }
+  .starbtn:hover { background: var(--BLOCK_HI); }
+  .starbtn:focus-visible, .tab:focus-visible, .wb:focus-visible { outline-offset: -4px; }
+  .wordmark { align-self: center; margin: -2px 0 0 2px; font: 500 16px/20px "Vollkorn", serif; color: var(--BONE_2); }
+  #win.native .wordmark, #win.native .wbtns { display: none; }
+  /* snapTabs() (script) puts the tablist and every tab on whole pixels; this transform is only the no-script start */
+  .tabs { position: absolute; left: 50%; top: 0; bottom: 0; transform: translateX(-50%); display: flex; }
+  .tab { position: relative; z-index: 1; box-sizing: border-box; padding: 0 14px 2px; border: 0; background: none; cursor: pointer; white-space: nowrap;
+         font: 500 18px/22px "Vollkorn", serif; letter-spacing: 0.06em; color: var(--BONE_2); }
+  .tab::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 2px; }
+  .tab:hover { color: var(--BONE); }
+  .tab:hover::after { background: var(--IRON); }
+  .tab[aria-selected="true"] { color: var(--BONE); font-weight: 600; }
+  .tab[aria-selected="true"]::after { background: var(--EMBER); }
+  .status { margin-left: auto; align-self: center; display: flex; align-items: center; gap: 6px; padding: 0 16px 2px 12px;
+            font-size: 13px; line-height: 18px; color: var(--BONE_2); white-space: nowrap; }
+  .status .pip { width: 6px; height: 6px; background: var(--GOOD); flex: none; }
+  .wbtns { display: flex; }
+  .wb { width: 46px; height: 44px; padding: 0 0 2px; border: 0; background: none; display: grid; place-items: center; cursor: pointer; color: var(--BONE_2); }
+  .wb:hover { background: var(--BLOCK_HI); color: var(--BONE); }
+  .wb.close:hover { background: var(--BAD); color: var(--PIT); }
+  .wb svg, .caption svg.g { display: block; width: 10px; height: 10px; }
+  @media (max-width: 1039.98px) { .wordmark { display: none; } }
+  @media (max-width: 999.98px) { .status .stxt { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); } }
+
+  /* Page: masonry. 8 px outer margin, 4 px PIT joints, BLOCK stones with a 1 px EDGE_LIGHT top and left edge */
+  .page { flex: 1; min-height: 0; display: flex; gap: 4px; padding: 8px; }
+  .left { flex: none; width: clamp(356px, calc(37.5vw - 70.5px), 440px); display: flex; flex-direction: column; gap: 4px;
+          overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--IRON_DIM) var(--PIT); }
+  .right { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+  .stone { flex: none; background: var(--BLOCK); border-top: 1px solid var(--EDGE_LIGHT); border-left: 1px solid var(--EDGE_LIGHT); padding: 6px 14px 7px 13px; }
+  .left .stone { padding-left: 10px; padding-right: 11px; }
+
+  .plate { flex: none; position: relative; height: 84px; box-sizing: border-box; padding: 9px 14px 0 13px; background: var(--OXBLOOD);
+           border-top: 1px solid var(--CRIMSON); border-left: 1px solid var(--CRIMSON); }
+  /* Long names: one line, ellipsis, full name in a tooltip (fitName). The 4 px padding/negative margin widens the clip box
+     so ascenders and descenders are never cut; the layout does not move. */
+  .plate .name { margin: -4px 0; padding: 4px 0; font: 600 28px/32px "Vollkorn", serif; color: var(--BONE); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .plate .sub { margin-top: 4px; display: flex; align-items: center; gap: 10px; font-size: 14px; line-height: 22px; color: var(--BONE_2); }
+  .chip { display: inline-block; height: 22px; box-sizing: border-box; padding: 0 7px; background: var(--BLOCK_TOP); border: 1px solid var(--IRON_DIM);
+          font-size: 13px; line-height: 20px; color: var(--BONE); white-space: nowrap; }
+
+  .facts { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; margin: 0; }
+  .facts > div { padding: 0 12px; border-left: 1px solid var(--IRON_DIM); min-width: 0; }
+  .facts > div:first-child { padding-left: 0; border-left: 0; }
+  .facts > div:last-child { padding-right: 0; }
+  .facts dt { font-size: 12.5px; line-height: 16px; color: var(--BONE_2); white-space: nowrap; }
+  .facts dd { margin: 0; font: 600 16px/22px "Vollkorn", serif; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+  .bh { display: flex; flex-wrap: wrap; align-items: center; column-gap: 6px; min-height: 22px; margin-bottom: 4px; }
+  .bh h2 { margin: 0; font: 600 16px/22px "Vollkorn", serif; letter-spacing: 0.05em; color: var(--BONE); white-space: nowrap; }
+  .bh .gouge { flex: 1; min-width: 6px; height: 2px; background: var(--IRON); clip-path: polygon(0 12.5%, 100% 50%, 0 87.5%); }
+  .bh .aside { font-size: 12.5px; line-height: 16px; color: var(--BONE_3); white-space: nowrap; }
+  .big { display: grid; grid-template-columns: 1fr 1fr; margin-bottom: 2px; }
+  .big .l { font-size: 14px; line-height: 18px; color: var(--BONE_2); }
+  .big .v { font: 600 30px/32px "Vollkorn", serif; }
+  dl.ledger { margin: 0; }
+  dl.ledger > div { display: flex; align-items: center; height: 21px; border-bottom: 1px solid var(--IRON_DIM); }
+  dl.ledger > div:last-child { border-bottom: 0; }
+  dl.ledger dt { flex: 1; display: flex; align-items: center; gap: 8px; font-size: 14px; color: var(--BONE_2); }
+  dl.ledger dd { margin: 0; font: 600 16px/20px "Vollkorn", serif; text-align: right; }
+  .sq { width: 6px; height: 6px; flex: none; }
+  .res { display: grid; grid-template-columns: 6px 84px 40px minmax(0, 1fr); column-gap: 8px; align-items: center; }
+  .res > * { height: 22px; display: flex; align-items: center; }
+  .res .sq { height: 6px; }
+  .res .lab { font-size: 14px; color: var(--BONE_2); }
+  .res .val { justify-content: flex-end; font: 600 16px/20px "Vollkorn", serif; }
+  .res .bar { position: relative; height: 6px; background: var(--PIT); }
+  .res .bar b { position: absolute; left: 0; top: 0; bottom: 0; }
+  .res .bar i { position: absolute; left: 75%; top: -2px; width: 1px; height: 10px; background: var(--BONE_3); }
+  .res .under { grid-column: 2 / 5; height: 16px; font-size: 12.5px; line-height: 16px; color: var(--WARN); margin-top: -3px; }
+  .foot p { margin: 0; font-size: 12.5px; line-height: 16px; color: var(--BONE_3); }
+  .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .foot .row { margin: 6px 0; }
+
+  .btn { height: 28px; box-sizing: border-box; padding: 0 11px; background: var(--BLOCK_HI); border: 1px solid var(--IRON); color: var(--BONE);
+         font: 500 14px/26px "Vollkorn", serif; cursor: pointer; white-space: nowrap; }
+  .btn:hover { border-color: var(--EMBER); }
+  .btn:active { background: var(--PIT); }
+  .btn.primary { background: var(--OXBLOOD); border-color: var(--CRIMSON); }
+  .btn.primary:hover { border-color: var(--EMBER); }
+
+  .banner { background: var(--BLOCK); border: 1px solid var(--EMBER); border-left-width: 3px; padding: 8px 12px; }
+  .banner[hidden] { display: none; }
+  .banner p { margin: 0 0 6px; font-size: 14px; line-height: 20px; }
+  .banner .prog { margin-right: auto; font-size: 12.5px; color: var(--BONE_3); }
+  /* Capture mode (v4c): the banner takes the Facts stone's place and the foot drops its version line, so the column
+     still fits 1180x760 with the native caption. Both come back when capture ends. */
+  #left.capturing .facts-stone, #left.capturing .foot .ver { display: none; }
+  #left.capturing .foot .row { margin-bottom: 0; }
+
+  .toolbar { display: flex; align-items: center; gap: 10px; height: 44px; box-sizing: border-box; padding: 0 12px 0 13px; }
+  .toolbar h2 { margin: 0; font: 600 18px/22px "Vollkorn", serif; letter-spacing: 0.05em; white-space: nowrap; }
+  .toolbar .tally { font-size: 13px; color: var(--BONE_2); white-space: nowrap; }
+  .toolbar .grow { flex: 1; }
+  .toolbar .wsl { font-size: 14px; color: var(--BONE_2); white-space: nowrap; }
+  .seg { display: flex; }
+  .seg .btn + .btn { margin-left: -1px; }
+  .seg .btn[aria-pressed="true"] { background: var(--OXBLOOD); border-color: var(--CRIMSON); position: relative; }
+  @media (max-width: 1039.98px) { .toolbar .wsl { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); } }
+
+  .tray { flex: 1; min-height: 0; position: relative; background-color: var(--GROUND); }
+  #doll { position: absolute; }
+
+  /* Slots */
+  .slot { position: absolute; padding: 0; border: 0; background: var(--PIT); color: var(--ink); cursor: pointer; }
+  .slot:hover, .slot.lit, .slot.pinned, .slot:focus-visible { background: var(--BLOCK); color: var(--hot); }
+  .slot .sym, .slot .sym svg, .slot .fr { position: absolute; left: 0; top: 0; width: 100%; height: 100%; display: block; }
+  .slot .fr { pointer-events: none; }
+  .slot .fr .thick { display: none; }
+  .slot:hover .fr .thick, .slot.lit .fr .thick, .slot.pinned .fr .thick, .slot:focus-visible .fr .thick { display: inline; }
+  .slot:hover .fr .thin, .slot.lit .fr .thin, .slot.pinned .fr .thin, .slot:focus-visible .fr .thin { display: none; }
+  .slot .q { position: absolute; right: 4px; bottom: 4px; color: var(--BONE_3); }
+  .slot .q svg { display: block; width: 100%; height: 100%; }
+  .slot .pip { position: absolute; left: 4px; bottom: 4px; width: 17px; height: 17px; background: var(--BLOCK_TOP); color: var(--BONE); }
+  .slot .pip svg { position: absolute; left: 0.5px; top: 0.5px; width: 16px; height: 16px; }
+  .slot .nail { position: absolute; right: 5px; top: 5px; width: 6px; height: 6px; background: var(--BONE); display: none; }
+  .slot.pinned .nail { display: block; }
+  .slot .cue { position: absolute; left: 0; right: 0; bottom: 5px; font-size: 12px; line-height: 14px; color: var(--EMBER); text-align: center; }
+  .slot.swap .sym { animation: rise 140ms ease-out 1; }
+  @keyframes rise { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
+  @media (prefers-reduced-motion: reduce) { .slot.swap .sym { animation: none; } }
+
+  /* Tooltip: PIT body, rarity frame code, a 3 px PIT outline instead of a shadow */
+  .tip { position: fixed; z-index: 10; width: 316px; box-sizing: border-box; padding: 3px; background: var(--PIT); color: var(--BONE); }
+  .tip[hidden] { display: none; }
+  .tip .tfr { position: absolute; left: 3px; top: 3px; pointer-events: none; }
+  .tip .in { position: relative; padding: 12px 16px 10px; }
+  .tip .tn { margin: 0; font: 600 18px/24px "Vollkorn", serif; letter-spacing: 0.05em; text-align: center; color: var(--hot); padding: 0 22px; }
+  .tip .tb { text-align: center; font-size: 14px; line-height: 20px; color: var(--hot); }
+  .tip .tm { text-align: center; font-size: 12.5px; line-height: 16px; color: var(--BONE_2); margin-top: 2px; }
+  .tip .rule { height: 2px; margin: 9px 0; background: var(--hot); clip-path: polygon(0 50%, 38% 0, 100% 50%, 38% 100%); }
+  .tip .mod { text-align: center; font-size: 14px; line-height: 20px; color: var(--R_MAGIC); }
+  .tip .tt { text-align: center; font-size: 14px; line-height: 20px; color: var(--BONE_2); }
+  .tip h3 { margin: 0 0 2px; font: 600 16px/22px "Vollkorn", serif; letter-spacing: 0.05em; }
+  .tip .gl { font-size: 14px; line-height: 20px; color: var(--BONE_2); display: flex; gap: 6px; align-items: baseline; }
+  .tip .gl svg { flex: none; width: 14px; height: 14px; align-self: center; }
+  .tip .good { color: var(--GOOD); }
+  .tip .warn { color: var(--WARN); }
+  .tip .tf { text-align: center; font-size: 12.5px; line-height: 16px; color: var(--BONE_3); }
+  .tip .acts { justify-content: center; margin-bottom: 6px; }
+  .tip .tx { position: absolute; right: 6px; top: 6px; width: 28px; height: 28px; padding: 0; background: none; border: 1px solid transparent;
+             display: grid; place-items: center; cursor: pointer; color: var(--BONE_2); }
+  .tip .tx:hover { border-color: var(--EMBER); color: var(--BONE); }
+  .tip .tx svg { width: 10px; height: 10px; display: block; }
+</style>
+</head>
+<body>
+<div id="win">
+  <div class="caption" aria-hidden="true">
+    <span class="ic"><!-- star:16 --></span><span>poe-coach</span><span class="sp"></span>
+    <i><svg class="g" viewBox="0 0 10 10"><path fill="currentColor" d="M0 5 H10 V6 H0 Z"/></svg></i>
+    <i><svg class="g" viewBox="0 0 10 10"><path fill="currentColor" fill-rule="evenodd" d="M0 0 H10 V10 H0 Z M1 1 V9 H9 V1 Z"/></svg></i>
+    <i><svg class="g" viewBox="0 0 10 10"><path fill="currentColor" d="M0.7 0 L5 4.3 L9.3 0 L10 0.7 L5.7 5 L10 9.3 L9.3 10 L5 5.7 L0.7 10 L0 9.3 L4.3 5 L0 0.7 Z"/></svg></i>
+  </div>
+  <header class="strip grain">
+    <button class="starbtn" type="button" aria-label="poe-coach menu" aria-keyshortcuts="Alt+M" title="poe-coach menu (Alt+M)"><!-- star:24 --></button>
+    <span class="wordmark sc">poe-coach</span>
+    <div class="tabs" role="tablist" aria-label="Pages">
+      <button class="tab sc" role="tab" type="button" aria-selected="true" tabindex="0">Character</button>
+      <button class="tab sc" role="tab" type="button" aria-selected="false" tabindex="-1">Tree</button>
+      <button class="tab sc" role="tab" type="button" aria-selected="false" tabindex="-1">Guide</button>
+      <button class="tab sc" role="tab" type="button" aria-selected="false" tabindex="-1">Items</button>
+      <button class="tab sc" role="tab" type="button" aria-selected="false" tabindex="-1">Settings</button>
+    </div>
+    <div class="status" role="status" title="Reading Client.txt"><i class="pip" aria-hidden="true"></i><span class="stxt">Reading Client.txt</span></div>
+    <div class="wbtns">
+      <button class="wb" type="button" aria-label="Minimise"><svg viewBox="0 0 10 10" aria-hidden="true"><path fill="currentColor" d="M0 5 H10 V6 H0 Z"/></svg></button>
+      <button class="wb" type="button" aria-label="Maximise"><svg viewBox="0 0 10 10" aria-hidden="true"><path fill="currentColor" fill-rule="evenodd" d="M0 0 H10 V10 H0 Z M1 1 V9 H9 V1 Z"/></svg></button>
+      <button class="wb close" type="button" aria-label="Close to tray" title="Close (poe-coach keeps running in the tray)"><svg viewBox="0 0 10 10" aria-hidden="true"><path fill="currentColor" d="M0.7 0 L5 4.3 L9.3 0 L10 0.7 L5.7 5 L10 9.3 L9.3 10 L5 5.7 L0.7 10 L0 9.3 L4.3 5 L0 0.7 Z"/></svg></button>
+    </div>
+  </header>
+
+  <main class="page grain">
+    <div class="left" id="left">
+      <section class="plate" id="plate" aria-label="Character">
+        <h1 class="name">Vesperine</h1>
+        <div class="sub"><span>Lich (Witch) · Level 51</span><span class="chip">Act 3</span></div>
+      </section>
+      <section class="stone facts-stone" aria-label="Facts">
+        <dl class="facts">
+          <div><dt>Act</dt><dd>3</dd></div>
+          <div><dt>Zone</dt><dd title="The Drowned City">The Drowned City</dd></div>
+          <div><dt>Deaths this session</dt><dd>1</dd></div>
+        </dl>
+      </section>
+      <section class="stone banner" id="banner" aria-label="Copy your gear" hidden>
+        <p id="bannerText">Hover your Boots in game and press Ctrl+C.</p>
+        <div class="row"><span class="prog">9 of 12</span>
+          <button class="btn" type="button" id="skip">Skip slot</button><button class="btn" type="button" id="done">Done</button></div>
+      </section>
+      <section class="stone" aria-labelledby="hDef">
+        <div class="bh"><h2 class="sc" id="hDef">Defences and damage</h2><span class="gouge"></span><span class="aside">Checked by Path of Building</span></div>
+        <div class="big"><div><div class="l">Essence Drain DPS</div><div class="v">18,420</div></div><div><div class="l">Effective HP</div><div class="v">4,380</div></div></div>
+        <dl class="ledger">
+          <div><dt><i class="sq" style="background: var(--LIFE)"></i>Life</dt><dd>812</dd></div>
+          <div><dt><i class="sq" style="background: var(--ES)"></i>Energy shield</dt><dd>1,964</dd></div>
+          <div><dt>Mana</dt><dd>1,105</dd></div>
+          <div><dt>Spirit</dt><dd>100</dd></div>
+        </dl>
+      </section>
+      <section class="stone" aria-labelledby="hRes">
+        <div class="bh"><h2 class="sc" id="hRes">Resistances</h2><span class="gouge"></span><span class="aside">Act 3: no penalty</span></div>
+        <div class="res">
+          <i class="sq" style="background: var(--FIRE)"></i><span class="lab">Fire</span><span class="val">75%</span><span class="bar" aria-hidden="true"><b style="width: 75%; background: var(--FIRE)"></b><i></i></span>
+          <i class="sq" style="background: var(--COLD)"></i><span class="lab">Cold</span><span class="val">75%</span><span class="bar" aria-hidden="true"><b style="width: 75%; background: var(--COLD)"></b><i></i></span>
+          <i class="sq" style="background: var(--LIGHTNING)"></i><span class="lab">Lightning</span><span class="val">61%</span><span class="bar" aria-hidden="true"><b style="width: 61%; background: var(--LIGHTNING)"></b><i></i></span>
+          <span class="under">14% under cap</span>
+          <i class="sq" style="background: var(--CHAOS)"></i><span class="lab">Chaos</span><span class="val">12%</span><span class="bar" aria-hidden="true"><b style="width: 12%; background: var(--CHAOS)"></b><i></i></span>
+        </div>
+      </section>
+      <section class="stone" aria-labelledby="hAtt">
+        <div class="bh"><h2 class="sc" id="hAtt">Attributes</h2><span class="gouge"></span></div>
+        <dl class="ledger">
+          <div><dt>Strength</dt><dd>41</dd></div>
+          <div><dt>Dexterity</dt><dd>58</dd></div>
+          <div><dt>Intelligence</dt><dd>212</dd></div>
+        </dl>
+      </section>
+      <section class="stone foot" aria-label="Sources">
+        <p>Gear: 1 captured · 8 from PoB · 1 unknown</p>
+        <div class="row"><button class="btn" type="button">Compare with game</button><button class="btn" type="button">Quests</button></div>
+        <p class="ver">Path of Building 0.12.2 · Passive tree 0.3 · 3 min ago</p>
+      </section>
+    </div>
+
+    <div class="right" id="gear">
+      <div class="stone toolbar">
+        <h2 class="sc">Equipped</h2>
+        <span class="tally">9 of 10 slots known</span>
+        <span class="grow"></span>
+        <span class="wsl" id="wsl">Weapon set</span>
+        <div class="seg" role="group" aria-labelledby="wsl">
+          <button class="btn" type="button" aria-pressed="true" data-set="1">Set 1</button><button class="btn" type="button" aria-pressed="false" data-set="2">Set 2</button>
+        </div>
+        <button class="btn" type="button" id="copyGear">Copy your gear</button>
+      </div>
+      <div class="tray grain" id="tray">
+        <div id="doll" role="group" aria-label="Equipped items"></div>
+        <div class="tip" id="tip" hidden></div>
+      </div>
+    </div>
+  </main>
+</div>
+
+<script>
+"use strict";
+const SYM = /*SYMS*/{};
+const MARK = /*MARKS*/{};
+const CLOSE_G = '<svg viewBox="0 0 10 10" aria-hidden="true"><path fill="currentColor" d="M0.7 0 L5 4.3 L9.3 0 L10 0.7 L5.7 5 L10 9.3 L9.3 10 L5 5.7 L0.7 10 L0 9.3 L4.3 5 L0 0.7 Z"/></svg>';
+
+// v3 spec §5 doll, units at the 1600 px reference (cell 78)
+const SLOTS = [
+  { key: "Weapon 1", x: 0, y: 20, c: 2, r: 4, weapon: 1 },
+  { key: "Weapon 2", x: 612, y: 20, c: 2, r: 4, weapon: 2 },
+  { key: "Helmet", x: 306, y: 0, c: 2, r: 2 },
+  { key: "Body Armour", x: 306, y: 176, c: 2, r: 3 },
+  { key: "Amulet", x: 498, y: 156, c: 1, r: 1 },
+  { key: "Ring 1", x: 192, y: 253, c: 1, r: 1 },
+  { key: "Ring 2", x: 498, y: 253, c: 1, r: 1 },
+  { key: "Gloves", x: 114, y: 350, c: 2, r: 2 },
+  { key: "Boots", x: 498, y: 350, c: 2, r: 2 },
+  { key: "Belt", x: 306, y: 428, c: 2, r: 1 },
+  { key: "Flask 1", x: 151, y: 520, c: 1, r: 2 },
+  { key: "Flask 2", x: 536, y: 520, c: 1, r: 2 },
+  { key: "Charm 1", x: 296, y: 559, c: 1, r: 1 },
+  { key: "Charm 2", x: 394, y: 559, c: 1, r: 1 },
+];
+const PoB = "From PoB read 3 min ago";
+const GEAR = {
+  "Weapon 1": { kind: "item", sym: "wand", rar: "Rare", name: "Doom Twig", base: "Withered Wand", src: "From PoB", when: PoB, guide: "match" },
+  "Weapon 2": { kind: "item", sym: "focus", rar: "Magic", name: "Woven Focus of the Owl", src: "From PoB", when: PoB },
+  "Helmet": { kind: "item", sym: "helmet", rar: "Rare", name: "Grim Halo", base: "Wicker Tiara", src: "Captured", when: "Captured 2 h ago",
+              mods: ["+41 to maximum Energy Shield", "+18% to Lightning Resistance"], guide: "partial" },
+  "Body Armour": { kind: "item", sym: "body", rar: "Unique", name: "Ghostwrithe", base: "Silk Robe", src: "From PoB", when: PoB },
+  "Amulet": { kind: "item", sym: "amulet", rar: "Rare", name: "Ash Locket", base: "Lunar Amulet", src: "From PoB", when: PoB },
+  "Ring 1": { kind: "item", sym: "ring", rar: "Rare", name: "Grim Coil", base: "Iron Ring", src: "From PoB", when: PoB },
+  "Ring 2": { kind: "empty", sym: "ring", src: "From PoB", when: PoB },
+  "Gloves": { kind: "item", sym: "gloves", rar: "Magic", name: "Gauze Wraps of the Fox", src: "From PoB", when: PoB },
+  "Boots": { kind: "unknown", sym: "boots" },
+  "Belt": { kind: "empty", sym: "belt", src: "From PoB", when: PoB },
+  "Flask 1": { kind: "item", sym: "life-flask", rar: "Magic", name: "Medium Life Flask of the Doctor", src: "From PoB", when: PoB },
+  "Flask 2": { kind: "empty", sym: "mana-flask", src: "From PoB", when: PoB },
+  "Charm 1": { kind: "item", sym: "charm", rar: "Normal", name: "Thawing Charm", src: "From PoB", when: PoB },
+  "Charm 2": { kind: "empty", sym: "charm", src: "From PoB", when: PoB },
+};
+const SET2 = {
+  "Weapon 1": { kind: "item", sym: "staff", rar: "Normal", name: "Ashen Staff", src: "From PoB", when: PoB, twoHanded: true },
+  "Weapon 2": { kind: "ghost", sym: "staff", by: "Ashen Staff" },
+};
+
+const $ = (s, el = document) => el.querySelector(s);
+const win = $("#win"), tray = $("#tray"), doll = $("#doll"), tip = $("#tip");
+const P = new URLSearchParams(location.search);
+let quiet = false, set = 1, pinned = null, tipFor = null, dwell = 0, capture = false, roving = null, forcedHover = null, scale = 1;
+const cells = [];
+
+function label(s) { return s.weapon && set === 2 ? `${s.key} (Set 2)` : s.key; }
+function gearOf(s) { return s.weapon && set === 2 ? SET2[s.key] : GEAR[s.key]; }
+function awaiting(s) { return capture && s.key === "Boots"; }
+
+function accName(s) {
+  const g = gearOf(s), l = label(s);
+  let n;
+  if (g.kind === "item") n = `${l}: ${g.name}, ${g.rar}${g.base ? " " + g.base : ""}${g.twoHanded ? " (two-handed)" : ""}, ${g.src}`;
+  else if (g.kind === "empty") n = `${l}: nothing equipped, ${g.src}`;
+  else if (g.kind === "unknown") n = `${l}: not known yet, Unknown`;
+  else n = `${l}: taken by ${g.by} (two-handed)`;
+  return awaiting(s) ? n + ", copy it now" : n;
+}
+
+// Frames: filled rings (no stroke), as QPainterPath fills in Qt. Rarity code: single/double line, square/cut corners.
+function poly(x0, y0, x1, y1, c) {
+  const p = c > 0 ? [[x0 + c, y0], [x1 - c, y0], [x1, y0 + c], [x1, y1 - c], [x1 - c, y1], [x0 + c, y1], [x0, y1 - c], [x0, y0 + c]]
+                  : [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
+  return "M" + p.map(q => q[0].toFixed(2) + " " + q[1].toFixed(2)).join(" L") + " Z";
+}
+function ring(w, h, i, c, t) { return poly(i, i, w - i, h - i, c) + " " + poly(i + t, i + t, w - i - t, h - i - t, Math.max(0, c - t * 0.414)); }
+function frame(w, h, rar, t) {
+  const cut = rar === "Magic" || rar === "Unique" ? 5 : 0;
+  let d = ring(w, h, 0, cut, t);
+  if (rar === "Rare" || rar === "Unique") { const i = t + 2; d += " " + ring(w, h, i, Math.max(0, cut - i * 0.414), t); }
+  return d;
+}
+function dashed(w, h, t) {
+  let d = "";
+  const run = (x, y, horiz, len) => {
+    for (let p = 0; p < len; p += 7) {
+      const l = Math.min(4, len - p);
+      d += horiz ? `M${x + p} ${y} h${l} v${t} h${-l} Z ` : `M${x} ${y + p} h${t} v${l} h${-t} Z `;
+    }
+  };
+  run(0, 0, true, w); run(0, h - t, true, w); run(0, 0, false, h); run(w - t, 0, false, h);
+  return d;
+}
+const RAR = { Normal: "NORMAL", Magic: "MAGIC", Rare: "RARE", Unique: "UNIQUE" };
+
+function paint(s) {
+  const el = s.el, g = gearOf(s), w = s.w, h = s.h;
+  let ink, hot, thin, thick, fr, frh;
+  if (g.kind === "item") {
+    const R = RAR[g.rar];
+    ink = `var(--I_${R})`; hot = `var(--R_${R})`; fr = frh = hot;
+    thin = frame(w, h, g.rar, 1); thick = frame(w, h, g.rar, 2);
+  } else {
+    ink = "var(--IRON_DIM)"; hot = "var(--IRON)";
+    if (g.kind === "unknown") { fr = frh = "var(--IRON)"; thin = dashed(w, h, 1); thick = dashed(w, h, 2); }
+    // Empty and ghost frames: IRON at rest (4.5:1 on PIT, they are focusable buttons); the symbol stays IRON_DIM so the slot is still quiet
+    else { fr = "var(--IRON)"; frh = "var(--IRON)"; thin = frame(w, h, "Normal", 1); thick = frame(w, h, "Normal", 2); }
+  }
+  if (awaiting(s)) { fr = frh = "var(--EMBER)"; thin = dashed(w, h, 2); thick = dashed(w, h, 2); }
+  el.style.setProperty("--ink", ink);
+  el.style.setProperty("--hot", hot);
+  const q = Math.round(Math.min(24, s.cell * 0.4));
+  el.innerHTML =
+    `<span class="sym">${SYM[g.sym]}</span>` +
+    `<svg class="fr" viewBox="0 0 ${w} ${h}" aria-hidden="true"><path class="thin" fill-rule="evenodd" fill="${fr}" d="${thin}"/>` +
+    `<path class="thick" fill-rule="evenodd" fill="${frh}" d="${thick}"/></svg>` +
+    (g.kind === "unknown" ? `<span class="q" style="width:${q}px;height:${q}px">${SYM.unknown}</span>` : "") +
+    (g.guide ? `<span class="pip">${MARK[g.guide === "match" ? "tick" : "warn"]}</span>` : "") +
+    (awaiting(s) ? `<span class="cue">Copy now</span>` : "") +
+    `<i class="nail"></i>`;
+  el.setAttribute("aria-label", accName(s));
+}
+
+function layout() {
+  const aw = tray.clientWidth - 32, ah = tray.clientHeight - 32;
+  scale = Math.min(aw / 768, ah / 676, 66 / 78);
+  const dw = Math.round(768 * scale), dh = Math.round(676 * scale);
+  doll.style.width = dw + "px"; doll.style.height = dh + "px";
+  doll.style.left = Math.round((tray.clientWidth - dw) / 2) + "px";
+  doll.style.top = Math.round((tray.clientHeight - dh) / 2) + "px";
+  for (const s of cells) {
+    const x0 = Math.round(s.x * scale), y0 = Math.round(s.y * scale);
+    s.w = Math.round((s.x + s.c * 78) * scale) - x0; s.h = Math.round((s.y + s.r * 78) * scale) - y0;
+    s.cell = 78 * scale;
+    Object.assign(s.el.style, { left: x0 + "px", top: y0 + "px", width: s.w + "px", height: s.h + "px" });
+    paint(s);
+  }
+  doll.dataset.cell = (78 * scale).toFixed(2);
+  if (tipFor) place(tipFor);
+}
+
+function build() {
+  for (const d of SLOTS) {
+    const s = { ...d };
+    s.el = document.createElement("button");
+    s.el.type = "button";
+    s.el.className = "slot";
+    s.el.tabIndex = -1;
+    s.el.dataset.key = d.key;
+    s.el._s = s;
+    doll.appendChild(s.el);
+    cells.push(s);
+    s.el.addEventListener("pointerenter", () => {
+      clearTimeout(dwell);
+      if (pinned) return;
+      dwell = setTimeout(() => showTip(s, false), 120);
+    });
+    s.el.addEventListener("pointerleave", () => {
+      clearTimeout(dwell);
+      if (!pinned && tipFor === s && !s.el.matches(":focus-visible") && forcedHover !== s) hideTip();
+    });
+    s.el.addEventListener("click", () => { setRoving(s); pinned === s ? unpin(false) : pin(s); });
+    s.el.addEventListener("focus", () => {
+      setRoving(s);
+      if (quiet) { quiet = false; return; }
+      if (!pinned && s.el.matches(":focus-visible")) { clearTimeout(dwell); showTip(s, false); }
+    });
+    s.el.addEventListener("blur", () => {
+      if (!pinned && tipFor === s && !s.el.matches(":hover") && forcedHover !== s) setTimeout(() => { if (!pinned && tipFor === s && !s.el.matches(":focus-visible")) hideTip(); }, 0);
+    });
+    s.el.addEventListener("keydown", e => onCellKey(e, s));
+  }
+  setRoving(cells[0]);
+}
+
+function setRoving(s) {
+  if (roving) roving.el.tabIndex = -1;
+  roving = s; s.el.tabIndex = 0;
+}
+
+function nearest(from, key) {
+  const c = o => ({ x: o.x + o.c * 39, y: o.y + o.r * 39 });
+  const a = c(from);
+  let best = null, bs = Infinity;
+  for (const s of cells) {
+    if (s === from) continue;
+    const b = c(s), dx = b.x - a.x, dy = b.y - a.y;
+    const along = key === "ArrowRight" ? dx : key === "ArrowLeft" ? -dx : key === "ArrowDown" ? dy : -dy;
+    const across = key === "ArrowRight" || key === "ArrowLeft" ? Math.abs(dy) : Math.abs(dx);
+    if (along <= 1) continue;
+    const score = along + 2 * across;
+    if (score < bs) { bs = score; best = s; }
+  }
+  return best;
+}
+
+function onCellKey(e, s) {
+  let to = null;
+  if (e.key.startsWith("Arrow")) to = nearest(s, e.key);
+  else if (e.key === "Home") to = cells[0];
+  else if (e.key === "End") to = cells[cells.length - 1];
+  else if (e.key === "Enter" || e.key === " ") { e.preventDefault(); pinned === s ? unpin(true) : pin(s); return; }
+  else return;
+  e.preventDefault();
+  if (to) { setRoving(to); to.el.focus(); if (pinned) pin(to); }
+}
+
+// Tooltip (v3 §7 content and behaviour; pictographs replaced by our marks or by words)
+function guideHTML(g) {
+  if (g.kind === "unknown") return `<h3 class="sc">Your guide</h3><div class="gl">movement speed</div>`;
+  if (g.guide === "match") return `<h3 class="sc">Your guide</h3><div class="gl good">${MARK.tick}<span>Matches your guide</span></div>`;
+  if (g.guide === "partial") return `<h3 class="sc">Your guide</h3>` +
+    `<div class="gl">Target: Energy shield, Lightning resistance, Spirit</div>` +
+    `<div class="gl good">${MARK.tick}<span>you have it: Energy shield, Lightning resistance</span></div>` +
+    `<div class="gl warn">${MARK.warn}<span>not on this item: Spirit</span></div>` +
+    `<div class="gl">2 of 3 guide mods</div>`;
+  return `<h3 class="sc">Your guide</h3><div class="gl">Not in your guide</div>`;
+}
+
+function tipHTML(s, pin) {
+  const g = gearOf(s), l = label(s);
+  let head, body = "";
+  if (g.kind === "item") {
+    head = `<p class="tn sc">${g.name}</p>` + (g.base && g.base !== g.name ? `<div class="tb">${g.base}</div>` : "") +
+           `<div class="tm">${l} · ${g.rar} · ${g.when}</div>`;
+    if (g.mods) body += `<div class="rule"></div>` + g.mods.map(m => `<div class="mod">${m}</div>`).join("");
+    body += `<div class="rule"></div>` + guideHTML(g);
+  } else if (g.kind === "empty") {
+    head = `<p class="tn">Nothing equipped</p><div class="tm">${l} · ${g.when}</div>`;
+  } else if (g.kind === "unknown") {
+    head = `<p class="tn">Not known yet</p><div class="tm">${l} · Unknown</div>`;
+    body = `<div class="rule"></div><div class="tt">poe-coach hasn't seen your boots yet. Hover them in game and press Ctrl+C, or sync your build in PoB2.</div>` +
+           `<div class="rule"></div>` + guideHTML(g);
+  } else {
+    head = `<p class="tn sc">${g.by}</p><div class="tm">${l}</div>`;
+    body = `<div class="rule"></div><div class="tt">Your two-handed staff fills both hands in this set.</div>`;
+  }
+  let foot;
+  if (pin) {
+    foot = `<div class="row acts"><button class="btn" type="button">Copy this slot</button>` +
+           (g.src === "Captured" ? `<button class="btn" type="button">Clear captured</button>` : "") + `</div>` +
+           `<div class="tf">Esc or click away to close</div>`;
+  } else foot = `<div class="tf">Click or press Enter to pin</div>`;
+  return `<div class="in">${pin ? `<button class="tx" type="button" aria-label="Close item details">${CLOSE_G}</button>` : ""}` +
+         head + body + `<div class="rule"></div>` + foot + `</div>`;
+}
+
+function showTip(s, pin) {
+  const g = gearOf(s);
+  tipFor = s;
+  tip.innerHTML = tipHTML(s, pin);
+  const rar = g.kind === "item" ? g.rar : "Normal";
+  tip.style.setProperty("--hot", g.kind === "item" ? `var(--R_${RAR[rar]})` : "var(--IRON)");
+  tip.dataset.rar = g.kind === "item" ? rar : g.kind;
+  if (pin) { tip.setAttribute("role", "dialog"); tip.setAttribute("aria-label", `${label(s)} details`); }
+  else { tip.setAttribute("role", "tooltip"); tip.removeAttribute("aria-label"); }
+  tip.hidden = false;
+  for (const c of cells) c.el.removeAttribute("aria-describedby");
+  if (!pin) { tip.id = "tip"; s.el.setAttribute("aria-describedby", "tip"); }
+  const x = $(".tx", tip);
+  if (x) x.addEventListener("click", () => unpin(true));
+  place(s);
+}
+
+// Tooltip placement (v4c): the tip stays inside the gear tray so it never hides the stats column.
+// Order: left of the slot, right of it, under it, over it. If none fits whole, the spot inside the tray that covers
+// the least of the slot (the slot's own frame stays visible as far as the tray allows).
+function place(s) {
+  const r = s.el.getBoundingClientRect(), t = tray.getBoundingClientRect();
+  const tw = tip.offsetWidth, th = tip.offsetHeight, m = 8, gap = 10;
+  const L = t.left + m, R = t.right - m, T = t.top + m, B = t.bottom - m;
+  const clampX = x => Math.max(L, Math.min(x, R - tw)), clampY = y => Math.max(T, Math.min(y, B - th));
+  const cx = r.left + r.width / 2 - tw / 2;
+  const tries = [
+    ["left", r.left - gap - tw, clampY(r.top)], ["right", r.right + gap, clampY(r.top)],
+    ["under", clampX(cx), r.bottom + gap], ["over", clampX(cx), r.top - gap - th],
+  ];
+  const fits = ([, x, y]) => x >= L && x + tw <= R && y >= T && y + th <= B;
+  const cover = ([, x, y]) => Math.max(0, Math.min(x + tw, r.right) - Math.max(x, r.left)) * Math.max(0, Math.min(y + th, r.bottom) - Math.max(y, r.top));
+  // the pinned slot's 6 px bone nail (top right, 5 px in) must never be covered
+  const onNail = ([, x, y]) => x < r.right - 5 && x + tw > r.right - 11 && y < r.top + 11 && y + th > r.top + 5;
+  let best = tries.find(fits);
+  if (!best) best = tries.map(([side, x, y]) => [side, clampX(x), clampY(y)]).sort((a, b) => (onNail(a) - onNail(b)) || (cover(a) - cover(b)))[0];
+  const [side, x, y] = best;
+  tip.dataset.side = side;
+  tip.style.left = Math.round(x) + "px"; tip.style.top = Math.round(y) + "px";
+  const g = gearOf(s), fw = tw - 6, fh = th - 6;
+  const rar = g.kind === "item" ? g.rar : "Normal";
+  const cut = rar === "Magic" || rar === "Unique";
+  tip.style.clipPath = cut ? `polygon(${7}px 0, calc(100% - 7px) 0, 100% 7px, 100% calc(100% - 7px), calc(100% - 7px) 100%, 7px 100%, 0 calc(100% - 7px), 0 7px)` : "none";
+  let f = $(".tfr", tip);
+  if (!f) { tip.insertAdjacentHTML("afterbegin", `<svg class="tfr" aria-hidden="true"></svg>`); f = $(".tfr", tip); }
+  f.setAttribute("width", fw); f.setAttribute("height", fh); f.setAttribute("viewBox", `0 0 ${fw} ${fh}`);
+  f.innerHTML = `<path fill-rule="evenodd" fill="${g.kind === "item" ? "var(--hot)" : "var(--IRON)"}" d="${frame(fw, fh, rar, 1)}"/>`;
+}
+
+function hideTip() {
+  tip.hidden = true; tip.innerHTML = ""; tipFor = null;
+  for (const c of cells) c.el.removeAttribute("aria-describedby");
+}
+
+function pin(s) {
+  if (pinned) pinned.el.classList.remove("pinned");
+  pinned = s; s.el.classList.add("pinned"); s.el.setAttribute("aria-pressed", "true");
+  for (const c of cells) if (c !== s) c.el.removeAttribute("aria-pressed");
+  clearTimeout(dwell);
+  showTip(s, true);
+}
+
+function unpin(returnFocus) {
+  const s = pinned;
+  if (!s) return;
+  s.el.classList.remove("pinned"); s.el.removeAttribute("aria-pressed");
+  pinned = null; hideTip();
+  // Focus goes back to the cell without re-opening its hover tip (Esc means closed)
+  if (returnFocus) { quiet = document.activeElement !== s.el; s.el.focus({ focusVisible: true }); }
+}
+
+function setSet(n, animate) {
+  if (n === set) return;
+  set = n;
+  for (const b of document.querySelectorAll(".seg .btn")) b.setAttribute("aria-pressed", String(+b.dataset.set === n));
+  if (pinned && pinned.weapon) unpin(false);
+  if (tipFor && tipFor.weapon) hideTip();
+  for (const s of cells) if (s.weapon) {
+    paint(s);
+    if (animate) {
+      s.el.classList.add("swap");
+      s.el.addEventListener("animationend", () => s.el.classList.remove("swap"), { once: true });
+    }
+  }
+}
+
+function setCapture(on) {
+  capture = on;
+  $("#left").classList.toggle("capturing", on);
+  $("#banner").hidden = !on;
+  $("#copyGear").setAttribute("aria-pressed", String(on));
+  for (const s of cells) if (s.key === "Boots") paint(s);
+  if (!on && document.activeElement && document.activeElement.closest("#banner")) $("#copyGear").focus();
+}
+
+document.addEventListener("pointerdown", e => {
+  if (pinned && !tip.contains(e.target) && !e.target.closest(".slot")) unpin(false);
+});
+document.addEventListener("keydown", e => {
+  if (e.key === "Escape") {
+    if (pinned) { e.preventDefault(); unpin(true); return; }
+    if (tipFor) { hideTip(); return; }
+    if (capture) { setCapture(false); return; }
+  }
+  if ((e.key === "x" || e.key === "X") && !e.ctrlKey && !e.altKey && !e.metaKey && document.activeElement && document.activeElement.closest("#gear")) {
+    setSet(set === 1 ? 2 : 1, true);
+  }
+});
+for (const b of document.querySelectorAll(".seg .btn")) b.addEventListener("click", () => setSet(+b.dataset.set, true));
+$("#copyGear").addEventListener("click", () => setCapture(!capture));
+$("#done").addEventListener("click", () => setCapture(false));
+$("#skip").addEventListener("click", () => setCapture(false));
+
+// Tabs: Tab lands on the selected tab; Left and Right move and select (wrapping), Home and End go to the first and last
+const tabs = [...document.querySelectorAll(".tab")];
+function selectTab(t) {
+  for (const o of tabs) { o.setAttribute("aria-selected", String(o === t)); o.tabIndex = o === t ? 0 : -1; }
+  t.focus();
+}
+for (const t of tabs) {
+  t.addEventListener("click", () => selectTab(t));
+  t.addEventListener("keydown", e => {
+    const i = tabs.indexOf(t);
+    const to = e.key === "ArrowRight" ? tabs[(i + 1) % tabs.length] : e.key === "ArrowLeft" ? tabs[(i + tabs.length - 1) % tabs.length]
+             : e.key === "Home" ? tabs[0] : e.key === "End" ? tabs[tabs.length - 1] : null;
+    if (to) { e.preventDefault(); selectTab(to); }
+  });
+}
+// Whole-pixel tabs (v4c): each tab gets a whole-pixel width and the row a whole-pixel left edge, so no two tab boxes
+// share a fraction of a pixel (Firefox gave Tree and Guide a 0.017 px overlap at 960). Qt lays out in whole pixels anyway.
+const tabRow = $(".tabs");
+function snapTabs() {
+  tabRow.style.transform = ""; tabRow.style.left = "";
+  for (const t of tabs) t.style.width = "";
+  for (const t of tabs) t.style.width = Math.ceil(t.getBoundingClientRect().width) + "px";
+  const total = tabs.reduce((a, t) => a + parseInt(t.style.width, 10), 0);
+  tabRow.style.transform = "none";
+  tabRow.style.left = Math.round((tabRow.offsetParent.clientWidth - total) / 2) + "px";
+}
+
+// Long names (v4c): one line with an ellipsis; when cut, the full name is the plate's tooltip. ?name= tries a long one.
+const nameEl = $("#plate .name");
+if (P.get("name")) nameEl.textContent = P.get("name");
+function fitName() {
+  if (nameEl.scrollWidth > nameEl.clientWidth) nameEl.title = nameEl.textContent; else nameEl.removeAttribute("title");
+}
+
+// Name plate: hand-cut bottom edge, static, 0 to 3 px (same points as plate.png)
+const CUT = [[0, 1], [0.06, 2.5], [0.13, 0.5], [0.21, 2], [0.27, 3], [0.36, 1], [0.44, 0], [0.52, 2], [0.61, 1.5],
+             [0.67, 3], [0.75, 0.5], [0.83, 2], [0.9, 1], [0.96, 2.5], [1, 0]];
+$("#plate").style.clipPath = "polygon(0 0, 100% 0, " +
+  CUT.slice().reverse().map(([fx, dy]) => `${(fx * 100).toFixed(0)}% calc(100% - ${dy}px)`).join(", ") + ")";
+
+if (P.get("titlebar") === "native") win.classList.add("native");
+build();
+layout();
+snapTabs(); fitName();
+document.fonts.ready.then(() => { snapTabs(); fitName(); layout(); });
+window.addEventListener("resize", () => { layout(); snapTabs(); fitName(); });
+if (P.get("set") === "2") setSet(2, false);
+if (P.get("capture") === "1") setCapture(true);
+const byKey = k => cells.find(s => s.key.toLowerCase() === (k || "").toLowerCase());
+if (P.get("hover") && byKey(P.get("hover"))) { forcedHover = byKey(P.get("hover")); forcedHover.el.classList.add("lit"); showTip(forcedHover, false); }
+if (P.get("pin") && byKey(P.get("pin"))) { setRoving(byKey(P.get("pin"))); pin(byKey(P.get("pin"))); }
+</script>
+</body>
+</html>

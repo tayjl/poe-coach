@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 192" width="96" height="192">
+<!-- idea: a head-heavy mace leaning right; a faceted ball with five uneven spikes and a band cut, a haft with two wrap cuts, a lanyard loop hanging off the butt to the left -->
+<!-- accident: one spike is missing, broken to a stub at the lower right -->
+<title>mace</title>
+<path fill="#FFFFFF" fill-rule="evenodd" d="M55 29.5 L60.5 11.5 L64.5 30 L69 32 L71 34 L85 22.5 L75 42 L75 45 L91 49 L74 52 L73 54 L71.5 55.5 L75 59 L69 57.5 L64 60 L59.5 64.5 L42.5 178.5 L44 182.5 L38.5 185 L33.5 182 L29 184.5 L21 190.5 L16.5 187.5 L22 179 L32 173.5 L34.5 172 L50.5 63.5 L52 58 L45.5 48 L45 46 L29 41 L46.5 40 L48 36 L38.5 19.5 L51 32.5 Z M50 44 L52 46 L68 41 Z M45 118.5 L45 121 L48.5 120 Z M42 139 L42.5 141.5 L45.5 140 Z M31.5 177 L29.5 181.5 L21 185 Z"/>
+<path fill="#FFFFFF" d="M80 110 L83.5 107.5 L83 112 Z"/>
+</svg>

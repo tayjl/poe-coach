@@ -1,5 +1,6 @@
 """Engine-backed tests (`-m pob`): the real PoB2 worker. They skip when the engine is missing."""
 
+import re
 import statistics
 import time
 from pathlib import Path
@@ -56,6 +57,97 @@ def test_jane_lich_matches_the_stats_saved_by_the_gui(load_fixture):
         assert stats[key] == pytest.approx(saved[key], rel=0.01), key
 
 
+def _saved(name: str) -> dict[str, float]:
+    root = ElementTree.parse(FIXTURES / name).getroot()
+    return {el.get("stat"): float(el.get("value", 0)) for el in root.iter("PlayerStat")}
+
+
+def test_extra_stats_match_the_gui_on_a_build_with_requirements(engine_copy):
+    """titan_2h.xml was moved to tree 1_0, so only the unedited 0_5 build matches its saved
+    values."""
+    from poecoach.calc.engine import EngineClient
+    from poecoach.engine.manager import LegacyTreeError
+
+    manager = engine_copy
+    try:
+        manager.install_legacy_tree()
+    except LegacyTreeError as e:
+        pytest.skip(f"cannot reach the release asset: {e}")
+    xml = (FIXTURES / "titan_2h_tree05.xml").read_text(encoding="utf-8")
+    client = EngineClient(manager.version_dir(manager.status().active_version), manager.root / "u")
+    try:
+        stats = client.load(xml)
+    finally:
+        client.close()
+    saved = _saved("titan_2h_tree05.xml")
+    assert (stats["ReqDex"], stats["Dex"]) == (35, 33)
+    for key in (
+        "PhysicalMaximumHitTaken",
+        "FireMaximumHitTaken",
+        "ColdMaximumHitTaken",
+        "LightningMaximumHitTaken",
+        "ChaosMaximumHitTaken",
+        "Armour",
+        "Evasion",
+        "EffectiveBlockChance",
+        "PhysicalDamageReduction",
+        "HitChance",
+        "ReqStr",
+        "ReqInt",
+    ):
+        assert stats[key] == pytest.approx(saved[key], rel=0.02), key
+    # An attack: AverageHit comes from the one weapon hand. With PoB's HitSpeed it gives TotalDPS.
+    per_second = stats["AverageHit"] * stats["HitChance"] / 100 * stats["HitRate"]
+    assert per_second == pytest.approx(stats["TotalDPS"], rel=0.001)
+
+
+def test_extra_stats_of_a_spell_build(load_fixture):
+    stats = load_fixture("jane_lich.xml")
+    saved = _saved("jane_lich.xml")
+    for key in ("FireMaximumHitTaken", "Armour", "Evasion", "ReqDex", "ReqInt"):
+        assert stats[key] == pytest.approx(saved[key], rel=0.01), key
+    # Soul Extraction is damage over time only: no hit, so no average, rate or chance.
+    assert not {"AverageHit", "HitRate", "HitChance"} & stats.keys()
+    assert "unlimited" not in stats
+
+
+def _only_skill(xml: str, name: str, skill_id: str, gem: str, variant: str) -> str:
+    """The build with its first skill group replaced by one gem and made the main skill."""
+    group = (
+        '<Skill mainActiveSkill="1" mainActiveSkillCalcs="1" enabled="true">'
+        f'<Gem nameSpec="{name}" level="19" skillId="{skill_id}" '
+        f'gemId="Metadata/Items/Gems/{gem}" variantId="{variant}" quality="0" count="1" '
+        'enableGlobal1="true" enableGlobal2="true" enabled="true"/></Skill>'
+    )
+    xml = re.sub(r"<Skill .*</Skill>", lambda _: group, xml, count=1, flags=re.S)
+    return xml.replace('mainSocketGroup="3"', 'mainSocketGroup="1"', 1)
+
+
+@pytest.mark.parametrize("skill", ["Skeletal Warrior", "Skeletal Sniper", "Berserk"])
+def test_a_skill_that_does_not_hit_has_no_average_hit(pob_client, skill):
+    xml = (FIXTURES / "titan_2h.xml").read_text(encoding="utf-8")
+    if skill == "Berserk":
+        xml = xml.replace('mainSocketGroup="3"', 'mainSocketGroup="4"', 1)
+    elif skill == "Skeletal Warrior":
+        xml = _only_skill(
+            xml,
+            skill,
+            "SummonSkeletalWarriorsPlayer",
+            "SkillGemSkeletalWarriorWeaponSkill",
+            "SkeletalWarrior",
+        )
+    else:
+        xml = _only_skill(
+            xml,
+            skill,
+            "SummonSkeletalSnipersPlayer",
+            "SkillGemSkeletalWarrior",
+            "SkeletalSniper",
+        )
+    stats = pob_client.load(xml)
+    assert not {"AverageHit", "HitRate", "HitChance"} & stats.keys()
+
+
 def test_titan_loads_with_real_numbers(pob_client, load_fixture):
     stats = load_fixture("titan_2h.xml")
     assert pob_client.version["pob"]
@@ -64,7 +156,7 @@ def test_titan_loads_with_real_numbers(pob_client, load_fixture):
     assert stats["CombinedDPS"] > 0
     assert stats["showAverage"] == 0
     assert stats["dps"] == stats["CombinedDPS"]
-    assert pob_client.stats() == {k: v for k, v in stats.items() if k != "loaded"}
+    assert pob_client.stats() == {k: v for k, v in stats.items() if k not in ("loaded", "items")}
 
 
 def test_full_dps_via_calc_func(pob_client, load_fixture):
@@ -129,9 +221,10 @@ def test_lua_errors_do_not_kill_the_worker(pob_client, load_fixture):
     proc = pob_client._proc
     with pytest.raises(EngineError):
         pob_client.eval_item("Ring 1", "")  # Lua error() inside the op
+    assert pob_client._proc is proc and proc.poll() is None
     with pytest.raises(EngineError):
         pob_client.load("this is not a PoB build")
-    assert pob_client._proc is proc and proc.poll() is None
+    assert proc.poll() is not None  # a failed load may poison the worker, so it is replaced
     assert pob_client.load((FIXTURES / "titan_2h.xml").read_text(encoding="utf-8"))["Life"] > 1000
 
 
@@ -215,3 +308,19 @@ def test_pob_writes_only_into_the_engine_user_dir(tmp_path):
         client.close()
     assert [_snapshot(d) for d in watched] == before
     assert any(user_dir.iterdir())  # whatever PoB writes landed here
+
+
+def test_build_with_a_kalguur_timeless_jewel_loads(load_fixture):
+    """PoB's tree view has no ring art for this jewel on tree 1_0 and errors when drawn."""
+    stats = load_fixture("timeless_kalguur.xml")
+    assert stats["Life"] > 0
+    assert stats.get("dps") is None  # no skills in the trimmed build: unknown, not 0
+
+
+def test_load_gives_each_worn_items_own_numbers(load_fixture):
+    items = load_fixture("titan_2h.xml")["items"]
+    weapon, body = items["Weapon 1"]["weapon"], items["Body Armour"]["armour"]
+    assert weapon["TotalDPS"] > 0 and weapon["PhysicalMax"] > weapon["PhysicalMin"] > 0
+    assert weapon["AttackRate"] > 0 and weapon["CritChance"] > 0
+    assert items["Weapon 1"]["level"] > 0
+    assert body["Armour"] > 1000

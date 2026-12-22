@@ -1,0 +1,16 @@
+# plate_qt_v4: platform windows, families ['Fira Sans', 'Junicode', 'Vollkorn', 'Vollkorn SC']
+proof/grain.png: 96x96, 5664 bytes
+grain on GROUND #0D0E10: relative luminance 0.0044..0.0070; HSV value 16..22 of 255 = swing 2.35% (max 2.5%)
+grain on PIT #060708: relative luminance 0.0021..0.0040; HSV value 8..14 of 255 = swing 2.35% (max 2.5%)
+selected tab 'Character': word 111.1 px, ember seam 139.1 px from x 338.6
+proof/plate.png: 1180x368 (strip 0-44, name plate y 52, column x 8-380)
+
+## plate pairs (WCAG)
+BONE on OXBLOOD: 10.84
+BONE_2 on OXBLOOD: 6.81
+CRIMSON on OXBLOOD: 2.88
+BONE on BLOCK_TOP: 10.45
+IRON_DIM on BLOCK_TOP: 1.23
+BONE_2 on GROUND: 8.84
+EMBER on GROUND: 6.41
+COOLED on GROUND: 1.56

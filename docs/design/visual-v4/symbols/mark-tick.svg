@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16">
+<!-- idea: guide mark "matches", a knife-cut tick: short stub on the left, long arm tapering to a point at the top right -->
+<!-- accident: none (a 16-unit mark, brief §7 slot table: our own small knife-cut SVG) -->
+<title>matches your guide</title>
+<path fill="#FFFFFF" d="M1.5 8.5 L4 6.5 L6.5 9.5 L13 1.5 L14.5 3 L7 14 Z"/>
+</svg>

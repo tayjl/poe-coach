@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 192" width="96" height="192">
+<!-- idea: a full-height staff, shaft bowed a little and leaning right, the head curling left into a crook that holds a caged stone over an open hollow; iron-shod foot -->
+<!-- accident: a split running down into the top of the crook -->
+<title>staff</title>
+<path fill="#FFFFFF" fill-rule="evenodd" d="M33.5 190 L30.5 186 L31 171 L33.5 168 L36.5 150 L39.5 132 L42.5 118 L45.5 96 L47 84 L49.5 52 L50 40 L49 27 L45 19.5 L39 17 L33 18.5 L30 24 L30.5 31 L31.5 35 L28 40.5 L23.5 33 L22.5 22 L27 12.5 L36 6 L47 5 L55.5 9.5 L59.5 19 L59 34 L56.5 46 L56 58 L54 84 L52.5 96 L49.5 118 L46.5 132 L43.5 150 L41 168 L42 171 L40.5 186 Z M44 8 L46.5 8.5 L43.5 14.5 Z M34 174 L34.5 176.5 L39 175 Z"/>
+<path fill="#FFFFFF" fill-rule="evenodd" d="M37.5 18 L42.5 18.5 L45.5 25 L44.5 33.5 L39.5 37 L34.5 33 L34 25 Z M39 21 L41.5 21.5 L40 33 Z"/>
+<path fill="#FFFFFF" d="M66 120 L70 117.5 L69.5 122.5 Z"/>
+<path fill="#FFFFFF" d="M17 64 L20.5 61.5 L20.5 66 Z"/>
+</svg>

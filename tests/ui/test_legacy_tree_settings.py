@@ -42,7 +42,7 @@ def make(qtbot, monkeypatch, status, accept=True, fail=False, result=None):
     svc = LegacyServices(status, fail, result)
     w = MainWindow(svc)
     qtbot.addWidget(w)
-    w.show_settings("Engine")
+    w.show_settings("engine")
     monkeypatch.setattr(w.settings, "_confirm_legacy", lambda: accept)
     return w.settings, svc
 
@@ -50,13 +50,13 @@ def make(qtbot, monkeypatch, status, accept=True, fail=False, result=None):
 def test_unavailable_disables_install(qtbot, monkeypatch):
     s, _ = make(qtbot, monkeypatch, "unavailable")
     assert not s.legacy_install.isEnabled()
-    assert s.legacy_state.text() == "Needs the engine first."
+    assert s.legacy_state.full_text() == "Needs the engine"
 
 
 def test_not_installed_enables_install(qtbot, monkeypatch):
     s, _ = make(qtbot, monkeypatch, "not_installed")
     assert s.legacy_install.isEnabled()
-    assert s.legacy_install.text() == "Install legacy 0.5 tree…"
+    assert s.legacy_install.text() == "Install…"
     assert not s.legacy_remove.isVisibleTo(s)
 
 
@@ -72,7 +72,7 @@ def test_accept_records_consent_then_installs(qtbot, monkeypatch):
     s.legacy_install.click()
     qtbot.waitUntil(lambda: s.legacy_remove.isVisibleTo(s))
     assert svc.calls == ["consent", "install"]
-    assert s.legacy_state.text() == "Installed."
+    assert s.legacy_state.full_text() == "✓ Installed"
     assert not s.legacy_install.isVisibleTo(s)
 
 
@@ -88,7 +88,7 @@ def test_remove_returns_to_not_installed(qtbot, monkeypatch):
 def test_failure_shows_plain_message(qtbot, monkeypatch):
     s, svc = make(qtbot, monkeypatch, "not_installed", fail=True)
     s.legacy_install.click()
-    qtbot.waitUntil(lambda: s.legacy_state.text() == f"✕ {LEGACY_FAILED}")
+    qtbot.waitUntil(lambda: s.legacy_state.full_text() == f"✕ {LEGACY_FAILED}")
     assert svc.calls == ["consent", "install"]
     assert s.legacy_install.isEnabled()
     assert not s.legacy_progress_row.isVisibleTo(s)
@@ -120,7 +120,7 @@ def test_cancel_result_shows_plain_status(qtbot, monkeypatch):
     s, svc = make(qtbot, monkeypatch, "not_installed", result=("not_installed", None))
     s.legacy_install.click()
     qtbot.waitUntil(lambda: "install" in svc.calls and not s.legacy_progress_row.isVisibleTo(s))
-    assert s.legacy_state.text() == "Not installed."
+    assert s.legacy_state.full_text() == "Not installed"
     assert s.legacy_state.property("role") == "secondary"
     assert s.legacy_install.isEnabled()
 
@@ -129,8 +129,8 @@ def test_failure_message_shown_verbatim_with_error_prefix(qtbot, monkeypatch):
     msg = "The download didn't match what we expected. Try again later."
     s, _ = make(qtbot, monkeypatch, "not_installed", result=("not_installed", msg))
     s.legacy_install.click()
-    qtbot.waitUntil(lambda: msg in s.legacy_state.text())
-    assert s.legacy_state.text() == f"✕ {msg}"
+    qtbot.waitUntil(lambda: msg in s.legacy_state.full_text())
+    assert s.legacy_state.full_text() == f"✕ {msg}"
     assert s.legacy_state.property("role") == "error"
     assert s.legacy_install.isEnabled()
 
@@ -138,7 +138,7 @@ def test_failure_message_shown_verbatim_with_error_prefix(qtbot, monkeypatch):
 def test_unexpected_exception_shows_legacy_failed(qtbot, monkeypatch):
     s, _ = make(qtbot, monkeypatch, "not_installed", fail=True)
     s.legacy_install.click()
-    qtbot.waitUntil(lambda: s.legacy_state.text() == f"✕ {LEGACY_FAILED}")
+    qtbot.waitUntil(lambda: s.legacy_state.full_text() == f"✕ {LEGACY_FAILED}")
     assert s.legacy_state.property("role") == "error"
 
 

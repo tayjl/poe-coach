@@ -13,3 +13,18 @@ Thumbs.db
 
 .ruff_cache/
 .pytest_cache/
+.hermes-handoff/
+docs/design/visual-v4/fonts/
+docs/design/visual-v4/shots/
+docs/design/visual-v4/ux-shots-*/
+docs/design/visual-v4/page-shots/
+docs/design/visual-v4/proof/
+docs/design/visual-v4/sheet/
+docs/design/visual-v4/ux-scripts*/
+docs/design/visual-v4/**/*.png
+docs/design/visual-v4/*.html
+!docs/design/visual-v4/*.src.html
+docs/design/visual-v4/BRIEF.md
+docs/design/visual-v4/check-mock-v4b.*
+docs/design/visual-v4/check-mock-v4c.*
+docs/design/visual-v4/check-pages-v4.json

@@ -35,6 +35,8 @@ class Quest:
     options: tuple[str, ...]
     points: int
     area_level: int = 0
+    info: str = ""
+    stat: str = ""  # empty for a list quest: its rewards are the options
 
 
 @functools.cache
@@ -58,6 +60,8 @@ def quests() -> tuple[Quest, ...]:
                 options=tuple(q.get("options", ())),
                 points=q["quest_points"],
                 area_level=q["area_level"],
+                info=q["info"],
+                stat=q.get("stat", ""),
             )
         )
     return tuple(out)

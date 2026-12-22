@@ -9,10 +9,12 @@ _ASCENDANCIES: dict[str, tuple[str, ...]] = {
     "Warrior": ("Titan", "Warbringer", "Smith of Kitava"),
     "Mercenary": ("Witchhunter", "Gemling Legionnaire", "Tactician"),
     "Ranger": ("Deadeye", "Pathfinder"),
-    "Huntress": ("Amazon", "Ritualist"),
+    "Huntress": ("Amazon", "Spirit Walker", "Ritualist"),
+    "Duelist": ("Master at Arms", "Knight"),
+    "Shadow": ("Assassin", "Infiltrator"),
     "Witch": ("Infernalist", "Blood Mage", "Lich", "Abyssal Lich"),
     "Sorceress": ("Stormweaver", "Chronomancer", "Disciple of Varashta"),
-    "Monk": ("Invoker", "Acolyte of Chayula"),
+    "Monk": ("Martial Artist", "Invoker", "Acolyte of Chayula"),
     "Druid": ("Oracle", "Shaman"),
 }
 

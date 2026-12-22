@@ -1,0 +1,1548 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<PathOfBuilding2>
+	<Build level="100" className="Witch" ascendClassName="Infernalist" targetVersion="0_1" characterLevelAutoMode="false" mainSocketGroup="2" viewMode="IMPORT">
+		<Buffs combatList="" buffList="Flame Wall, Frost Wall, Pain Offering" curseList="Flammability" />
+		<TimelessData devotionVariant2="1" searchListFallback="" searchList="" socketFilterDistance="0" devotionVariant1="1" />
+	</Build>
+	<Tree activeSpec="1">
+		<Spec masteryEffects="" title="Higher Budget Level 100 Against the Darkness" ascendClassId="1" nodes="38732,18348,20388,54447,59541,33240,21984,48552,46384,61403,4031,27491,17229,17871,23382,47759,14945,34493,61027,517,7793,41965,3823,60230,61419,41263,45343,30720,3443,22314,4140,8983,50104,7424,17501,15809,59362,24135,33404,31238,14439,61026,23078,28475,18746,57710,47155,8957,63545,15782,56349,40894,59093,1447,34840,64379,27581,49593,57821,56935,40200,29148,62677,47976,4739,5728,37974,65328,15885,1755,17973,7960,49256,32699,55888,37594,51184,46819,25363,57021,32672,8616,35896,39037,61834,59538,50816,14548,23880,22691,22821,9642,61842,55180,54036,31175,33631,5314,13701,49512,62230,46554,1823,1218,29009,32474,26196,48565,50510,18845,3251,17378,45918,34531,1433,4295,46628,39470,50483,36994,14446,10131,33612,54964,33722,3025,22393,17754,22783,28458,4725,38972" secondaryAscendClassId="nil" treeVersion="1_0" classId="3">
+			<URL>
+				https://www.pathofexile.com/passive-skill-tree/AAAABgMBgpdMR6xPpOiVgdhV4L2otTDv2w-_a2NDTUXPW1a6jzphhr3uYwIFHnGj7Q7v60bv66EvsR94AA1zVyoQLCMXw7gdAERdPcHn4l5Hgnx6Bjhn7mJaJm87STrhbrgzIv34OT2m3B2fvubVBaeIGPt7a73BueHd3medCHHc9NW7aBKDFmCUVv8wPg0G20Y1HxjAaNpQktrH8LbjYxPevX-gIaiMOJh98YroksaAONRdSFijWSUlqvGS14zTFHnHg18UwjWFwWjzFrXaBx8EwnFRftpmVL21xU5JnQyzQ-KzXobjBZkQx7Ykmi7FM5CCOG4nk4NM1rSDugvRV3lFWlj_byoSdZg8AAA=
+			</URL>
+			<Sockets>
+				<Socket nodeId="7960" itemId="4" />
+				<Socket nodeId="32763" itemId="21" />
+				<Socket nodeId="28475" itemId="23" />
+				<Socket nodeId="26196" itemId="22" />
+				<Socket nodeId="21984" itemId="38" />
+				<Socket nodeId="61419" itemId="17" />
+				<Socket nodeId="41263" itemId="17" />
+				<Socket nodeId="33631" itemId="37" />
+				<Socket nodeId="61834" itemId="14" />
+			</Sockets>
+			<Overrides>
+				<AttributeOverride dexNodes="" intNodes="59538,57821,56935,48552,62677,61403,47976,33722,14446,31238,32474,5314,46554,57710,46819,1433,46628,15782,50104,39037,59093,34840,29009,23382,3251,10131,8616,4140" strNodes="35896,38732,59362,15885,49512,29148,3025" />
+			</Overrides>
+		</Spec>
+		</Tree>
+	<Skills sortGemsByDPSField="CombinedDPS" activeSkillSet="1" sortGemsByDPS="true" defaultGemQuality="20" defaultGemLevel="normalMaximum" showSupportGemTypes="ALL">
+		<SkillSet title="--- Final Skills ---" id="1">
+			<Skill mainActiveSkillCalcs="1" includeInFullDPS="false" label="------- Minions --------" enabled="true" mainActiveSkill="1" />
+			<Skill mainActiveSkillCalcs="1" includeInFullDPS="true" label="" enabled="true" mainActiveSkill="1">
+				<Gem statSetIndex="nil" enableGlobal2="true" skillMinionSkillCalcs="1" skillMinionCalcs="RaisedSkeletonArsonist" level="21" enableGlobal1="true" variantId="SkeletalArsonist" skillId="SummonSkeletalArsonistsPlayer" skillMinionSkill="1" quality="20" gemId="Metadata/Items/Gems/SkillGemSkeletalArsonist" nameSpec="Skeletal Arsonist" enabled="true" count="39" statSetIndexCalcs="nil" skillMinion="RaisedSkeletonArsonist">
+					<MinionSkillIndexLookup grantedEffect="SummonSkeletalArsonistsPlayer">
+						<MinionSkillIndexMap statSetIndex="1" skillIndex="1" />
+					</MinionSkillIndexLookup>
+				</Gem>
+				<Gem statSetIndex="nil" enableGlobal2="true" level="1" enableGlobal1="true" variantId="FasterAttackSupport" skillId="SupportFasterAttackPlayer" quality="20" gemId="Metadata/Items/Gems/SupportGemMartialTempo" nameSpec="Martial Tempo" enabled="true" count="1" statSetIndexCalcs="nil" />
+				<Gem statSetIndex="nil" enableGlobal2="true" level="1" enableGlobal1="true" variantId="AddedFireDamageSupport" skillId="SupportAddedFireDamagePlayer" quality="20" gemId="Metadata/Items/Gems/SupportGemFireInfusion" nameSpec="Fire Infusion" enabled="true" count="1" statSetIndexCalcs="nil" />
+				<Gem statSetIndex="nil" enableGlobal2="true" level="1" enableGlobal1="true" variantId="MultipleProjectilesSupport" skillId="SupportMultipleProjectilesPlayer" quality="20" gemId="Metadata/Items/Gems/SupportGemScattershot" nameSpec="Scattershot" enabled="true" count="1" statSetIndexCalcs="nil" />
+				<Gem statSetIndex="nil" enableGlobal2="true" level="1" enableGlobal1="true" variantId="ConcentratedEffectSupport" skillId="SupportConcentratedEffectPlayer" quality="20" gemId="Metadata/Items/Gems/SupportGemConcentratedEffect" nameSpec="Concentrated Effect" enabled="true" count="1" statSetIndexCalcs="nil" />
+				<Gem statSetIndex="nil" enableGlobal2="true" level="1" enableGlobal1="true" variantId="ImmolateSupport" skillId="SupportImmolatePlayer" quality="20" gemId="Metadata/Items/Gems/SupportGemImmolate" nameSpec="Immolate" enabled="true" count="1" statSetIndexCalcs="nil" />
+				<Gem statSetIndex="nil" enableGlobal2="true" level="1" enableGlobal1="true" variantId="FeedingFrenzySupport" skillId="SupportFeedingFrenzyPlayer" quality="20" gemId="Metadata/Items/Gems/SupportGemFeedingFrenzy" nameSpec="Feeding Frenzy" enabled="false" count="1" statSetIndexCalcs="nil" />
+			</Skill>
+			<Skill mainActiveSkillCalcs="1" includeInFullDPS="true" label="" enabled="true" mainActiveSkill="1">
+				<Gem statSetIndex="nil" enableGlobal2="true" skillMinionSkillCalcs="1" level="20" enableGlobal1="true" variantId="RagingSpirits" skillId="RagingSpiritsPlayer" skillMinionSkill="1" quality="20" gemId="Metadata/Items/Gem/SkillGemRagingSpirits" nameSpec="Raging Spirits" enabled="true" count="11" statSetIndexCalcs="nil" skillMinion="SummonedRagingSpirit" />
+				<Gem statSetIndex="nil" enableGlobal2="true" level="1" enableGlobal1="true" variantId="FirePenetrationSupport" skillId="SupportFirePenetrationPlayer" quality="20" gemId="Metadata/Items/Gems/SupportGemFirePenetration" nameSpec="Fire Penetration" enabled="true" count="1" statSetIndexCalcs="nil" />
+				<Gem statSetIndex="nil" enableGlobal2="true" level="1" enableGlobal1="true" variantId="FireMasterySupport" skillId="SupportFireMasteryPlayer" quality="20" gemId="Metadata/Items/Gems/SupportGemFireMastery" nameSpec="Fire Mastery" enabled="true" count="1" statSetIndexCalcs="nil" />
+				<Gem statSetIndex="nil" enableGlobal2="true" level="1" enableGlobal1="true" variantId="FeedingFrenzySupport" skillId="SupportFeedingFrenzyPlayer" quality="20" gemId="Metadata/Items/Gems/SupportGemFeedingFrenzy" nameSpec="Feeding Frenzy" enabled="true" count="1" statSetIndexCalcs="nil" />
+				<Gem statSetIndex="nil" enableGlobal2="true" level="1" enableGlobal1="true" variantId="InfernalLegionSupport" skillId="SupportInfernalLegionPlayer" quality="20" gemId="Metadata/Items/Gems/SupportGemInfernalLegion" nameSpec="Infernal Legion" enabled="true" count="1" statSetIndexCalcs="nil" />
+				<Gem statSetIndex="nil" enableGlobal2="true" level="1" enableGlobal1="true" variantId="HeftSupport" skillId="SupportHeftPlayer" quality="20" gemId="Metadata/Items/Gem/SupportGemHeft" nameSpec="Heft" enabled="true" count="1" statSetIndexCalcs="nil" />
+				<Gem statSetIndex="nil" enableGlobal2="true" level="1" enableGlobal1="true" variantId="FireExposureSupport" skillId="SupportFireExposurePlayer" quality="20" gemId="Metadata/Items/Gems/SupportGemFireExposure" nameSpec="Fire Exposure" enabled="false" count="1" statSetIndexCalcs="nil" />
+			</Skill>
+			<Skill mainActiveSkillCalcs="1" includeInFullDPS="true" label="" enabled="true" mainActiveSkill="1">
+				<Gem statSetIndex="nil" enableGlobal2="true" skillMinionSkillCalcs="1" level="20" enableGlobal1="true" variantId="SkeletalCleric" skillId="SummonSkeletalClericsPlayer" skillMinionSkill="1" quality="20" gemId="Metadata/Items/Gems/SkillGemSkeletalCleric" nameSpec="Skeletal Cleric" enabled="true" count="1" statSetIndexCalcs="nil" skillMinion="RaisedSkeletonCleric" />
+				<Gem statSetIndex="nil" enableGlobal2="true" level="1" enableGlobal1="true" variantId="CooldownReductionSupport" skillId="SupportCooldownReductionPlayer" quality="20" gemId="Metadata/Items/Gems/SupportGemIngenuity" nameSpec="Ingenuity" enabled="true" count="1" statSetIndexCalcs="nil" />
+				<Gem statSetIndex="nil" enableGlobal2="true" level="1" enableGlobal1="true" variantId="MeatShieldSupport" skillId="SupportMeatShieldPlayer" quality="20" gemId="Metadata/Items/Gems/SupportGemMeatShield" nameSpec="Meat Shield" enabled="true" count="1" statSetIndexCalcs="nil" />
+				<Gem statSetIndex="nil" enableGlobal2="true" level="1" enableGlobal1="true" variantId="LastGaspSupport" skillId="SupportLastGaspPlayer" quality="20" gemId="Metadata/Items/Gem/SupportGemLastGasp" nameSpec="Last Gasp" enabled="true" count="1" statSetIndexCalcs="nil" />
+				<Gem statSetIndex="nil" enableGlobal2="true" level="1" enableGlobal1="true" variantId="MinionMasterySupport" skillId="SupportMinionMasteryPlayer" quality="20" gemId="Metadata/Items/Gems/SupportGemMinionMastery" nameSpec="Minion Mastery" enabled="true" count="1" statSetIndexCalcs="nil" />
+			</Skill>
+			<Skill mainActiveSkillCalcs="1" includeInFullDPS="false" label="-------- Tanky Skills --------" enabled="true" mainActiveSkill="1" />
+			<Skill mainActiveSkillCalcs="1" includeInFullDPS="false" label="" enabled="true" mainActiveSkill="1">
+				<Gem statSetIndex="nil" enableGlobal2="true" level="20" enableGlobal1="true" variantId="GrimFeast" skillId="GrimFeastPlayer" quality="20" gemId="Metadata/Items/Gem/SkillGemGrimFeast" nameSpec="Grim Feast" enabled="true" count="1" statSetIndexCalcs="nil" />
+				<Gem statSetIndex="nil" enableGlobal2="true" level="1" enableGlobal1="true" variantId="HerbalismSupport" skillId="SupportHerbalismPlayer" quality="20" gemId="Metadata/Items/Gems/SupportGemHerbalism" nameSpec="Herbalism" enabled="false" count="1" statSetIndexCalcs="nil" />
+				<Gem statSetIndex="nil" enableGlobal2="true" level="1" enableGlobal1="true" variantId="ClaritySupport" skillId="SupportClarityPlayer" quality="20" gemId="Metadata/Items/Gems/SupportGemClarity" nameSpec="Clarity" enabled="false" count="1" statSetIndexCalcs="nil" />
+			</Skill>
+			<Skill mainActiveSkillCalcs="1" includeInFullDPS="true" label="" enabled="true" mainActiveSkill="1">
+				<Gem statSetIndex="nil" enableGlobal2="true" level="20" enableGlobal1="true" variantId="FrostWall" skillId="FrostWallPlayer" quality="20" gemId="Metadata/Items/Gems/SkillGemFrostWall" nameSpec="Frost Wall" enabled="true" count="1" statSetIndexCalcs="nil" />
+				<Gem statSetIndex="nil" enableGlobal2="true" level="1" enableGlobal1="true" variantId="SpellCascadeSupport" skillId="SupportSpellCascadePlayer" quality="20" gemId="Metadata/Items/Gem/SupportGemSpellCascade" nameSpec="Spell Cascade" enabled="true" count="1" statSetIndexCalcs="nil" />
+				<Gem statSetIndex="nil" enableGlobal2="true" level="1" enableGlobal1="true" variantId="GlacierSupport" skillId="SupportGlacierPlayer" quality="20" gemId="Metadata/Items/Gem/SupportGemGlacier" nameSpec="Glacier" enabled="true" count="1" statSetIndexCalcs="nil" />
+				<Gem statSetIndex="nil" enableGlobal2="true" level="1" enableGlobal1="true" variantId="ManaFountainSupport" skillId="SupportManaFountainPlayer" quality="20" gemId="Metadata/Items/Gems/SupportGemFontofMana" nameSpec="Font of Mana" enabled="true" count="1" statSetIndexCalcs="nil" />
+			</Skill>
+			<Skill mainActiveSkillCalcs="1" includeInFullDPS="false" label="-------- Buffs and Debuffs --------" enabled="true" mainActiveSkill="1" />
+			<Skill mainActiveSkillCalcs="1" includeInFullDPS="true" label="" enabled="true" mainActiveSkill="1">
+				<Gem statSetIndex="nil" enableGlobal2="true" level="20" enableGlobal1="true" variantId="PainOffering" skillId="PainOfferingPlayer" quality="20" gemId="Metadata/Items/Gems/SkillGemPainOffering" nameSpec="Pain Offering" enabled="true" count="1" statSetIndexCalcs="nil" />
+				<Gem statSetIndex="nil" enableGlobal2="true" level="1" enableGlobal1="true" variantId="AblationSupport" skillId="SupportAblationPlayer" quality="20" gemId="Metadata/Items/Gem/SupportGemAblation" nameSpec="Ablation" enabled="true" count="1" statSetIndexCalcs="nil" />
+				<Gem statSetIndex="nil" enableGlobal2="true" level="1" enableGlobal1="true" variantId="DanseMacabreSupport" skillId="SupportDanseMacabrePlayer" quality="20" gemId="Metadata/Items/Gem/SupportGemDanseMacabre" nameSpec="Danse Macabre" enabled="true" count="1" statSetIndexCalcs="nil" />
+				<Gem statSetIndex="nil" enableGlobal2="true" level="1" enableGlobal1="true" variantId="RageFountainSupport" skillId="SupportRageFountainPlayer" quality="20" gemId="Metadata/Items/Gems/SupportGemFontofRage" nameSpec="Font of Rage" enabled="true" count="1" statSetIndexCalcs="nil" />
+				<Gem statSetIndex="nil" enableGlobal2="true" level="1" enableGlobal1="true" variantId="IncreasedAreaOfEffectSupport" skillId="SupportIncreasedAreaOfEffectPlayer" quality="20" gemId="Metadata/Items/Gems/SupportGemMagnifiedEffect" nameSpec="Magnified Effect" enabled="true" count="1" statSetIndexCalcs="nil" />
+				<Gem statSetIndex="nil" enableGlobal2="true" level="1" enableGlobal1="true" variantId="MoreDurationSupport" skillId="MoreDurationSupportPlayer" quality="20" gemId="Metadata/Items/Gems/SupportGemPersistence" nameSpec="Persistence" enabled="true" count="1" statSetIndexCalcs="nil" />
+			</Skill>
+			<Skill mainActiveSkillCalcs="1" includeInFullDPS="true" label="" enabled="true" mainActiveSkill="1">
+				<Gem statSetIndex="nil" enableGlobal2="true" level="20" enableGlobal1="true" variantId="FlameWall" skillId="FlameWallPlayer" quality="20" gemId="Metadata/Items/Gems/SkillGemFlameWall" nameSpec="Flame Wall" enabled="true" count="1" statSetIndexCalcs="nil" />
+				<Gem statSetIndex="nil" enableGlobal2="true" level="1" enableGlobal1="true" variantId="WallFortress" skillId="SupportWallFortressPlayer" quality="20" gemId="Metadata/Items/Gems/SupportGemFortress" nameSpec="Fortress" enabled="true" count="1" statSetIndexCalcs="nil" />
+				<Gem statSetIndex="nil" enableGlobal2="true" skillMinionSkillCalcs="1" level="1" enableGlobal1="true" variantId="ArcaneSurgeSupport" skillId="SupportArcaneSurgePlayer" skillMinionSkill="1" quality="20" gemId="Metadata/Items/Gems/SupportGemArcaneSurge" nameSpec="Arcane Surge" enabled="true" count="1" statSetIndexCalcs="nil" skillMinion="SummonedHellhound" />
+				<Gem statSetIndex="nil" enableGlobal2="true" level="1" enableGlobal1="true" variantId="EnergyBarrierSupport" skillId="SupportEnergyBarrierPlayer" quality="20" gemId="Metadata/Items/Gems/SupportGemEnergyBarrier" nameSpec="Energy Barrier" enabled="true" count="1" statSetIndexCalcs="nil" />
+			</Skill>
+			<Skill mainActiveSkillCalcs="1" includeInFullDPS="false" label="-------- Weaponswap --------" enabled="true" mainActiveSkill="1" />
+			<Skill mainActiveSkillCalcs="1" includeInFullDPS="true" label="" enabled="true" mainActiveSkill="1">
+				<Gem statSetIndex="nil" enableGlobal2="true" level="20" enableGlobal1="true" variantId="Flammability" skillId="FlammabilityPlayer" quality="20" gemId="Metadata/Items/Gems/SkillGemFlammability" nameSpec="Flammability" enabled="true" count="1" statSetIndexCalcs="nil" />
+				<Gem statSetIndex="nil" enableGlobal2="true" level="1" enableGlobal1="true" variantId="CurseEffectSupport" skillId="SupportCurseEffectPlayer" quality="20" gemId="Metadata/Items/Gems/SupportGemHeightenedCurse" nameSpec="Heightened Curse" enabled="true" count="1" statSetIndexCalcs="nil" />
+				<Gem statSetIndex="nil" enableGlobal2="true" level="1" enableGlobal1="true" variantId="FocusedCurseSupport" skillId="SupportFocusedCursePlayer" quality="20" gemId="Metadata/Items/Gem/SupportGemFocusedCurse" nameSpec="Focused Curse" enabled="true" count="1" statSetIndexCalcs="nil" />
+				<Gem statSetIndex="nil" enableGlobal2="true" level="1" enableGlobal1="true" variantId="CursedGroundSupport" skillId="SupportCursedGroundPlayer" quality="20" gemId="Metadata/Items/Gem/SupportGemCursedGround" nameSpec="Cursed Ground" enabled="true" count="1" statSetIndexCalcs="nil" />
+				<Gem statSetIndex="nil" enableGlobal2="true" level="1" enableGlobal1="true" variantId="BurningRunesSupport" skillId="SupportBurningRunesPlayer" quality="20" gemId="Metadata/Items/Gems/SupportGemBurningInscription" nameSpec="Burning Inscription" enabled="true" count="1" statSetIndexCalcs="nil" />
+			</Skill>
+			<Skill mainActiveSkillCalcs="1" includeInFullDPS="false" label="Enfeeble Weaponswap " enabled="true" mainActiveSkill="1">
+				<Gem statSetIndex="nil" enableGlobal2="true" level="20" enableGlobal1="true" variantId="Enfeeble" skillId="EnfeeblePlayer" quality="20" gemId="Metadata/Items/Gems/SkillGemEnfeeble" nameSpec="Enfeeble" enabled="true" count="1" statSetIndexCalcs="nil" />
+				<Gem statSetIndex="nil" enableGlobal2="true" level="1" enableGlobal1="true" variantId="HexBloomSupport" skillId="SupportHexBloomPlayer" quality="20" gemId="Metadata/Items/Gems/SupportGemHexBloom" nameSpec="Hex Bloom" enabled="true" count="1" statSetIndexCalcs="nil" />
+			</Skill>
+			<Skill mainActiveSkillCalcs="1" includeInFullDPS="false" label="-------- Spells --------" enabled="true" mainActiveSkill="1" />
+			<Skill mainActiveSkillCalcs="1" includeInFullDPS="true" label="" enabled="true" mainActiveSkill="1">
+				<Gem statSetIndex="nil" enableGlobal2="true" level="20" enableGlobal1="true" variantId="Fireball" skillId="FireballPlayer" quality="20" gemId="Metadata/Items/Gem/SkillGemFireball" nameSpec="Fireball" enabled="true" count="1" statSetIndexCalcs="nil" />
+				<Gem statSetIndex="nil" enableGlobal2="true" level="1" enableGlobal1="true" variantId="WildshardsSupport" skillId="SupportWildshardsPlayer" quality="20" gemId="Metadata/Items/Gem/SupportGemWildshards" nameSpec="Wildshards" enabled="true" count="1" statSetIndexCalcs="nil" />
+				<Gem statSetIndex="nil" enableGlobal2="true" level="1" enableGlobal1="true" variantId="FieryDeathSupport" skillId="SupportFieryDeathPlayer" quality="20" gemId="Metadata/Items/Gems/SupportGemFieryDeath" nameSpec="Fiery Death" enabled="true" count="1" statSetIndexCalcs="nil" />
+				<Gem statSetIndex="nil" enableGlobal2="true" level="1" enableGlobal1="true" variantId="KnockbackWaveSupport" skillId="SupportKnockbackWavePlayer" quality="20" gemId="Metadata/Items/Gems/SupportGemWindWave" nameSpec="Wind Wave" enabled="true" count="1" statSetIndexCalcs="nil" />
+				<Gem statSetIndex="nil" enableGlobal2="true" level="1" enableGlobal1="true" variantId="UnleashSupport" skillId="SupportUnleashPlayer" quality="20" gemId="Metadata/Items/Gems/SupportGemUnleash" nameSpec="Unleash" enabled="true" count="1" statSetIndexCalcs="nil" />
+				<Gem statSetIndex="nil" enableGlobal2="true" level="1" enableGlobal1="true" variantId="MobilitySupport" skillId="SupportMobilityPlayer" quality="20" gemId="Metadata/Items/Gems/SupportGemMobility" nameSpec="Mobility" enabled="false" count="1" statSetIndexCalcs="nil" />
+				<Gem statSetIndex="nil" enableGlobal2="true" level="1" enableGlobal1="true" variantId="FasterCastSupport" skillId="SupportFasterCastPlayer" quality="20" gemId="Metadata/Items/Gems/SupportGemArcaneTempo" nameSpec="Arcane Tempo" enabled="false" count="1" statSetIndexCalcs="nil" />
+				<Gem statSetIndex="nil" enableGlobal2="true" level="1" enableGlobal1="true" variantId="CullingStrikeSupport" skillId="SupportCullingStrikePlayer" quality="20" gemId="Metadata/Items/Gem/SupportGemCullingStrike" nameSpec="Culling Strike" enabled="true" count="1" statSetIndexCalcs="nil" />
+			</Skill>
+			<Skill mainActiveSkillCalcs="1" includeInFullDPS="false" label="" source="Item:3:Alkem Eira, Blazon Crest Shield" enabled="true" slot="Weapon 2 Swap" mainActiveSkill="1">
+				<Gem statSetIndex="nil" enableGlobal2="false" level="1" enableGlobal1="true" skillId="ShieldBlockPlayer" quality="0" nameSpec="Raise Shield" enabled="true" count="1" statSetIndexCalcs="nil" />
+			</Skill>
+			<Skill mainActiveSkillCalcs="1" includeInFullDPS="false" label="" source="Tree:17754" enabled="true" mainActiveSkill="1">
+				<Gem statSetIndex="nil" enableGlobal2="false" skillMinionSkillCalcs="1" level="1" enableGlobal1="true" skillId="SummonInfernalHoundPlayer" skillMinionSkill="1" quality="0" nameSpec="Summon Infernal Hound" enabled="true" count="1" statSetIndexCalcs="nil" skillMinion="SummonedHellhound" />
+			</Skill>
+			<Skill mainActiveSkillCalcs="nil" includeInFullDPS="nil" label="On Kill Monster Explosion" source="Explode" enabled="true" mainActiveSkill="nil">
+				<Gem enableGlobal2="nil" level="1" enableGlobal1="nil" skillId="EnemyExplode" quality="0" nameSpec="" enabled="true" count="nil" />
+			</Skill>
+		</SkillSet>
+	</Skills>
+	<Items activeItemSet="1" showStatDifferences="true" useSecondWeaponSet="false">
+		<Item id="34">
+			Rarity: RARE
+Chimeric Star
+Omen Sceptre
+Spirit: 183
+Item Level: 80
+Quality: 19
+LevelReq: 78
+Implicits: 0
+54% increased Spirit
++159 to maximum Mana
+Allies in your Presence deal 7 to 14 additional Attack Cold Damage
+Allies in your Presence have 37% increased Critical Damage Bonus
+Allies in your Presence have +16% to all Elemental Resistances
++4 to Level of all Minion Skills
+Corrupted
+			<ModRange range="0.5" id="1" />
+			<ModRange range="0.5" id="2" />
+			<ModRange range="0.5" id="3" />
+			<ModRange range="0.5" id="4" />
+			<ModRange range="0.5" id="5" />
+			<ModRange range="0.5" id="6" />
+		</Item>
+		<Item id="32">
+			Rarity: UNIQUE
+Alkem Eira
+Blazon Crest Shield
+Armour: 18
+Energy Shield: 11
+Item Level: 81
+Quality: 20
+Sockets: S
+Rune: Storm Rune
+Implicits: 2
+{enchant}{rune}+12% to Lightning Resistance
+{enchant}28% increased Block chance
+40% increased Block chance
+49% increased Armour and Energy Shield
++66 to maximum Mana
+Damage Blocked is Recouped as Mana
+Corrupted
+			<ModRange range="0.5" id="1" />
+			<ModRange range="0.5" id="2" />
+			<ModRange range="0.5" id="3" />
+			<ModRange range="0.5" id="4" />
+			<ModRange range="0.5" id="5" />
+		</Item>
+		<Item variant="2" id="3">
+			Rarity: UNIQUE
+Alkem Eira
+Blazon Crest Shield
+Armour: 17
+Energy Shield: 10
+Variant: Pre 0.1.1
+Variant: Current
+Selected Variant: 2
+Quality: 20
+Sockets: S
+Rune: None
+Implicits: 2
+{tags:block}{enchant}{range:1}(20-30)% increased Block chance
+Grants Skill: Raise Shield
+{range:1}(30-40)% increased Block chance
+{range:0.5}(30-50)% increased Armour and Energy Shield
+{variant:1}{range:0.5}+(15-30) to maximum Mana
+{variant:2}{range:0.5}+(50-70) to maximum Mana
+Damage Blocked is Recouped as Mana
+Corrupted
+			<ModRange range="1" id="1" />
+			<ModRange range="0.5" id="2" />
+			<ModRange range="1" id="3" />
+			<ModRange range="0.5" id="4" />
+			<ModRange range="0.5" id="5" />
+			<ModRange range="0.5" id="6" />
+		</Item>
+		<Item id="41">
+			Rarity: RARE
+Golem Guardian
+Expert Feathered Tiara
+Energy Shield: 244
+Item Level: 81
+Quality: 20
+Sockets: S
+Rune: Iron Rune
+LevelReq: 75
+Implicits: 2
+{enchant}{rune}20% increased Armour, Evasion and Energy Shield
+{enchant}+29 to Spirit
+81% increased Energy Shield
++97 to maximum Mana
+23% increased Rarity of Items found
++2 to Level of all Minion Skills
++26% to Cold Resistance
+5.5 Life Regeneration per second
+Corrupted
+			<ModRange range="0.5" id="1" />
+			<ModRange range="0.5" id="2" />
+			<ModRange range="0.5" id="3" />
+			<ModRange range="0.5" id="4" />
+			<ModRange range="0.5" id="5" />
+			<ModRange range="0.5" id="6" />
+			<ModRange range="0.5" id="7" />
+			<ModRange range="0.5" id="8" />
+		</Item>
+		<Item id="25">
+			Rarity: RARE
+Apocalypse Curtain
+Expert Hexer's Robe
+Energy Shield: 686
+Item Level: 83
+Quality: 20
+Sockets: S S
+Rune: Iron Rune
+Rune: Iron Rune
+LevelReq: 65
+Implicits: 2
+{enchant}{rune}40% increased Armour, Evasion and Energy Shield
+{enchant}16% of Damage taken Recouped as Mana
++92 to maximum Energy Shield
+67% increased Energy Shield
++52 to Spirit
++36% to Fire Resistance
++33% to Lightning Resistance
+49% reduced Ignite Duration on you
+Corrupted
+			<ModRange range="0.5" id="1" />
+			<ModRange range="0.5" id="2" />
+			<ModRange range="0.5" id="3" />
+			<ModRange range="0.5" id="4" />
+			<ModRange range="0.5" id="5" />
+			<ModRange range="0.5" id="6" />
+			<ModRange range="0.5" id="7" />
+			<ModRange range="0.5" id="8" />
+		</Item>
+		<Item id="40">
+			Rarity: RARE
+Ghoul Claw
+Expert Intricate Gloves
+Energy Shield: 155
+Item Level: 83
+Quality: 20
+Sockets: S
+Rune: Glacial Rune
+LevelReq: 75
+Implicits: 1
+{enchant}{rune}+12% to Cold Resistance
++45 to maximum Energy Shield
+36% increased Energy Shield
++35 to maximum Life
++134 to maximum Mana
+21% increased Rarity of Items found
++33 to Dexterity
++33 to Intelligence
+Corrupted
+			<ModRange range="0.5" id="1" />
+			<ModRange range="0.5" id="2" />
+			<ModRange range="0.5" id="3" />
+			<ModRange range="0.5" id="4" />
+			<ModRange range="0.5" id="5" />
+			<ModRange range="0.5" id="6" />
+			<ModRange range="0.5" id="7" />
+			<ModRange range="0.5" id="8" />
+		</Item>
+		<Item id="27">
+			Rarity: RARE
+Victory Track
+Expert Silk Slippers
+Energy Shield: 143
+Item Level: 82
+Quality: 20
+Sockets: S
+Rune: Glacial Rune
+LevelReq: 70
+Implicits: 1
+{enchant}{rune}+12% to Cold Resistance
+35% increased Movement Speed
+73% increased Energy Shield
++63 to maximum Mana
+27% increased Rarity of Items found
++40% to Lightning Resistance
+58% reduced Freeze Duration on you
+			<ModRange range="0.5" id="1" />
+			<ModRange range="0.5" id="2" />
+			<ModRange range="0.5" id="3" />
+			<ModRange range="0.5" id="4" />
+			<ModRange range="0.5" id="5" />
+			<ModRange range="0.5" id="6" />
+			<ModRange range="0.5" id="7" />
+		</Item>
+		<Item id="33">
+			Rarity: RARE
+Dragon Sun
+Solar Amulet
+Item Level: 79
+LevelReq: 60
+Implicits: 2
+{enchant}Allocates Deflection
++15 Spirit
+Quality (Mana Modifiers): +20%
++138 to Accuracy Rating
++142 to maximum Mana
++46 to Spirit
++3 to Level of all Minion Skills
++20 to Dexterity
+16% of Damage taken Recouped as Mana
+			<ModRange range="0.5" id="1" />
+			<ModRange range="0.5" id="2" />
+			<ModRange range="0.5" id="4" />
+			<ModRange range="0.5" id="5" />
+			<ModRange range="0.5" id="6" />
+			<ModRange range="0.5" id="7" />
+			<ModRange range="0.5" id="8" />
+			<ModRange range="0.5" id="9" />
+		</Item>
+		<Item id="26">
+			Rarity: RARE
+Phoenix Loop
+Topaz Ring
+Item Level: 78
+LevelReq: 56
+Implicits: 1
++36% to Lightning Resistance
+Quality (Lightning Modifiers): +20%
++167 to Evasion Rating
++112 to maximum Mana
+43% increased Rarity of Items found
++36% to Cold Resistance
++45% to Lightning Resistance
+			<ModRange range="0.5" id="1" />
+			<ModRange range="0.5" id="3" />
+			<ModRange range="0.5" id="4" />
+			<ModRange range="0.5" id="5" />
+			<ModRange range="0.5" id="6" />
+			<ModRange range="0.5" id="7" />
+		</Item>
+		<Item id="42">
+			Rarity: RARE
+Miracle Knuckle
+Unset Ring
+Item Level: 79
+LevelReq: 56
+Implicits: 1
+Grants 1 additional Skill Slot
+Quality (Fire Modifiers): +20%
+Adds 1 to 3 Cold damage to Attacks
++111 to maximum Mana
+27% increased Rarity of Items found
++19% to all Elemental Resistances
++46% to Fire Resistance
++19% to Cold Resistance
+			<ModRange range="0.5" id="1" />
+			<ModRange range="0.5" id="2" />
+			<ModRange range="0.5" id="3" />
+			<ModRange range="0.5" id="4" />
+			<ModRange range="0.5" id="5" />
+			<ModRange range="0.5" id="6" />
+			<ModRange range="0.5" id="7" />
+			<ModRange range="0.5" id="8" />
+		</Item>
+		<Item id="2">
+			Rarity: UNIQUE
+Midnight Braid
+Rawhide Belt
+Charm Slots: 1
+Implicits: 2
+{tags:elemental,lightning,resistance}{enchant}{range:1}+(20-25)% to Fire Resistance
+{range:1}(20-30)% increased Life Recovery from Flasks
+{range:1}+(30-50) to maximum Mana
+{range:1}+(5-10)% to all Elemental Resistances
+50% of Damage taken Recouped as Mana
+Corrupted
+			<ModRange range="1" id="1" />
+			<ModRange range="1" id="2" />
+			<ModRange range="1" id="3" />
+			<ModRange range="1" id="4" />
+			<ModRange range="0.5" id="5" />
+		</Item>
+		<Item id="28">
+			Rarity: MAGIC
+Substantial Ultimate Life Flask of the Abundant
+Item Level: 79
+Quality: 20
+LevelReq: 60
+Implicits: 0
+Recovers 1822 Life over 3 Seconds
+Consumes 10 of 121 Charges on use
+Currently has 121 Charges
+65% increased Amount Recovered
+62% increased Charges
+			<ModRange range="0.5" id="4" />
+			<ModRange range="0.5" id="5" />
+		</Item>
+		<Item id="29">
+			Rarity: MAGIC
+Concentrated Ultimate Mana Flask of the Plentiful
+Item Level: 80
+Quality: 20
+LevelReq: 60
+Implicits: 0
+Recovers 625 Mana over 3 Seconds
+Consumes 10 of 107 Charges on use
+Currently has 107 Charges
+68% increased Amount Recovered
+43% increased Charges
+			<ModRange range="0.5" id="4" />
+			<ModRange range="0.5" id="5" />
+		</Item>
+		<Item variant="180" id="4">
+			Rarity: UNIQUE
+Prism of Belief
+Diamond
+Variant: Alchemist's Boon
+Variant: Ancestral Spirits
+Variant: Ancestral Warrior Totem
+Variant: Arc
+Variant: Archmage
+Variant: Arctic Armour
+Variant: Armour Breaker
+Variant: Armour Piercing Rounds
+Variant: Artillery Ballista
+Variant: Attrition
+Variant: Ball Lightning
+Variant: Barrage
+Variant: Barrier Invocation
+Variant: Berserk
+Variant: Blasphemy
+Variant: Bleeding Concoction
+Variant: Blink
+Variant: Bone Blast
+Variant: Bone Cage
+Variant: Bone Offering
+Variant: Boneshatter
+Variant: Bonestorm
+Variant: Bow Shot
+Variant: Cast on Block
+Variant: Cast on Critical
+Variant: Cast on Dodge
+Variant: Cast on Freeze
+Variant: Cast on Ignite
+Variant: Cast on Melee Kill
+Variant: Cast on Melee Stun
+Variant: Cast on Minion Death
+Variant: Cast on Shock
+Variant: Chaos Bolt
+Variant: Charge Infusion
+Variant: Charged Staff
+Variant: Cluster Grenade
+Variant: Cold Snap
+Variant: Combat Frenzy
+Variant: Comet
+Variant: Conductivity
+Variant: Consecrate
+Variant: Contagion
+Variant: Crossbow Shot
+Variant: Dark Effigy
+Variant: Decompose
+Variant: Defiance Banner
+Variant: Demon Form
+Variant: Despair
+Variant: Detonate Dead
+Variant: Detonate Minion
+Variant: Detonating Arrow
+Variant: Discipline
+Variant: Dread Banner
+Variant: Earthquake
+Variant: Earthshatter
+Variant: Electrocuting Arrow
+Variant: Elemental Conflux
+Variant: Elemental Expression
+Variant: Elemental Invocation
+Variant: Elemental Storm
+Variant: Ember Fusillade
+Variant: Emergency Reload
+Variant: Encase in Jade
+Variant: Enfeeble
+Variant: Escape Shot
+Variant: Essence Drain
+Variant: Explosive Concoction
+Variant: Explosive Grenade
+Variant: Explosive Shot
+Variant: Exsanguinate
+Variant: Eye of Winter
+Variant: Falling Thunder
+Variant: Fireball
+Variant: Firebolt
+Variant: Firestorm
+Variant: Flame Wall
+Variant: Flameblast
+Variant: Flammability
+Variant: Flash Grenade
+Variant: Flicker Strike
+Variant: Fragmentation Rounds
+Variant: Freezing Mark
+Variant: Freezing Salvo
+Variant: Freezing Shards
+Variant: Frost Bomb
+Variant: Frost Wall
+Variant: Frostbolt
+Variant: Frozen Locus
+Variant: Fulminating Concoction
+Variant: Galvanic Field
+Variant: Galvanic Shards
+Variant: Gas Arrow
+Variant: Gas Grenade
+Variant: Gathering Storm
+Variant: Ghost Dance
+Variant: Glacial Bolt
+Variant: Glacial Cascade
+Variant: Grim Feast
+Variant: Hailstorm Rounds
+Variant: Hammer of the Gods
+Variant: Hand of Chayula
+Variant: Herald of Ash
+Variant: Herald of Ice
+Variant: Herald of Plague
+Variant: Herald of Thunder
+Variant: Hexblast
+Variant: High Velocity Rounds
+Variant: Hypothermia
+Variant: Ice Nova
+Variant: Ice Shards
+Variant: Ice Shot
+Variant: Ice Strike
+Variant: Incendiary Shot
+Variant: Incinerate
+Variant: Infernal Cry
+Variant: Into the Breach
+Variant: Killing Palm
+Variant: Leap Slam
+Variant: Life Remnants
+Variant: Lightning Arrow
+Variant: Lightning Bolt
+Variant: Lightning Conduit
+Variant: Lightning Rod
+Variant: Lightning Warp
+Variant: Lingering Illusion
+Variant: Living Bomb
+Variant: Mace Strike
+Variant: Mace Strike
+Variant: Mace Strike
+Variant: Magma Barrier
+Variant: Magnetic Salvo
+Variant: Malice
+Variant: Mana Drain
+Variant: Mana Remnants
+Variant: Mana Tempest
+Variant: Mantra of Destruction
+Variant: Meditate
+Variant: Molten Blast
+Variant: Oil Grenade
+Variant: Orb of Storms
+Variant: Overwhelming Presence
+Variant: Pain Offering
+Variant: Perfect Strike
+Variant: Permafrost Bolts
+Variant: Plague Bearer
+Variant: Plasma Blast
+Variant: Poisonburst Arrow
+Variant: Poisonous Concoction
+Variant: Power Siphon
+Variant: Profane Ritual
+Variant: Purity of Fire
+Variant: Purity of Ice
+Variant: Purity of Lightning
+Variant: Quarterstaff Strike
+Variant: Raging Spirits
+Variant: Rain of Arrows
+Variant: Raise Shield
+Variant: Raise Zombie
+Variant: Rapid Shot
+Variant: Reap
+Variant: Reaper's Invocation
+Variant: Resonating Shield
+Variant: Ripwire Ballista
+Variant: Rolling Slam
+Variant: Sacrifice
+Variant: Scavenged Plating
+Variant: Seismic Cry
+Variant: Shard Scavenger
+Variant: Shattering Concoction
+Variant: Shattering Palm
+Variant: Shield Charge
+Variant: Shield Wall
+Variant: Shock Nova
+Variant: Shockburst Rounds
+Variant: Shockchain Arrow
+Variant: Shockwave Totem
+Variant: Siege Cascade
+Variant: Sigil of Power
+Variant: Siphoning Strike
+Variant: Skeletal Arsonist
+Variant: Skeletal Brute
+Variant: Skeletal Cleric
+Variant: Skeletal Frost Mage
+Variant: Skeletal Reaver
+Variant: Skeletal Sniper
+Variant: Skeletal Storm Mage
+Variant: Skeletal Warrior
+Variant: Snipe
+Variant: Sniper's Mark
+Variant: Solar Orb
+Variant: Sorcery Ward
+Variant: Soul Offering
+Variant: Soulrend
+Variant: Spark
+Variant: Spiral Volley
+Variant: Staggering Palm
+Variant: Stampede
+Variant: Storm Wave
+Variant: Stormblast Bolts
+Variant: Stormcaller Arrow
+Variant: Summon Infernal Hound
+Variant: Sunder
+Variant: Supercharged Slam
+Variant: Tempest Bell
+Variant: Tempest Flurry
+Variant: Temporal Chains
+Variant: Temporal Rift
+Variant: Time Freeze
+Variant: Time Snap
+Variant: Time of Need
+Variant: Tornado Shot
+Variant: Toxic Growth
+Variant: Unbound Avatar
+Variant: Unearth
+Variant: Unleash
+Variant: Vaulting Impact
+Variant: Vine Arrow
+Variant: Volatile Dead
+Variant: Volcanic Fissure
+Variant: Voltaic Grenade
+Variant: Voltaic Mark
+Variant: Vulnerability
+Variant: War Banner
+Variant: Wave of Frost
+Variant: Whirling Assault
+Variant: Wind Blast
+Variant: Wind Dancer
+Variant: Wither
+Variant: Withering Presence
+Selected Variant: 180
+Limited to: 1
+Implicits: 0
+{variant:1}{range:0.5}+(1-3) to Level of all Alchemist's Boon Skills
+{variant:2}{range:0.5}+(1-3) to Level of all Ancestral Spirits Skills
+{variant:3}{range:0.5}+(1-3) to Level of all Ancestral Warrior Totem Skills
+{variant:4}{range:0.5}+(1-3) to Level of all Arc Skills
+{variant:5}{range:0.5}+(1-3) to Level of all Archmage Skills
+{variant:6}{range:0.5}+(1-3) to Level of all Arctic Armour Skills
+{variant:7}{range:0.5}+(1-3) to Level of all Armour Breaker Skills
+{variant:8}{range:0.5}+(1-3) to Level of all Armour Piercing Rounds Skills
+{variant:9}{range:0.5}+(1-3) to Level of all Artillery Ballista Skills
+{variant:10}{range:0.5}+(1-3) to Level of all Attrition Skills
+{variant:11}{range:0.5}+(1-3) to Level of all Ball Lightning Skills
+{variant:12}{range:0.5}+(1-3) to Level of all Barrage Skills
+{variant:13}{range:0.5}+(1-3) to Level of all Barrier Invocation Skills
+{variant:14}{range:0.5}+(1-3) to Level of all Berserk Skills
+{variant:15}{range:0.5}+(1-3) to Level of all Blasphemy Skills
+{variant:16}{range:0.5}+(1-3) to Level of all Bleeding Concoction Skills
+{variant:17}{range:0.5}+(1-3) to Level of all Blink Skills
+{variant:18}{range:0.5}+(1-3) to Level of all Bone Blast Skills
+{variant:19}{range:0.5}+(1-3) to Level of all Bone Cage Skills
+{variant:20}{range:0.5}+(1-3) to Level of all Bone Offering Skills
+{variant:21}{range:0.5}+(1-3) to Level of all Boneshatter Skills
+{variant:22}{range:0.5}+(1-3) to Level of all Bonestorm Skills
+{variant:23}{range:0.5}+(1-3) to Level of all Bow Shot Skills
+{variant:24}{range:0.5}+(1-3) to Level of all Cast on Block Skills
+{variant:25}{range:0.5}+(1-3) to Level of all Cast on Critical Skills
+{variant:26}{range:0.5}+(1-3) to Level of all Cast on Dodge Skills
+{variant:27}{range:0.5}+(1-3) to Level of all Cast on Freeze Skills
+{variant:28}{range:0.5}+(1-3) to Level of all Cast on Ignite Skills
+{variant:29}{range:0.5}+(1-3) to Level of all Cast on Melee Kill Skills
+{variant:30}{range:0.5}+(1-3) to Level of all Cast on Melee Stun Skills
+{variant:31}{range:0.5}+(1-3) to Level of all Cast on Minion Death Skills
+{variant:32}{range:0.5}+(1-3) to Level of all Cast on Shock Skills
+{variant:33}{range:0.5}+(1-3) to Level of all Chaos Bolt Skills
+{variant:34}{range:0.5}+(1-3) to Level of all Charge Infusion Skills
+{variant:35}{range:0.5}+(1-3) to Level of all Charged Staff Skills
+{variant:36}{range:0.5}+(1-3) to Level of all Cluster Grenade Skills
+{variant:37}{range:0.5}+(1-3) to Level of all Cold Snap Skills
+{variant:38}{range:0.5}+(1-3) to Level of all Combat Frenzy Skills
+{variant:39}{range:0.5}+(1-3) to Level of all Comet Skills
+{variant:40}{range:0.5}+(1-3) to Level of all Conductivity Skills
+{variant:41}{range:0.5}+(1-3) to Level of all Consecrate Skills
+{variant:42}{range:0.5}+(1-3) to Level of all Contagion Skills
+{variant:43}{range:0.5}+(1-3) to Level of all Crossbow Shot Skills
+{variant:44}{range:0.5}+(1-3) to Level of all Dark Effigy Skills
+{variant:45}{range:0.5}+(1-3) to Level of all Decompose Skills
+{variant:46}{range:0.5}+(1-3) to Level of all Defiance Banner Skills
+{variant:47}{range:0.5}+(1-3) to Level of all Demon Form Skills
+{variant:48}{range:0.5}+(1-3) to Level of all Despair Skills
+{variant:49}{range:0.5}+(1-3) to Level of all Detonate Dead Skills
+{variant:50}{range:0.5}+(1-3) to Level of all Detonate Minion Skills
+{variant:51}{range:0.5}+(1-3) to Level of all Detonating Arrow Skills
+{variant:52}{range:0.5}+(1-3) to Level of all Discipline Skills
+{variant:53}{range:0.5}+(1-3) to Level of all Dread Banner Skills
+{variant:54}{range:0.5}+(1-3) to Level of all Earthquake Skills
+{variant:55}{range:0.5}+(1-3) to Level of all Earthshatter Skills
+{variant:56}{range:0.5}+(1-3) to Level of all Electrocuting Arrow Skills
+{variant:57}{range:0.5}+(1-3) to Level of all Elemental Conflux Skills
+{variant:58}{range:0.5}+(1-3) to Level of all Elemental Expression Skills
+{variant:59}{range:0.5}+(1-3) to Level of all Elemental Invocation Skills
+{variant:60}{range:0.5}+(1-3) to Level of all Elemental Storm Skills
+{variant:61}{range:0.5}+(1-3) to Level of all Ember Fusillade Skills
+{variant:62}{range:0.5}+(1-3) to Level of all Emergency Reload Skills
+{variant:63}{range:0.5}+(1-3) to Level of all Encase in Jade Skills
+{variant:64}{range:0.5}+(1-3) to Level of all Enfeeble Skills
+{variant:65}{range:0.5}+(1-3) to Level of all Escape Shot Skills
+{variant:66}{range:0.5}+(1-3) to Level of all Essence Drain Skills
+{variant:67}{range:0.5}+(1-3) to Level of all Explosive Concoction Skills
+{variant:68}{range:0.5}+(1-3) to Level of all Explosive Grenade Skills
+{variant:69}{range:0.5}+(1-3) to Level of all Explosive Shot Skills
+{variant:70}{range:0.5}+(1-3) to Level of all Exsanguinate Skills
+{variant:71}{range:0.5}+(1-3) to Level of all Eye of Winter Skills
+{variant:72}{range:0.5}+(1-3) to Level of all Falling Thunder Skills
+{variant:73}{range:0.5}+(1-3) to Level of all Fireball Skills
+{variant:74}{range:0.5}+(1-3) to Level of all Firebolt Skills
+{variant:75}{range:0.5}+(1-3) to Level of all Firestorm Skills
+{variant:76}{range:0.5}+(1-3) to Level of all Flame Wall Skills
+{variant:77}{range:0.5}+(1-3) to Level of all Flameblast Skills
+{variant:78}{range:0.5}+(1-3) to Level of all Flammability Skills
+{variant:79}{range:0.5}+(1-3) to Level of all Flash Grenade Skills
+{variant:80}{range:0.5}+(1-3) to Level of all Flicker Strike Skills
+{variant:81}{range:0.5}+(1-3) to Level of all Fragmentation Rounds Skills
+{variant:82}{range:0.5}+(1-3) to Level of all Freezing Mark Skills
+{variant:83}{range:0.5}+(1-3) to Level of all Freezing Salvo Skills
+{variant:84}{range:0.5}+(1-3) to Level of all Freezing Shards Skills
+{variant:85}{range:0.5}+(1-3) to Level of all Frost Bomb Skills
+{variant:86}{range:0.5}+(1-3) to Level of all Frost Wall Skills
+{variant:87}{range:0.5}+(1-3) to Level of all Frostbolt Skills
+{variant:88}{range:0.5}+(1-3) to Level of all Frozen Locus Skills
+{variant:89}{range:0.5}+(1-3) to Level of all Fulminating Concoction Skills
+{variant:90}{range:0.5}+(1-3) to Level of all Galvanic Field Skills
+{variant:91}{range:0.5}+(1-3) to Level of all Galvanic Shards Skills
+{variant:92}{range:0.5}+(1-3) to Level of all Gas Arrow Skills
+{variant:93}{range:0.5}+(1-3) to Level of all Gas Grenade Skills
+{variant:94}{range:0.5}+(1-3) to Level of all Gathering Storm Skills
+{variant:95}{range:0.5}+(1-3) to Level of all Ghost Dance Skills
+{variant:96}{range:0.5}+(1-3) to Level of all Glacial Bolt Skills
+{variant:97}{range:0.5}+(1-3) to Level of all Glacial Cascade Skills
+{variant:98}{range:0.5}+(1-3) to Level of all Grim Feast Skills
+{variant:99}{range:0.5}+(1-3) to Level of all Hailstorm Rounds Skills
+{variant:100}{range:0.5}+(1-3) to Level of all Hammer of the Gods Skills
+{variant:101}{range:0.5}+(1-3) to Level of all Hand of Chayula Skills
+{variant:102}{range:0.5}+(1-3) to Level of all Herald of Ash Skills
+{variant:103}{range:0.5}+(1-3) to Level of all Herald of Ice Skills
+{variant:104}{range:0.5}+(1-3) to Level of all Herald of Plague Skills
+{variant:105}{range:0.5}+(1-3) to Level of all Herald of Thunder Skills
+{variant:106}{range:0.5}+(1-3) to Level of all Hexblast Skills
+{variant:107}{range:0.5}+(1-3) to Level of all High Velocity Rounds Skills
+{variant:108}{range:0.5}+(1-3) to Level of all Hypothermia Skills
+{variant:109}{range:0.5}+(1-3) to Level of all Ice Nova Skills
+{variant:110}{range:0.5}+(1-3) to Level of all Ice Shards Skills
+{variant:111}{range:0.5}+(1-3) to Level of all Ice Shot Skills
+{variant:112}{range:0.5}+(1-3) to Level of all Ice Strike Skills
+{variant:113}{range:0.5}+(1-3) to Level of all Incendiary Shot Skills
+{variant:114}{range:0.5}+(1-3) to Level of all Incinerate Skills
+{variant:115}{range:0.5}+(1-3) to Level of all Infernal Cry Skills
+{variant:116}{range:0.5}+(1-3) to Level of all Into the Breach Skills
+{variant:117}{range:0.5}+(1-3) to Level of all Killing Palm Skills
+{variant:118}{range:0.5}+(1-3) to Level of all Leap Slam Skills
+{variant:119}{range:0.5}+(1-3) to Level of all Life Remnants Skills
+{variant:120}{range:0.5}+(1-3) to Level of all Lightning Arrow Skills
+{variant:121}{range:0.5}+(1-3) to Level of all Lightning Bolt Skills
+{variant:122}{range:0.5}+(1-3) to Level of all Lightning Conduit Skills
+{variant:123}{range:0.5}+(1-3) to Level of all Lightning Rod Skills
+{variant:124}{range:0.5}+(1-3) to Level of all Lightning Warp Skills
+{variant:125}{range:0.5}+(1-3) to Level of all Lingering Illusion Skills
+{variant:126}{range:0.5}+(1-3) to Level of all Living Bomb Skills
+{variant:127}{range:0.5}+(1-3) to Level of all Mace Strike Skills
+{variant:128}{range:0.5}+(1-3) to Level of all Mace Strike Skills
+{variant:129}{range:0.5}+(1-3) to Level of all Mace Strike Skills
+{variant:130}{range:0.5}+(1-3) to Level of all Magma Barrier Skills
+{variant:131}{range:0.5}+(1-3) to Level of all Magnetic Salvo Skills
+{variant:132}{range:0.5}+(1-3) to Level of all Malice Skills
+{variant:133}{range:0.5}+(1-3) to Level of all Mana Drain Skills
+{variant:134}{range:0.5}+(1-3) to Level of all Mana Remnants Skills
+{variant:135}{range:0.5}+(1-3) to Level of all Mana Tempest Skills
+{variant:136}{range:0.5}+(1-3) to Level of all Mantra of Destruction Skills
+{variant:137}{range:0.5}+(1-3) to Level of all Meditate Skills
+{variant:138}{range:0.5}+(1-3) to Level of all Molten Blast Skills
+{variant:139}{range:0.5}+(1-3) to Level of all Oil Grenade Skills
+{variant:140}{range:0.5}+(1-3) to Level of all Orb of Storms Skills
+{variant:141}{range:0.5}+(1-3) to Level of all Overwhelming Presence Skills
+{variant:142}{range:0.5}+(1-3) to Level of all Pain Offering Skills
+{variant:143}{range:0.5}+(1-3) to Level of all Perfect Strike Skills
+{variant:144}{range:0.5}+(1-3) to Level of all Permafrost Bolts Skills
+{variant:145}{range:0.5}+(1-3) to Level of all Plague Bearer Skills
+{variant:146}{range:0.5}+(1-3) to Level of all Plasma Blast Skills
+{variant:147}{range:0.5}+(1-3) to Level of all Poisonburst Arrow Skills
+{variant:148}{range:0.5}+(1-3) to Level of all Poisonous Concoction Skills
+{variant:149}{range:0.5}+(1-3) to Level of all Power Siphon Skills
+{variant:150}{range:0.5}+(1-3) to Level of all Profane Ritual Skills
+{variant:151}{range:0.5}+(1-3) to Level of all Purity of Fire Skills
+{variant:152}{range:0.5}+(1-3) to Level of all Purity of Ice Skills
+{variant:153}{range:0.5}+(1-3) to Level of all Purity of Lightning Skills
+{variant:154}{range:0.5}+(1-3) to Level of all Quarterstaff Strike Skills
+{variant:155}{range:0.5}+(1-3) to Level of all Raging Spirits Skills
+{variant:156}{range:0.5}+(1-3) to Level of all Rain of Arrows Skills
+{variant:157}{range:0.5}+(1-3) to Level of all Raise Shield Skills
+{variant:158}{range:0.5}+(1-3) to Level of all Raise Zombie Skills
+{variant:159}{range:0.5}+(1-3) to Level of all Rapid Shot Skills
+{variant:160}{range:0.5}+(1-3) to Level of all Reap Skills
+{variant:161}{range:0.5}+(1-3) to Level of all Reaper's Invocation Skills
+{variant:162}{range:0.5}+(1-3) to Level of all Resonating Shield Skills
+{variant:163}{range:0.5}+(1-3) to Level of all Ripwire Ballista Skills
+{variant:164}{range:0.5}+(1-3) to Level of all Rolling Slam Skills
+{variant:165}{range:0.5}+(1-3) to Level of all Sacrifice Skills
+{variant:166}{range:0.5}+(1-3) to Level of all Scavenged Plating Skills
+{variant:167}{range:0.5}+(1-3) to Level of all Seismic Cry Skills
+{variant:168}{range:0.5}+(1-3) to Level of all Shard Scavenger Skills
+{variant:169}{range:0.5}+(1-3) to Level of all Shattering Concoction Skills
+{variant:170}{range:0.5}+(1-3) to Level of all Shattering Palm Skills
+{variant:171}{range:0.5}+(1-3) to Level of all Shield Charge Skills
+{variant:172}{range:0.5}+(1-3) to Level of all Shield Wall Skills
+{variant:173}{range:0.5}+(1-3) to Level of all Shock Nova Skills
+{variant:174}{range:0.5}+(1-3) to Level of all Shockburst Rounds Skills
+{variant:175}{range:0.5}+(1-3) to Level of all Shockchain Arrow Skills
+{variant:176}{range:0.5}+(1-3) to Level of all Shockwave Totem Skills
+{variant:177}{range:0.5}+(1-3) to Level of all Siege Cascade Skills
+{variant:178}{range:0.5}+(1-3) to Level of all Sigil of Power Skills
+{variant:179}{range:0.5}+(1-3) to Level of all Siphoning Strike Skills
+{variant:180}{range:1}+(1-3) to Level of all Skeletal Arsonist Skills
+{variant:181}{range:0.5}+(1-3) to Level of all Skeletal Brute Skills
+{variant:182}{range:0.5}+(1-3) to Level of all Skeletal Cleric Skills
+{variant:183}{range:0.5}+(1-3) to Level of all Skeletal Frost Mage Skills
+{variant:184}{range:0.5}+(1-3) to Level of all Skeletal Reaver Skills
+{variant:185}{range:0.5}+(1-3) to Level of all Skeletal Sniper Skills
+{variant:186}{range:0.5}+(1-3) to Level of all Skeletal Storm Mage Skills
+{variant:187}{range:0.5}+(1-3) to Level of all Skeletal Warrior Skills
+{variant:188}{range:0.5}+(1-3) to Level of all Snipe Skills
+{variant:189}{range:0.5}+(1-3) to Level of all Sniper's Mark Skills
+{variant:190}{range:0.5}+(1-3) to Level of all Solar Orb Skills
+{variant:191}{range:0.5}+(1-3) to Level of all Sorcery Ward Skills
+{variant:192}{range:0.5}+(1-3) to Level of all Soul Offering Skills
+{variant:193}{range:0.5}+(1-3) to Level of all Soulrend Skills
+{variant:194}{range:0.5}+(1-3) to Level of all Spark Skills
+{variant:195}{range:0.5}+(1-3) to Level of all Spiral Volley Skills
+{variant:196}{range:0.5}+(1-3) to Level of all Staggering Palm Skills
+{variant:197}{range:0.5}+(1-3) to Level of all Stampede Skills
+{variant:198}{range:0.5}+(1-3) to Level of all Storm Wave Skills
+{variant:199}{range:0.5}+(1-3) to Level of all Stormblast Bolts Skills
+{variant:200}{range:0.5}+(1-3) to Level of all Stormcaller Arrow Skills
+{variant:201}{range:0.5}+(1-3) to Level of all Summon Infernal Hound Skills
+{variant:202}{range:0.5}+(1-3) to Level of all Sunder Skills
+{variant:203}{range:0.5}+(1-3) to Level of all Supercharged Slam Skills
+{variant:204}{range:0.5}+(1-3) to Level of all Tempest Bell Skills
+{variant:205}{range:0.5}+(1-3) to Level of all Tempest Flurry Skills
+{variant:206}{range:0.5}+(1-3) to Level of all Temporal Chains Skills
+{variant:207}{range:0.5}+(1-3) to Level of all Temporal Rift Skills
+{variant:208}{range:0.5}+(1-3) to Level of all Time Freeze Skills
+{variant:209}{range:0.5}+(1-3) to Level of all Time Snap Skills
+{variant:210}{range:0.5}+(1-3) to Level of all Time of Need Skills
+{variant:211}{range:0.5}+(1-3) to Level of all Tornado Shot Skills
+{variant:212}{range:0.5}+(1-3) to Level of all Toxic Growth Skills
+{variant:213}{range:0.5}+(1-3) to Level of all Unbound Avatar Skills
+{variant:214}{range:0.5}+(1-3) to Level of all Unearth Skills
+{variant:215}{range:0.5}+(1-3) to Level of all Unleash Skills
+{variant:216}{range:0.5}+(1-3) to Level of all Vaulting Impact Skills
+{variant:217}{range:0.5}+(1-3) to Level of all Vine Arrow Skills
+{variant:218}{range:0.5}+(1-3) to Level of all Volatile Dead Skills
+{variant:219}{range:0.5}+(1-3) to Level of all Volcanic Fissure Skills
+{variant:220}{range:0.5}+(1-3) to Level of all Voltaic Grenade Skills
+{variant:221}{range:0.5}+(1-3) to Level of all Voltaic Mark Skills
+{variant:222}{range:0.5}+(1-3) to Level of all Vulnerability Skills
+{variant:223}{range:0.5}+(1-3) to Level of all War Banner Skills
+{variant:224}{range:0.5}+(1-3) to Level of all Wave of Frost Skills
+{variant:225}{range:0.5}+(1-3) to Level of all Whirling Assault Skills
+{variant:226}{range:0.5}+(1-3) to Level of all Wind Blast Skills
+{variant:227}{range:0.5}+(1-3) to Level of all Wind Dancer Skills
+{variant:228}{range:0.5}+(1-3) to Level of all Wither Skills
+{variant:229}{range:0.5}+(1-3) to Level of all Withering Presence Skills
+Corrupted
+			<ModRange range="0.5" id="1" />
+			<ModRange range="0.5" id="2" />
+			<ModRange range="0.5" id="3" />
+			<ModRange range="0.5" id="4" />
+			<ModRange range="0.5" id="5" />
+			<ModRange range="0.5" id="6" />
+			<ModRange range="0.5" id="7" />
+			<ModRange range="0.5" id="8" />
+			<ModRange range="0.5" id="9" />
+			<ModRange range="0.5" id="10" />
+			<ModRange range="0.5" id="11" />
+			<ModRange range="0.5" id="12" />
+			<ModRange range="0.5" id="13" />
+			<ModRange range="0.5" id="14" />
+			<ModRange range="0.5" id="15" />
+			<ModRange range="0.5" id="16" />
+			<ModRange range="0.5" id="17" />
+			<ModRange range="0.5" id="18" />
+			<ModRange range="0.5" id="19" />
+			<ModRange range="0.5" id="20" />
+			<ModRange range="0.5" id="21" />
+			<ModRange range="0.5" id="22" />
+			<ModRange range="0.5" id="23" />
+			<ModRange range="0.5" id="24" />
+			<ModRange range="0.5" id="25" />
+			<ModRange range="0.5" id="26" />
+			<ModRange range="0.5" id="27" />
+			<ModRange range="0.5" id="28" />
+			<ModRange range="0.5" id="29" />
+			<ModRange range="0.5" id="30" />
+			<ModRange range="0.5" id="31" />
+			<ModRange range="0.5" id="32" />
+			<ModRange range="0.5" id="33" />
+			<ModRange range="0.5" id="34" />
+			<ModRange range="0.5" id="35" />
+			<ModRange range="0.5" id="36" />
+			<ModRange range="0.5" id="37" />
+			<ModRange range="0.5" id="38" />
+			<ModRange range="0.5" id="39" />
+			<ModRange range="0.5" id="40" />
+			<ModRange range="0.5" id="41" />
+			<ModRange range="0.5" id="42" />
+			<ModRange range="0.5" id="43" />
+			<ModRange range="0.5" id="44" />
+			<ModRange range="0.5" id="45" />
+			<ModRange range="0.5" id="46" />
+			<ModRange range="0.5" id="47" />
+			<ModRange range="0.5" id="48" />
+			<ModRange range="0.5" id="49" />
+			<ModRange range="0.5" id="50" />
+			<ModRange range="0.5" id="51" />
+			<ModRange range="0.5" id="52" />
+			<ModRange range="0.5" id="53" />
+			<ModRange range="0.5" id="54" />
+			<ModRange range="0.5" id="55" />
+			<ModRange range="0.5" id="56" />
+			<ModRange range="0.5" id="57" />
+			<ModRange range="0.5" id="58" />
+			<ModRange range="0.5" id="59" />
+			<ModRange range="0.5" id="60" />
+			<ModRange range="0.5" id="61" />
+			<ModRange range="0.5" id="62" />
+			<ModRange range="0.5" id="63" />
+			<ModRange range="0.5" id="64" />
+			<ModRange range="0.5" id="65" />
+			<ModRange range="0.5" id="66" />
+			<ModRange range="0.5" id="67" />
+			<ModRange range="0.5" id="68" />
+			<ModRange range="0.5" id="69" />
+			<ModRange range="0.5" id="70" />
+			<ModRange range="0.5" id="71" />
+			<ModRange range="0.5" id="72" />
+			<ModRange range="0.5" id="73" />
+			<ModRange range="0.5" id="74" />
+			<ModRange range="0.5" id="75" />
+			<ModRange range="0.5" id="76" />
+			<ModRange range="0.5" id="77" />
+			<ModRange range="0.5" id="78" />
+			<ModRange range="0.5" id="79" />
+			<ModRange range="0.5" id="80" />
+			<ModRange range="0.5" id="81" />
+			<ModRange range="0.5" id="82" />
+			<ModRange range="0.5" id="83" />
+			<ModRange range="0.5" id="84" />
+			<ModRange range="0.5" id="85" />
+			<ModRange range="0.5" id="86" />
+			<ModRange range="0.5" id="87" />
+			<ModRange range="0.5" id="88" />
+			<ModRange range="0.5" id="89" />
+			<ModRange range="0.5" id="90" />
+			<ModRange range="0.5" id="91" />
+			<ModRange range="0.5" id="92" />
+			<ModRange range="0.5" id="93" />
+			<ModRange range="0.5" id="94" />
+			<ModRange range="0.5" id="95" />
+			<ModRange range="0.5" id="96" />
+			<ModRange range="0.5" id="97" />
+			<ModRange range="0.5" id="98" />
+			<ModRange range="0.5" id="99" />
+			<ModRange range="0.5" id="100" />
+			<ModRange range="0.5" id="101" />
+			<ModRange range="0.5" id="102" />
+			<ModRange range="0.5" id="103" />
+			<ModRange range="0.5" id="104" />
+			<ModRange range="0.5" id="105" />
+			<ModRange range="0.5" id="106" />
+			<ModRange range="0.5" id="107" />
+			<ModRange range="0.5" id="108" />
+			<ModRange range="0.5" id="109" />
+			<ModRange range="0.5" id="110" />
+			<ModRange range="0.5" id="111" />
+			<ModRange range="0.5" id="112" />
+			<ModRange range="0.5" id="113" />
+			<ModRange range="0.5" id="114" />
+			<ModRange range="0.5" id="115" />
+			<ModRange range="0.5" id="116" />
+			<ModRange range="0.5" id="117" />
+			<ModRange range="0.5" id="118" />
+			<ModRange range="0.5" id="119" />
+			<ModRange range="0.5" id="120" />
+			<ModRange range="0.5" id="121" />
+			<ModRange range="0.5" id="122" />
+			<ModRange range="0.5" id="123" />
+			<ModRange range="0.5" id="124" />
+			<ModRange range="0.5" id="125" />
+			<ModRange range="0.5" id="126" />
+			<ModRange range="0.5" id="127" />
+			<ModRange range="0.5" id="128" />
+			<ModRange range="0.5" id="129" />
+			<ModRange range="0.5" id="130" />
+			<ModRange range="0.5" id="131" />
+			<ModRange range="0.5" id="132" />
+			<ModRange range="0.5" id="133" />
+			<ModRange range="0.5" id="134" />
+			<ModRange range="0.5" id="135" />
+			<ModRange range="0.5" id="136" />
+			<ModRange range="0.5" id="137" />
+			<ModRange range="0.5" id="138" />
+			<ModRange range="0.5" id="139" />
+			<ModRange range="0.5" id="140" />
+			<ModRange range="0.5" id="141" />
+			<ModRange range="0.5" id="142" />
+			<ModRange range="0.5" id="143" />
+			<ModRange range="0.5" id="144" />
+			<ModRange range="0.5" id="145" />
+			<ModRange range="0.5" id="146" />
+			<ModRange range="0.5" id="147" />
+			<ModRange range="0.5" id="148" />
+			<ModRange range="0.5" id="149" />
+			<ModRange range="0.5" id="150" />
+			<ModRange range="0.5" id="151" />
+			<ModRange range="0.5" id="152" />
+			<ModRange range="0.5" id="153" />
+			<ModRange range="0.5" id="154" />
+			<ModRange range="0.5" id="155" />
+			<ModRange range="0.5" id="156" />
+			<ModRange range="0.5" id="157" />
+			<ModRange range="0.5" id="158" />
+			<ModRange range="0.5" id="159" />
+			<ModRange range="0.5" id="160" />
+			<ModRange range="0.5" id="161" />
+			<ModRange range="0.5" id="162" />
+			<ModRange range="0.5" id="163" />
+			<ModRange range="0.5" id="164" />
+			<ModRange range="0.5" id="165" />
+			<ModRange range="0.5" id="166" />
+			<ModRange range="0.5" id="167" />
+			<ModRange range="0.5" id="168" />
+			<ModRange range="0.5" id="169" />
+			<ModRange range="0.5" id="170" />
+			<ModRange range="0.5" id="171" />
+			<ModRange range="0.5" id="172" />
+			<ModRange range="0.5" id="173" />
+			<ModRange range="0.5" id="174" />
+			<ModRange range="0.5" id="175" />
+			<ModRange range="0.5" id="176" />
+			<ModRange range="0.5" id="177" />
+			<ModRange range="0.5" id="178" />
+			<ModRange range="0.5" id="179" />
+			<ModRange range="1" id="180" />
+			<ModRange range="0.5" id="181" />
+			<ModRange range="0.5" id="182" />
+			<ModRange range="0.5" id="183" />
+			<ModRange range="0.5" id="184" />
+			<ModRange range="0.5" id="185" />
+			<ModRange range="0.5" id="186" />
+			<ModRange range="0.5" id="187" />
+			<ModRange range="0.5" id="188" />
+			<ModRange range="0.5" id="189" />
+			<ModRange range="0.5" id="190" />
+			<ModRange range="0.5" id="191" />
+			<ModRange range="0.5" id="192" />
+			<ModRange range="0.5" id="193" />
+			<ModRange range="0.5" id="194" />
+			<ModRange range="0.5" id="195" />
+			<ModRange range="0.5" id="196" />
+			<ModRange range="0.5" id="197" />
+			<ModRange range="0.5" id="198" />
+			<ModRange range="0.5" id="199" />
+			<ModRange range="0.5" id="200" />
+			<ModRange range="0.5" id="201" />
+			<ModRange range="0.5" id="202" />
+			<ModRange range="0.5" id="203" />
+			<ModRange range="0.5" id="204" />
+			<ModRange range="0.5" id="205" />
+			<ModRange range="0.5" id="206" />
+			<ModRange range="0.5" id="207" />
+			<ModRange range="0.5" id="208" />
+			<ModRange range="0.5" id="209" />
+			<ModRange range="0.5" id="210" />
+			<ModRange range="0.5" id="211" />
+			<ModRange range="0.5" id="212" />
+			<ModRange range="0.5" id="213" />
+			<ModRange range="0.5" id="214" />
+			<ModRange range="0.5" id="215" />
+			<ModRange range="0.5" id="216" />
+			<ModRange range="0.5" id="217" />
+			<ModRange range="0.5" id="218" />
+			<ModRange range="0.5" id="219" />
+			<ModRange range="0.5" id="220" />
+			<ModRange range="0.5" id="221" />
+			<ModRange range="0.5" id="222" />
+			<ModRange range="0.5" id="223" />
+			<ModRange range="0.5" id="224" />
+			<ModRange range="0.5" id="225" />
+			<ModRange range="0.5" id="226" />
+			<ModRange range="0.5" id="227" />
+			<ModRange range="0.5" id="228" />
+			<ModRange range="0.5" id="229" />
+		</Item>
+		<Item id="22">
+			Rarity: UNIQUE
+Megalomaniac
+Diamond
+Item Level: 82
+Limited to: 1
+Implicits: 3
+{enchant}Allocates Back in Action
+{enchant}Allocates Necrotised Flesh
+{enchant}Allocates Deadly Swarm
+If you're going to act like you're better
+than everyone else, make sure you are.
+Corrupted
+			<ModRange range="0.5" id="1" />
+			<ModRange range="0.5" id="2" />
+			<ModRange range="0.5" id="3" />
+		</Item>
+		<Item id="23">
+			Rarity: RARE
+Gale Wound
+Sapphire
+Item Level: 80
+Implicits: 1
+{enchant}Corrupted Blood cannot be inflicted on you
+13% increased Spell Damage
+Minions deal 9% increased Damage
+Minions have 4% increased Attack and Cast Speed
+Gain 8% of maximum Energy Shield as additional Stun Threshold
+Corrupted
+			<ModRange range="0.5" id="1" />
+			<ModRange range="0.5" id="2" />
+			<ModRange range="0.5" id="3" />
+			<ModRange range="0.5" id="4" />
+			<ModRange range="0.5" id="5" />
+		</Item>
+		<Item id="17">
+			Rarity: RARE
+Viper Splinter
+Sapphire
+Item Level: 80
+Implicits: 0
+9% increased Chaos Damage
+7% increased Mana Regeneration Rate
+Minions deal 14% increased Damage
+Minions have 4% increased Attack and Cast Speed
+Gain 8% of maximum Energy Shield as additional Stun Threshold
+Corrupted
+			<ModRange range="0.5" id="1" />
+			<ModRange range="0.5" id="2" />
+			<ModRange range="0.5" id="3" />
+			<ModRange range="0.5" id="4" />
+			<ModRange range="0.5" id="5" />
+		</Item>
+		<Item id="31">
+			Rarity: MAGIC
+Bright Silver Charm of the Bountiful
+Item Level: 81
+Quality: 0
+LevelReq: 37
+Implicits: 1
+Used when you are affected by a Slow
+Lasts 3 Seconds
+Consumes 40 of 120 Charges on use
+Currently has 0 Charges
+Gain 59 Guard during Effect
+50% increased Charges
+			<ModRange range="0.5" id="6" />
+			<ModRange range="0.5" id="7" />
+		</Item>
+		<Item id="14">
+			Rarity: RARE
+Foe Creed
+Sapphire
+Item Level: 78
+Implicits: 0
+Minions deal 14% increased Damage
+22% increased Area of Effect of Curses
+Minions have 4% increased Attack and Cast Speed
+Gain 10% of maximum Energy Shield as additional Stun Threshold
+			<ModRange range="0.5" id="1" />
+			<ModRange range="0.5" id="2" />
+			<ModRange range="0.5" id="3" />
+			<ModRange range="0.5" id="4" />
+		</Item>
+		<Item variant="21" variantAlt="12" id="37">
+			Rarity: UNIQUE
+Against the Darkness
+Time-Lost Diamond
+Variant: Chaos Resistance
+Variant: Cold Resistance
+Variant: Damage As Chaos
+Variant: Damage As Cold
+Variant: Damage As Fire
+Variant: Damage As Lightning
+Variant: Fire Resistance
+Variant: Freeze Duration On Self
+Variant: Ignite Duration On Self
+Variant: Life
+Variant: Lightning Resistance
+Variant: Mana
+Variant: Max Chaos Resistance
+Variant: Max Cold Resistance
+Variant: Max Fire Resistance
+Variant: Max Lightning Resistance
+Variant: Percent Dexterity
+Variant: Percent Intelligence
+Variant: Percent Strength
+Variant: Shock Duration On Self
+Variant: Spirit
+Selected Variant: 21
+Has Alt Variant: true
+Selected Alt Variant: 12
+Radius: Large
+Limited to: 1
+Implicits: 0
+{variant:1,25}{range:0.5}Small Passive Skills in Radius also grant +(2-3)% to Chaos Resistance
+{variant:2,25}{range:0.5}Small Passive Skills in Radius also grant +(2-4)% to Cold Resistance
+{variant:25,3}{range:0.5}Notable Passive Skills in Radius also grant Gain (2-4)% of Damage as Extra Chaos Damage
+{variant:25,4}{range:0.5}Notable Passive Skills in Radius also grant Gain (2-4)% of Damage as Extra Cold Damage
+{variant:5,25}{range:0.5}Notable Passive Skills in Radius also grant Gain (2-4)% of Damage as Extra Fire Damage
+{variant:25,6}{range:0.5}Notable Passive Skills in Radius also grant Gain (2-4)% of Damage as Extra Lightning Damage
+{variant:7,25}{range:0.5}Small Passive Skills in Radius also grant +(2-4)% to Fire Resistance
+{variant:25,8}{range:0.5}Small Passive Skills in Radius also grant (4-6)% reduced Freeze Duration on you
+{variant:25,9}{range:0.5}Small Passive Skills in Radius also grant (4-6)% reduced Ignite Duration on you
+{variant:10,25}Small Passive Skills in Radius also grant 1% increased maximum Life
+{variant:11,25}{range:0.5}Small Passive Skills in Radius also grant +(2-4)% to Lightning Resistance
+{variant:25,12}Small Passive Skills in Radius also grant 1% increased maximum Mana
+{variant:25,13}Notable Passive Skills in Radius also grant +1% to Maximum Chaos Resistance
+{variant:14,25}Notable Passive Skills in Radius also grant +1% to Maximum Cold Resistance
+{variant:15,25}Notable Passive Skills in Radius also grant +1% to Maximum Fire Resistance
+{variant:25,16}Notable Passive Skills in Radius also grant +1% to Maximum Lightning Resistance
+{variant:17,25}{range:0.5}Notable Passive Skills in Radius also grant (2-4)% increased Dexterity
+{variant:25,18}{range:0.5}Notable Passive Skills in Radius also grant (2-4)% increased Intelligence
+{variant:25,19}{range:0.5}Notable Passive Skills in Radius also grant (2-4)% increased Strength
+{variant:20,25}{range:0.5}Small Passive Skills in Radius also grant (4-6)% reduced Shock duration on you
+{variant:25,21}{range:1}Notable Passive Skills in Radius also grant +(8-12) to Spirit
+			<ModRange range="0.5" id="1" />
+			<ModRange range="0.5" id="2" />
+			<ModRange range="0.5" id="3" />
+			<ModRange range="0.5" id="4" />
+			<ModRange range="0.5" id="5" />
+			<ModRange range="0.5" id="6" />
+			<ModRange range="0.5" id="7" />
+			<ModRange range="0.5" id="8" />
+			<ModRange range="0.5" id="9" />
+			<ModRange range="0.5" id="10" />
+			<ModRange range="0.5" id="11" />
+			<ModRange range="0.5" id="12" />
+			<ModRange range="0.5" id="13" />
+			<ModRange range="0.5" id="14" />
+			<ModRange range="0.5" id="15" />
+			<ModRange range="0.5" id="16" />
+			<ModRange range="0.5" id="17" />
+			<ModRange range="0.5" id="18" />
+			<ModRange range="0.5" id="19" />
+			<ModRange range="0.5" id="20" />
+			<ModRange range="1" id="21" />
+		</Item>
+		<Item variant="26" id="21">
+			Rarity: UNIQUE
+From Nothing
+Diamond
+Variant: Acrobatics
+Variant: Ancestral Bond
+Variant: Avatar of Fire
+Variant: Blood Magic
+Variant: Bulwark
+Variant: Chaos Inoculation
+Variant: Conduit
+Variant: Dance with Death
+Variant: Eldritch Battery
+Variant: Elemental Equilibrium
+Variant: Eternal Youth
+Variant: Giant's Blood
+Variant: Glancing Blows
+Variant: Heartstopper
+Variant: Iron Reflexes
+Variant: Mind Over Matter
+Variant: Necromantic Talisman
+Variant: Oasis
+Variant: Pain Attunement
+Variant: Resolute Technique
+Variant: Resonance
+Variant: Unwavering Stance
+Variant: Vaal Pact
+Variant: Whispers of Doom
+Variant: Zealot's Oath
+Variant: Everything (QoL Test Variant)
+Selected Variant: 26
+Radius: Small
+Limited to: 1
+Implicits: 0
+{variant:1,26}Passives in radius of Acrobatics can be Allocated without being connected to your tree
+{variant:2,26}Passives in radius of Ancestral Bond can be Allocated without being connected to your tree
+{variant:26,3}Passives in radius of Avatar of Fire can be Allocated without being connected to your tree
+{variant:26,4}Passives in radius of Blood Magic can be Allocated without being connected to your tree
+{variant:5,26}Passives in radius of Bulwark can be Allocated without being connected to your tree
+{variant:26,6}Passives in radius of Chaos Inoculation can be Allocated without being connected to your tree
+{variant:7,26}Passives in radius of Conduit can be Allocated without being connected to your tree
+{variant:26,8}Passives in radius of Dance with Death can be Allocated without being connected to your tree
+{variant:26,9}Passives in radius of Eldritch Battery can be Allocated without being connected to your tree
+{variant:10,26}Passives in radius of Elemental Equilibrium can be Allocated without being connected to your tree
+{variant:11,26}Passives in radius of Eternal Youth can be Allocated without being connected to your tree
+{variant:26,12}Passives in radius of Giant's Blood can be Allocated without being connected to your tree
+{variant:26,13}Passives in radius of Glancing Blows can be Allocated without being connected to your tree
+{variant:14,26}Passives in radius of Heartstopper can be Allocated without being connected to your tree
+{variant:15,26}Passives in radius of Iron Reflexes can be Allocated without being connected to your tree
+{variant:26,16}Passives in radius of Mind Over Matter can be Allocated without being connected to your tree
+{variant:17,26}Passives in radius of Necromantic Talisman can be Allocated without being connected to your tree
+{variant:26,18}Passives in radius of Oasis can be Allocated without being connected to your tree
+{variant:26,19}Passives in radius of Pain Attunement can be Allocated without being connected to your tree
+{variant:20,26}Passives in radius of Resolute Technique can be Allocated without being connected to your tree
+{variant:26,21}Passives in radius of Resonance can be Allocated without being connected to your tree
+{variant:22,26}Passives in radius of Unwavering Stance can be Allocated without being connected to your tree
+{variant:23,26}Passives in radius of Vaal Pact can be Allocated without being connected to your tree
+{variant:26,24}Passives in radius of Whispers of Doom can be Allocated without being connected to your tree
+{variant:25,26}Passives in radius of Zealot's Oath can be Allocated without being connected to your tree
+Corrupted
+			<ModRange range="0.5" id="1" />
+			<ModRange range="0.5" id="2" />
+			<ModRange range="0.5" id="3" />
+			<ModRange range="0.5" id="4" />
+			<ModRange range="0.5" id="5" />
+			<ModRange range="0.5" id="6" />
+			<ModRange range="0.5" id="7" />
+			<ModRange range="0.5" id="8" />
+			<ModRange range="0.5" id="9" />
+			<ModRange range="0.5" id="10" />
+			<ModRange range="0.5" id="11" />
+			<ModRange range="0.5" id="12" />
+			<ModRange range="0.5" id="13" />
+			<ModRange range="0.5" id="14" />
+			<ModRange range="0.5" id="15" />
+			<ModRange range="0.5" id="16" />
+			<ModRange range="0.5" id="17" />
+			<ModRange range="0.5" id="18" />
+			<ModRange range="0.5" id="19" />
+			<ModRange range="0.5" id="20" />
+			<ModRange range="0.5" id="21" />
+			<ModRange range="0.5" id="22" />
+			<ModRange range="0.5" id="23" />
+			<ModRange range="0.5" id="24" />
+			<ModRange range="0.5" id="25" />
+		</Item>
+		<Item variant="17" id="38">
+			Rarity: UNIQUE
+From Nothing
+Diamond
+Variant: Acrobatics
+Variant: Ancestral Bond
+Variant: Avatar of Fire
+Variant: Blood Magic
+Variant: Bulwark
+Variant: Chaos Inoculation
+Variant: Conduit
+Variant: Dance with Death
+Variant: Eldritch Battery
+Variant: Elemental Equilibrium
+Variant: Eternal Youth
+Variant: Giant's Blood
+Variant: Glancing Blows
+Variant: Heartstopper
+Variant: Iron Reflexes
+Variant: Mind Over Matter
+Variant: Necromantic Talisman
+Variant: Oasis
+Variant: Pain Attunement
+Variant: Resolute Technique
+Variant: Resonance
+Variant: Unwavering Stance
+Variant: Vaal Pact
+Variant: Whispers of Doom
+Variant: Zealot's Oath
+Variant: Everything (QoL Test Variant)
+Selected Variant: 17
+Radius: Small
+Limited to: 1
+Implicits: 0
+{variant:1,26}Passives in radius of Acrobatics can be Allocated without being connected to your tree
+{variant:2,26}Passives in radius of Ancestral Bond can be Allocated without being connected to your tree
+{variant:26,3}Passives in radius of Avatar of Fire can be Allocated without being connected to your tree
+{variant:26,4}Passives in radius of Blood Magic can be Allocated without being connected to your tree
+{variant:5,26}Passives in radius of Bulwark can be Allocated without being connected to your tree
+{variant:26,6}Passives in radius of Chaos Inoculation can be Allocated without being connected to your tree
+{variant:7,26}Passives in radius of Conduit can be Allocated without being connected to your tree
+{variant:26,8}Passives in radius of Dance with Death can be Allocated without being connected to your tree
+{variant:26,9}Passives in radius of Eldritch Battery can be Allocated without being connected to your tree
+{variant:10,26}Passives in radius of Elemental Equilibrium can be Allocated without being connected to your tree
+{variant:11,26}Passives in radius of Eternal Youth can be Allocated without being connected to your tree
+{variant:26,12}Passives in radius of Giant's Blood can be Allocated without being connected to your tree
+{variant:26,13}Passives in radius of Glancing Blows can be Allocated without being connected to your tree
+{variant:14,26}Passives in radius of Heartstopper can be Allocated without being connected to your tree
+{variant:15,26}Passives in radius of Iron Reflexes can be Allocated without being connected to your tree
+{variant:26,16}Passives in radius of Mind Over Matter can be Allocated without being connected to your tree
+{variant:17,26}Passives in radius of Necromantic Talisman can be Allocated without being connected to your tree
+{variant:26,18}Passives in radius of Oasis can be Allocated without being connected to your tree
+{variant:26,19}Passives in radius of Pain Attunement can be Allocated without being connected to your tree
+{variant:20,26}Passives in radius of Resolute Technique can be Allocated without being connected to your tree
+{variant:26,21}Passives in radius of Resonance can be Allocated without being connected to your tree
+{variant:22,26}Passives in radius of Unwavering Stance can be Allocated without being connected to your tree
+{variant:23,26}Passives in radius of Vaal Pact can be Allocated without being connected to your tree
+{variant:26,24}Passives in radius of Whispers of Doom can be Allocated without being connected to your tree
+{variant:25,26}Passives in radius of Zealot's Oath can be Allocated without being connected to your tree
+Corrupted
+			<ModRange range="0.5" id="1" />
+			<ModRange range="0.5" id="2" />
+			<ModRange range="0.5" id="3" />
+			<ModRange range="0.5" id="4" />
+			<ModRange range="0.5" id="5" />
+			<ModRange range="0.5" id="6" />
+			<ModRange range="0.5" id="7" />
+			<ModRange range="0.5" id="8" />
+			<ModRange range="0.5" id="9" />
+			<ModRange range="0.5" id="10" />
+			<ModRange range="0.5" id="11" />
+			<ModRange range="0.5" id="12" />
+			<ModRange range="0.5" id="13" />
+			<ModRange range="0.5" id="14" />
+			<ModRange range="0.5" id="15" />
+			<ModRange range="0.5" id="16" />
+			<ModRange range="0.5" id="17" />
+			<ModRange range="0.5" id="18" />
+			<ModRange range="0.5" id="19" />
+			<ModRange range="0.5" id="20" />
+			<ModRange range="0.5" id="21" />
+			<ModRange range="0.5" id="22" />
+			<ModRange range="0.5" id="23" />
+			<ModRange range="0.5" id="24" />
+			<ModRange range="0.5" id="25" />
+		</Item>
+		<Item id="45">
+			Rarity: RARE
+Eagle Curse
+Rattling Sceptre
+Spirit: 200
+Item Level: 56
+Quality: 20
+LevelReq: 52
+Implicits: 0
+67% increased Spirit
+Allies in your Presence deal 65% increased Damage
+Allies in your Presence deal 9 to 15 additional Attack Cold Damage
++5 to Level of all Minion Skills
++11 to Strength
++16 to Intelligence
+			<ModRange range="0.5" id="1" />
+			<ModRange range="0.5" id="2" />
+			<ModRange range="0.5" id="3" />
+			<ModRange range="0.5" id="4" />
+			<ModRange range="0.5" id="5" />
+			<ModRange range="0.5" id="6" />
+		</Item>
+		<ItemSet useSecondWeaponSet="false" title="Final Items" id="1">
+			<Slot itemPbURL="" name="Gloves" itemId="40" />
+			<Slot itemPbURL="" name="Weapon 1" itemId="45" />
+			<Slot itemPbURL="" active="true" name="Flask 1" itemId="28" />
+			<SocketIdURL nodeId="61834" name="Jewel 61834" itemPbURL="" />
+			<Slot itemPbURL="" name="Amulet" itemId="33" />
+			<Slot itemPbURL="" name="Charm 3" itemId="0" />
+			<Slot itemPbURL="" active="true" name="Charm 1" itemId="31" />
+			<SocketIdURL nodeId="28475" name="Jewel 28475" itemPbURL="" />
+			<Slot itemPbURL="" active="true" name="Flask 2" itemId="29" />
+			<SocketIdURL nodeId="21984" name="Jewel 21984" itemPbURL="" />
+			<Slot itemPbURL="" name="Weapon 2" itemId="32" />
+			<SocketIdURL nodeId="61419" name="Jewel 61419" itemPbURL="" />
+			<Slot itemPbURL="" name="Belt" itemId="2" />
+			<SocketIdURL nodeId="26196" name="Jewel 26196" itemPbURL="" />
+			<Slot itemPbURL="" name="Weapon 1 Swap" itemId="34" />
+			<SocketIdURL nodeId="41263" name="Jewel 41263" itemPbURL="" />
+			<Slot itemPbURL="" name="Ring 2" itemId="42" />
+			<SocketIdURL nodeId="7960" name="Jewel 7960" itemPbURL="" />
+			<Slot itemPbURL="" name="Body Armour" itemId="25" />
+			<Slot itemPbURL="" name="Weapon 2 Swap" itemId="3" />
+			<Slot itemPbURL="" name="Ring 1" itemId="26" />
+			<Slot itemPbURL="" name="Charm 2" itemId="0" />
+			<SocketIdURL nodeId="33631" name="Jewel 33631" itemPbURL="" />
+			<Slot itemPbURL="" name="Helmet" itemId="41" />
+			<Slot itemPbURL="" name="Boots" itemId="27" />
+		</ItemSet>
+		<TradeSearchWeights />
+	</Items>
+	<Config activeConfigSet="1">
+		<ConfigSet title="Default" id="1">
+			<Input name="questAct2CruelValley of the Titans" string="30% increased Charm Charges gained" />
+			<Input name="questAct3NormalThe Venom Crypts" string="30% increased Elemental Ailment Threshold" />
+			<Input name="conditionEnemyBlinded" boolean="true" />
+			<Input name="multiplierWitheredStackCount" number="2" />
+			<Input name="flameWallAddedDamage" boolean="true" />
+			<Input name="conditionEnemyMaimed" boolean="true" />
+			<Input name="buffArcaneSurge" boolean="true" />
+			<Input name="questAct3CruelThe Venom Crypts" string="15% reduced Slowing Potency of Debuffs on you" />
+			<Input name="questAct2NormalValley of the Titans" string="30% increased Charm Charges gained" />
+			<Input name="meatShieldEnemyNearYou" boolean="true" />
+			<Input name="conditionEnemyIgnited" boolean="true" />
+			<Placeholder name="enemySpeed" number="700" />
+			<Placeholder name="enemyChaosResist" number="0" />
+			<Placeholder name="enemyLightningDamage" number="1022" />
+			<Placeholder name="enemyCritChance" number="5" />
+			<Placeholder name="enemyFireResist" number="50" />
+			<Placeholder name="enemyColdDamage" number="1022" />
+			<Placeholder name="enemyFireDamage" number="1022" />
+			<Placeholder name="enemyLevel" number="84" />
+			<Placeholder name="multiplierWitheredStackCountSelf" number="15" />
+			<Placeholder name="enemyColdResist" number="50" />
+			<Placeholder name="enemyLightningPen" number="3" />
+			<Placeholder name="enemyLightningResist" number="50" />
+			<Placeholder name="enemyEvasion" number="884" />
+			<Placeholder name="enemyChaosDamage" number="409" />
+			<Placeholder name="sigilOfPowerStages" number="1" />
+			<Placeholder name="enemyColdPen" number="3" />
+			<Placeholder name="enemyPhysicalDamage" number="1022" />
+			<Placeholder name="enemyCriticalWeaknessStacks" number="20" />
+			<Placeholder name="multiplierWarcryUsedRecently" number="1" />
+			<Placeholder name="ShockStacks" number="1" />
+			<Placeholder name="ScorchStacks" number="1" />
+			<Placeholder name="enemyDamageRollRange" number="70" />
+			<Placeholder name="enemyArmour" number="12890" />
+			<Placeholder name="multiplierStunnedRecently" number="1" />
+			<Placeholder name="enemyCritDamage" number="30" />
+			<Placeholder name="enemyFirePen" number="3" />
+			<Placeholder name="ChillStacks" number="1" />
+		</ConfigSet>
+	</Config>
+</PathOfBuilding2>

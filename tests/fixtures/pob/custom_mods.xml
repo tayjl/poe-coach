@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<PathOfBuilding2>
+	<Build ascendClassName="Lich" characterLevelAutoMode="true" className="Witch" level="75" mainSocketGroup="1" targetVersion="0_1" viewMode="IMPORT"/>
+	<Tree activeSpec="1">
+		<Spec ascendancyInternalId="Witch3" classInternalId="1" masteryEffects="" nodes="54447" treeVersion="1_0">
+			<Sockets/>
+			<Overrides>
+				<AttributeOverride dexNodes="" intNodes="" strNodes=""/>
+			</Overrides>
+		</Spec>
+	</Tree>
+	<Items activeItemSet="1">
+		<ItemSet id="1"/>
+	</Items>
+	<Skills activeSkillSet="1">
+		<SkillSet id="1">
+			<Skill enabled="true" mainActiveSkill="1">
+				<Gem enableGlobal1="true" enableGlobal2="true" enabled="true" gemId="Metadata/Items/Gem/SkillGemSpark" level="15" nameSpec="Spark" quality="0"/>
+			</Skill>
+		</SkillSet>
+	</Skills>
+	<Config activeConfigSet="1">
+		<ConfigSet id="1">
+			<Input name="customMods" string="+500 to maximum Life
+100% increased Spell Damage
++200 to maximum Mana"/>
+		</ConfigSet>
+	</Config>
+</PathOfBuilding2>

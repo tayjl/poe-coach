@@ -15,13 +15,12 @@ from poecoach.ingest.clientlog import (
     ZoneEvent,
     lookup_area,
 )
-from poecoach.platform.paths import find_client_log
 from poecoach.tree.classes import resolve_class
 
 FIXTURE = Path(__file__).parents[1] / "fixtures" / "clientlog" / "campaign.txt"
 REPLAY = Path(__file__).parents[1] / "fixtures" / "clientlog" / "replay.txt"
 _env_log = os.environ.get("POECOACH_CLIENT_LOG")
-REAL_LOG = Path(_env_log) if _env_log else find_client_log()
+REAL_LOG = Path(_env_log) if _env_log else None  # opt in: runs before any fixture
 LINE = "2026/01/01 11:00:00 9000 3ef23181 [INFO Client 111] "
 
 
@@ -59,6 +58,40 @@ def test_other_players_ignored_with_roster(tmp_path):
     t, _ = _tailer(tmp_path, FIXTURE.read_bytes(), own_characters={"TestLich"})
     ev = t.poll()
     assert not [e for e in ev if getattr(e, "character", None) == "OtherPlayer"]
+
+
+_STRANGER = "".join(
+    LINE + msg + "\n"
+    for msg in (
+        ": TestLich (Lich) is now level 22",
+        ": Stranger (Titan) is now level 7",
+        ": Stranger has been slain.",
+        "#Stranger: hi",
+    )
+)
+
+
+@pytest.mark.parametrize(
+    ("own", "any_level", "names"),
+    [
+        ({"TestLich"}, True, ["TestLich", "Stranger"]),
+        ({"TestLich"}, False, ["TestLich"]),
+        ({"TestLich"}, None, ["TestLich"]),  # the default: as before
+        (set(), None, ["TestLich", "Stranger"]),  # the default: as before
+        (set(), False, []),
+    ],
+)
+def test_any_level_passes_only_level_lines_of_strangers(tmp_path, own, any_level, names):
+    t, _ = _tailer(tmp_path, _STRANGER.encode(), own_characters=own, any_level=any_level)
+    ev = t.poll()
+    assert [e.character for e in ev] == names
+    assert all(isinstance(e, LevelEvent) for e in ev)
+
+
+def test_a_stranger_does_not_become_the_active_character(tmp_path):
+    t, _ = _tailer(tmp_path, _STRANGER.encode(), own_characters={"TestLich"}, any_level=True)
+    t.poll()
+    assert t.active_character == "TestLich"
 
 
 def test_chat_line_is_not_a_death(tmp_path):
@@ -130,6 +163,37 @@ def test_file_gen_changes_on_truncation(tmp_path):
     t.poll()
     assert t.file_gen != first
     assert t.offset == p.stat().st_size
+
+
+@pytest.mark.parametrize("seen_empty", [False, True])
+def test_in_place_clear_with_the_same_first_line_starts_a_new_generation(tmp_path, seen_empty):
+    line = (LINE + ": TestLich (Lich) is now level 40\n").encode()
+    t, p = _tailer(tmp_path, b"\n" + line * 2, own_characters={"TestLich"})
+    t.poll()
+    first = t.file_gen
+    for n in (2, 3):
+        if seen_empty:
+            p.write_bytes(b"")
+            assert t.poll() == []
+        p.write_bytes(b"\n")
+        t.poll()
+        p.write_bytes(b"\n" + line)
+        assert len(t.poll()) == 1
+        assert t.file_gen == f"{first}#{n}"
+        p.write_bytes(b"\n" + line * 2)
+        assert len(t.poll()) == 1  # growth keeps the counter
+        assert t.file_gen == f"{first}#{n}"
+
+
+@pytest.mark.parametrize("suffix", ["", "#2"])
+def test_a_stored_generation_is_not_read_again(tmp_path, suffix):
+    line = (LINE + ": TestLich (Lich) is now level 40\n").encode()
+    t, p = _tailer(tmp_path, line, own_characters={"TestLich"})
+    t.poll()
+    stored = t.file_gen + suffix
+    resumed = Tailer(p, offset=t.offset, file_gen=stored, own_characters={"TestLich"})
+    assert resumed.poll() == []
+    assert (resumed.file_gen, resumed.offset) == (stored, len(line))
 
 
 def test_replacement_by_larger_file_resets_offset(tmp_path):

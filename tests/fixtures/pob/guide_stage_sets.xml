@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Made up, trimmed: a guide with one item set, skill set and spec per stage, paired by title. -->
+<PathOfBuilding2>
+	<Build targetVersion="0_1" level="1" ascendClassName="Lich"/>
+	<Items activeItemSet="1">
+		<Item id="1">
+Rarity: UNIQUE
+Lifesprig
+Withered Wand
+		</Item>
+		<ItemSet id="1" title="Act 1">
+			<Slot name="Weapon 1" itemId="1"/>
+		</ItemSet>
+		<ItemSet id="2" title="Act 2">
+			<Slot name="Weapon 1" itemId="1"/>
+		</ItemSet>
+		<ItemSet id="3" title="Endgame"/>
+	</Items>
+	<Skills activeSkillSet="2">
+		<SkillSet id="1" title="Act 2">
+			<Skill enabled="true">
+				<Gem enabled="true" gemId="Metadata/Items/Gem/SkillGemContagion"/>
+				<Gem enabled="true" gemId="Metadata/Items/Gems/SupportGemScattershot"/>
+			</Skill>
+		</SkillSet>
+		<SkillSet id="2" title="Act 1">
+			<Skill enabled="true">
+				<Gem enabled="true" gemId="Metadata/Items/Gem/SkillGemManaDrain"/>
+			</Skill>
+		</SkillSet>
+	</Skills>
+	<Tree activeSpec="1">
+		<Spec title="Endgame" treeVersion="1_0" nodes=""/>
+		<Spec title="Act 2" treeVersion="1_0" nodes="101,102,103,104">
+			<WeaponSet1 nodes="103"/>
+			<WeaponSet2 nodes="104"/>
+		</Spec>
+		<Spec title="Act 1" treeVersion="1_0" nodes="101,102"/>
+	</Tree>
+</PathOfBuilding2>

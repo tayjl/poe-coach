@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 96" width="48" height="96">
+<!-- idea: a tall narrow faceted vial leaning a little right, long neck, a stopper with a ring on top; the right facet in shade; liquid line cut at about half height -->
+<!-- accident: a crack cut into the front facet above the liquid -->
+<title>mana-flask</title>
+<path fill="#FFFFFF" fill-opacity="0.5" d="M32 35.5 L36.5 37.5 L36 86 L32 92.5 L27.5 93 L30 88.5 Z"/>
+<path fill="#FFFFFF" fill-rule="evenodd" d="M16 36.5 L22 31 L22.5 15 L19.5 14 L20.5 5.5 L24.5 3 L29.5 3.5 L31.5 1 L37 1.5 L37.5 7 L32 8.5 L31 14 L29.5 15.5 L30 31.5 L32 35.5 L30 88.5 L27.5 93 L20.5 93 L13.5 88.5 L15.5 40 Z M33 3.5 L35.5 3.5 L34 6 Z M17 62.5 L17 65 L28.5 63 Z M19 44 L21.5 42.5 L24.5 55 Z"/>
+</svg>

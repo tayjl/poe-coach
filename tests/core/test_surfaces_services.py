@@ -8,6 +8,7 @@ import types
 from pathlib import Path
 
 import pytest
+from stand_in import jane_skills
 
 from poecoach.calc.engine import EngineClient, EngineError
 from poecoach.core.models import SCHEMA, BuildStats, CardHistoryRow, Method, StatDelta, VerdictKind
@@ -40,6 +41,8 @@ def _side(dps=100.0, ehp=1000.0, life=50, resist=75):
 
 
 class Client:
+    skills = jane_skills
+
     def __init__(self, fail=False):
         self.loads = 0
         self.fail = fail
@@ -83,6 +86,7 @@ def env(tmp_path):
 def svc(env):
     (env["pob_builds"]).mkdir()
     s = Services(**env)
+    s.create_pair("TestLich", activate=True)
     s._engine = types.SimpleNamespace(
         status=lambda: types.SimpleNamespace(active_version="v1", state="ready"),
         root=env["engine_root"],
@@ -121,7 +125,7 @@ def test_a_verdict_check_fills_the_cache_too(svc):
     svc.paste_pob_code(encode_pob_code(JANE))
     svc._client = Client()
     assert svc.build_stats() is None
-    svc._run_pob(svc.current_build_xml(), "item", ("Helmet",))
+    svc._run_pob(svc.current_build_xml(), "item", ("Helmet",), svc._pair_gen, svc._cleared_gen)
     assert svc.build_stats() is not None
 
 
@@ -148,7 +152,7 @@ def test_eval_nodes_loads_the_build_and_returns_a_delta(svc):
 
 def test_a_build_without_a_penalty_config_gets_the_unknown_act_value(svc):
     assert resistance_penalty(JANE) is None  # the fixture carries no config
-    svc._store_stats(JANE, {**_side(), "legacy_tree": 0})
+    svc._store_stats(JANE, {**_side(), "legacy_tree": 0}, svc._pair_gen, svc._cleared_gen)
     assert svc.build_stats().res_penalty == -60
 
 
@@ -162,9 +166,9 @@ def test_a_verdict_after_a_tree_preview_is_the_same_as_before(svc):
     svc.paste_pob_code(encode_pob_code(JANE))
     svc._client = client = Client()
     xml = svc.current_build_xml()
-    before = svc._run_pob(xml, "item", ("Helmet",))
+    before = svc._run_pob(xml, "item", ("Helmet",), svc._pair_gen, svc._cleared_gen)
     svc.eval_nodes(add=(5, 6))
-    assert svc._run_pob(xml, "item", ("Helmet",)) == before
+    assert svc._run_pob(xml, "item", ("Helmet",), svc._pair_gen, svc._cleared_gen) == before
     assert client.loads == 1
 
 
@@ -197,7 +201,7 @@ def test_creating_the_client_never_takes_the_main_lock_under_the_engine_lock(
     monkeypatch.setattr(EngineClient, "from_manager", classmethod(lambda cls, m, **kw: Client()))
     assert svc._client is None
     if entry == "run_pob":
-        svc._run_pob(xml, "item", ("Helmet",))
+        svc._run_pob(xml, "item", ("Helmet",), svc._pair_gen, svc._cleared_gen)
     elif entry == "refresh":
         svc.refresh_build_stats()
     else:
@@ -249,6 +253,150 @@ def test_recent_cards_newest_first_with_the_stored_numbers(svc, env):
     assert len(svc.recent_cards(limit=1)) == 1 and svc.recent_cards(limit=0) == []
 
 
+def test_stats_pob_did_not_report_stay_unknown_not_zero(svc):
+    svc.paste_pob_code(encode_pob_code(JANE))
+    svc._client = Client()
+    assert svc.refresh_build_stats() is True
+    s = svc.build_stats()
+    assert (s.max_hit, s.max_hit_unlimited, s.req) == ({}, (), {})
+    assert (s.armour, s.evasion, s.block, s.phys_reduction) == (None, None, None, None)
+    assert (s.avg_hit, s.hits_per_s, s.hit_chance) == (None, None, None)
+
+
+def test_extra_stats_are_stored_and_unlimited_max_hit_is_listed(svc):
+    class Extra(Client):
+        def load(self, xml):
+            return {
+                **super().load(xml),
+                "PhysicalMaximumHitTaken": 4981,
+                "FireMaximumHitTaken": 0,
+                "unlimited": ["ChaosMaximumHitTaken"],
+                "Armour": 18246,
+                "Evasion": 0,
+                "EffectiveBlockChance": 28,
+                "PhysicalDamageReduction": 65,
+                "AverageHit": 11526.3,
+                "HitRate": 1.24,
+                "HitChance": 86,
+                "ReqDex": 35,
+            }
+
+    svc.paste_pob_code(encode_pob_code(JANE))
+    svc._client = Extra()
+    assert svc.refresh_build_stats() is True
+    s = svc.build_stats()
+    assert s.max_hit == {"physical": 4981.0, "fire": 0.0}
+    assert s.max_hit_unlimited == ("chaos",)
+    assert (s.armour, s.evasion, s.block, s.phys_reduction) == (18246, 0, 28.0, 65.0)
+    assert (s.avg_hit, s.hits_per_s, s.hit_chance, s.req) == (11526.3, 1.24, 86.0, {"dex": 35})
+
+
+def _guided(svc, env):
+    shutil.copy(FIX / "clientlog" / "campaign.txt", env["client_log"])
+    shutil.copytree(FIX / "build", env["buildplanner"])
+    env["config_ini"].write_text(
+        '[UI]\nactive_builds=[{"character":"TestLich","path":"file:C:/Elsewhere/BuildPlanner/'
+        'ACT 2 - [1.0] Fake Guide League.build"}]\n',
+        encoding="utf-8",
+    )
+    svc.tick()
+    svc.paste_pob_code(encode_pob_code(JANE))
+    svc._client = Client()
+    return [p.read_text(encoding="utf-8") for p in sorted((FIX / "items").glob("0[12]_*.txt"))]
+
+
+def _evaluations(svc):
+    return svc._db.execute("SELECT * FROM evaluations ORDER BY id").fetchall()
+
+
+def test_loot_shows_only_the_active_pairs_checks(svc, env):
+    first, second = _guided(svc, env)
+    pair_a = svc._pair["id"]
+    svc.check_item(first, svc.evaluate_item_text(first))
+    mine = svc.recent_cards()
+    assert len(mine) == 1
+    svc.create_pair("Other", activate=True)
+    assert svc.recent_cards() == []
+    svc.evaluate_item_text(second)
+    svc.activate_pair(pair_a)
+    assert svc.recent_cards() == mine
+
+
+def test_a_pob_check_updates_the_fast_row_and_keeps_the_whole_verdict(svc, env):
+    text = _guided(svc, env)[0]
+    fast = svc.evaluate_item_text(text)
+    assert fast.verdict is not None
+    card = svc.check_item(text, fast)
+    assert card.verdict.method is Method.POB
+    (stored,) = _evaluations(svc)
+    assert stored["character_id"] == svc._pair["character_id"]
+    (row,) = svc.recent_cards()
+    assert row.verdict == card.verdict and row.method is Method.POB
+    assert (row.at, row.stage_label) == (card.verdict.created_at, card.verdict.stage_label)
+
+
+def test_history_rows_carry_the_live_cards_candidate_slots(svc, env):
+    text = _guided(svc, env)[0]
+    card = svc.evaluate_item_text(text)
+    (row,) = svc.recent_cards()
+    assert card.candidate_slots and row.candidate_slots == card.candidate_slots
+    assert type(row).from_json(row.to_json()) == row
+
+
+def test_a_card_for_another_pair_is_not_stored_for_the_new_one(svc, env):
+    text = _guided(svc, env)[0]
+    fast = svc.evaluate_item_text(text)
+    old = svc._pair["character_id"]
+    svc.create_pair("Other", activate=True)
+    assert svc.check_item(text, fast) is fast
+    assert [r["character_id"] for r in _evaluations(svc)] == [old]
+
+
+def test_loot_keeps_one_row_per_item_with_the_newest_check(svc, env):
+    first, second = _guided(svc, env)
+    svc.evaluate_item_text(first)
+    svc.evaluate_item_text(second)
+    svc._db.execute(
+        "UPDATE evaluations SET verdict_json = "
+        "json_set(verdict_json, '$.created_at', '2020-01-01T00:00:00+00:00')"
+    )
+    svc.evaluate_item_text(first)
+    rows = svc.recent_cards()
+    assert [r.item_text for r in rows] == [first, second]
+    assert rows[0].at > rows[1].at
+    assert len(_evaluations(svc)) == 3  # history is kept, only the list is deduplicated
+
+
+def test_loot_hides_old_rows_without_a_character_and_needs_a_pair(svc, env):
+    text = _guided(svc, env)[0]
+    svc.evaluate_item_text(text)
+    svc._db.execute("UPDATE evaluations SET character_id = NULL")
+    assert svc.recent_cards() == []
+    assert len(_evaluations(svc)) == 1
+    svc.evaluate_item_text(text)
+    svc.delete_pair(svc._pair["id"])
+    assert svc.recent_cards() == []
+
+
+@pytest.mark.parametrize(
+    "broken", [None, "", "not json", "5", "[]", '{"schema": "poecoach/3"}', '{"schema": "x"}']
+)
+def test_loot_tolerates_a_missing_or_broken_stored_verdict(svc, env, broken):
+    svc.evaluate_item_text(_guided(svc, env)[0])
+    svc._db.execute("UPDATE evaluations SET verdict_json = ?", (broken,))
+    (row,) = svc.recent_cards()
+    assert row.verdict is None and row.stage_label is None and row.at
+
+
+def test_claiming_the_old_placeholder_keeps_its_checks(svc, env):
+    svc.evaluate_item_text(_guided(svc, env)[0])
+    old = svc._db.execute("INSERT INTO characters (name) VALUES ('My character')").lastrowid
+    svc._db.execute("UPDATE evaluations SET character_id = ?", (old,))
+    svc.set_setting("pairs.claimed", False)
+    svc._claim_placeholder(svc._pair["character_id"])
+    assert len(svc.recent_cards()) == 1
+
+
 def test_new_settings_have_defaults_and_defaults_are_not_shared(svc):
     assert svc.get_setting("overlay.enabled") is False
     assert svc.get_setting("overlay.opacity") == 0.90
@@ -279,12 +427,12 @@ def test_surface_models_round_trip():
         computed_at="t",
     )
     d = stats.to_dict()
-    assert d["schema"] == SCHEMA == "poecoach/2" and d["class"] == "Witch" and d["str"] == 4
+    assert d["schema"] == SCHEMA == "poecoach/4" and d["class"] == "Witch" and d["str"] == 4
     assert BuildStats.from_dict(json.loads(json.dumps(d))) == stats
     row = CardHistoryRow(
         id=1, at="t", item_name="x", kind=list(VerdictKind)[0], method=Method.POB, dps_pct=1.0
     )
-    assert row.to_dict()["schema"] == "poecoach/2"
+    assert row.to_dict()["schema"] == "poecoach/4"
     assert CardHistoryRow.from_dict(json.loads(json.dumps(row.to_dict()))) == row
 
 
@@ -298,6 +446,7 @@ def test_build_stats_and_eval_nodes_with_the_real_engine(env):
     env["pob_builds"].mkdir()
     s = Services(**{**env, "engine_root": None})
     try:
+        s.create_pair("TestLich", activate=True)
         s.paste_pob_code(encode_pob_code(JANE))
         s._live = dataclasses.replace(s._live, act=3)
         assert s.refresh_build_stats() is True, s.build_stats_error()
@@ -306,22 +455,21 @@ def test_build_stats_and_eval_nodes_with_the_real_engine(env):
         assert st.life > 0 and st.es > 0 and st.ehp > 0 and st.dps > 0
         assert st.res_penalty == -20 and st.engine_version and st.ascendancy == "Lich"
         assert set(st.res) == {"fire", "cold", "lightning", "chaos"}
+        assert set(st.max_hit) == {"physical", "fire", "cold", "lightning", "chaos"}
+        assert st.req == {"str": 15, "dex": 20, "int": 82} and st.armour == 53
         with pytest.raises(EngineError):  # a node that doesn't exist: the worker says no
             s.eval_nodes(add=(999999999,))
     finally:
         s.close()
 
 
-def test_the_guide_pins_are_read_with_one_select_per_stage_lookup(svc):
-    svc.set_setting("guide.pinned", True)
-    svc.set_setting("guide.stage_pin", 2)
+def test_the_stage_pin_lives_on_the_pair_not_in_settings(svc):
+    svc.set_stage_pin("Act 2")
     seen = []
     svc._db.set_trace_callback(seen.append)
-    assert svc._guide_pins() == (True, 2)
+    assert svc._stage_pin() == "Act 2"
     svc.overlay_digest()
     svc._db.set_trace_callback(None)
-    pins = [q for q in seen if "guide.pinned" in q or "guide.stage_pin" in q]
-    assert pins and all("guide.pinned" in q and "guide.stage_pin" in q for q in pins)
-    assert not any("WHERE key = " in q for q in seen)
-    svc.set_setting("guide.stage_pin", True)  # a bool is not a pin
-    assert svc._guide_pins() == (True, None)
+    assert not any("guide." in q for q in seen)
+    svc.set_stage_pin(True)  # a bool is not a pin
+    assert svc._stage_pin() is None

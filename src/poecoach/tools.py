@@ -1,6 +1,6 @@
 """Plain functions over Services that return JSON-able dicts (the shared layer for CLI/MCP/AI).
 
-Every dict carries ``"schema": "poecoach/1"``. Keys are stable; see README "Command line".
+Every dict carries ``"schema": "poecoach/4"``. Keys are stable; see README "Command line".
 """
 
 from __future__ import annotations
@@ -13,7 +13,8 @@ from poecoach.guide.lines import look_for
 
 
 def status(svc: Services) -> dict[str, Any]:
-    """LiveState keys (character, class, level, act, zone, stage_label, ...) plus log_found."""
+    """LiveState keys (character, class, level, act, zone, stage_label, ...) plus log_found.
+    ``character`` is the one the user chose in the app, null until then."""
     return {**svc.live_state().to_dict(), "log_found": svc.log_found}
 
 

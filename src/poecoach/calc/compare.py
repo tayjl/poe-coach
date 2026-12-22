@@ -9,7 +9,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 
-from poecoach.calc.engine import EngineClient
+from poecoach.calc.engine import NO_DPS, EngineClient, EngineError
 from poecoach.calc.slots import ITEM_SLOT_BUILD_IDS, pob_slot
 
 ELEMENTS = ("Fire", "Cold", "Lightning", "Chaos")
@@ -55,6 +55,8 @@ class SlotDelta:
     # The same two before the swap, so a verdict can say whether a gap opened or closed.
     resists_before: dict[str, int] = field(default_factory=dict)
     resist_gap_before: dict[str, int] = field(default_factory=dict)
+    # The same swap for the skills asked about, in that order; None = no number
+    extras: tuple[float | None, ...] = ()
 
 
 def _pob(build_id: str) -> str:
@@ -85,11 +87,27 @@ def _pct(delta: float, before: float) -> float:
     return delta / before * 100 if before else 0.0
 
 
-def compare(client: EngineClient, item_text: str, slots: Sequence[str]) -> list[SlotDelta]:
-    """One `SlotDelta` per slot, in the order given. Raises `EngineError` if PoB cannot evaluate."""
+def compare(
+    client: EngineClient,
+    item_text: str,
+    slots: Sequence[str],
+    extras: Sequence[tuple[int, int]] = (),
+) -> list[SlotDelta]:
+    """One `SlotDelta` per slot, in the order given. Raises `EngineError` if PoB cannot evaluate.
+
+    A slot where the main skill has no DPS number (say the swap takes away its weapon) is left
+    out; if that is every slot, the error is raised.
+    """
     out: list[SlotDelta] = []
+    no_number: EngineError | None = None
     for slot in slots:
-        res = client.eval_item(slot, item_text)
+        try:
+            res = client.eval_item(slot, item_text, **({"extras": extras} if extras else {}))
+        except EngineError as e:
+            if not str(e).startswith(NO_DPS):
+                raise
+            no_number = e
+            continue
         before, after, delta = res["before"], res["after"], res["delta"]
         out.append(
             SlotDelta(
@@ -102,8 +120,11 @@ def compare(client: EngineClient, item_text: str, slots: Sequence[str]) -> list[
                 resist_gap={e: int(after[f"Missing{e}Resist"]) for e in ELEMENTS},
                 resists_before={e: int(before[f"{e}Resist"]) for e in ELEMENTS},
                 resist_gap_before={e: int(before[f"Missing{e}Resist"]) for e in ELEMENTS},
+                extras=tuple(x["dps_pct"] for x in res.get("extras", ())),
             )
         )
+    if no_number is not None and not out:
+        raise no_number
     return out
 
 

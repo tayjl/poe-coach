@@ -1,0 +1,78 @@
+# check_symbols_v4: brief §5 checks. Thresholds: coverage 15-55%, mirror >= 0.15, pair <= 0.6, erosion <= 60%
+
+## body  canvas 96x144 units
+1. whitelist: PASS
+   vertices 74 (budget 25-90); segments 74, curves 0 = 0% (max 40%); off 0.5 grid: 0; paths 5, subpaths 10, shade planes 2
+   inner subpaths (cuts/holes), width estimate 2*area/length in units: 2.97, 2.85, 2.30, 2.47, 3.22
+2. QSvgRenderer + SourceIn: 60px x1: 120x180 ink 9852px; 60px x1.5: 180x270 ink 21793px; 49.5px x1: 99x149 ink 6794px; 49.5px x1.5: 149x223 ink 15007px
+3. coverage 43.5% of canvas (alpha-weighted 40.0%); shade-only share of ink 16.3% (max 25%)
+4. mirror score 0.253
+   pieces (8-connected, >= 1 unit^2): 3 (allowed 1-4) sizes in unit^2: 6002, 8, 7
+   ink in parts thinner than 2.5 units (opening r=1.25u): 0.5% (tips and edges, info)
+6. erode 1 px at 49.5 px cell: 14.9% of ink lost
+7. ascii/body.txt written
+
+## boots  canvas 96x96 units
+1. whitelist: PASS
+   vertices 53 (budget 25-90); segments 53, curves 0 = 0% (max 40%); off 0.5 grid: 0; paths 3, subpaths 8, shade planes 1
+   inner subpaths (cuts/holes), width estimate 2*area/length in units: 2.47, 2.41, 2.49, 2.15, 2.98
+2. QSvgRenderer + SourceIn: 60px x1: 120x120 ink 4575px; 60px x1.5: 180x180 ink 10160px; 49.5px x1: 99x99 ink 3167px; 49.5px x1.5: 149x149 ink 7023px
+3. coverage 30.3% of canvas (alpha-weighted 26.6%); shade-only share of ink 24.4% (max 25%)
+4. mirror score 0.598
+   pieces (8-connected, >= 1 unit^2): 3 (allowed 1-4) sizes in unit^2: 2780, 8, 8
+   ink in parts thinner than 2.5 units (opening r=1.25u): 0.7% (tips and edges, info)
+6. erode 1 px at 49.5 px cell: 18.3% of ink lost
+7. ascii/boots.txt written
+
+## helmet  canvas 96x96 units
+1. whitelist: PASS
+   vertices 53 (budget 25-90); segments 53, curves 0 = 0% (max 40%); off 0.5 grid: 0; paths 4, subpaths 9, shade planes 2
+   inner subpaths (cuts/holes), width estimate 2*area/length in units: 2.39, 1.90, 2.73, 2.54, 3.03
+2. QSvgRenderer + SourceIn: 60px x1: 120x120 ink 5244px; 60px x1.5: 180x180 ink 11527px; 49.5px x1: 99x99 ink 3622px; 49.5px x1.5: 149x149 ink 7972px
+3. coverage 34.1% of canvas (alpha-weighted 32.3%); shade-only share of ink 10.3% (max 25%)
+4. mirror score 0.344
+   pieces (8-connected, >= 1 unit^2): 3 (allowed 1-4) sizes in unit^2: 3124, 8, 7
+   ink in parts thinner than 2.5 units (opening r=1.25u): 0.7% (tips and edges, info)
+6. erode 1 px at 49.5 px cell: 18.6% of ink lost
+7. ascii/helmet.txt written
+
+## life-flask  canvas 48x96 units
+1. whitelist: PASS
+   vertices 46 (budget 25-90); segments 46, curves 0 = 0% (max 40%); off 0.5 grid: 0; paths 4, subpaths 6, shade planes 1
+   inner subpaths (cuts/holes), width estimate 2*area/length in units: 1.82, 2.89
+2. QSvgRenderer + SourceIn: 60px x1: 60x120 ink 2413px; 60px x1.5: 90x180 ink 5278px; 49.5px x1: 50x99 ink 1694px; 49.5px x1.5: 75x149 ink 3686px
+3. coverage 30.9% of canvas (alpha-weighted 27.4%); shade-only share of ink 22.4% (max 25%)
+4. mirror score 0.154
+   pieces (8-connected, >= 1 unit^2): 1 (allowed 1-4) sizes in unit^2: 1423
+   ink in parts thinner than 2.5 units (opening r=1.25u): 1.1% (tips and edges, info)
+6. erode 1 px at 49.5 px cell: 24.1% of ink lost
+7. ascii/life-flask.txt written
+
+## ring  canvas 48x48 units
+1. whitelist: PASS
+   vertices 40 (budget 14-40); segments 40, curves 0 = 0% (max 40%); off 0.5 grid: 0; paths 3, subpaths 7, shade planes 1
+   inner subpaths (cuts/holes), width estimate 2*area/length in units: 17.15, 2.20, 1.93, 2.12
+2. QSvgRenderer + SourceIn: 60px x1: 60x60 ink 1516px; 60px x1.5: 90x90 ink 3268px; 49.5px x1: 50x50 ink 1070px; 49.5px x1.5: 75x75 ink 2312px
+3. coverage 37.6% of canvas (alpha-weighted 35.9%); shade-only share of ink 8.8% (max 25%)
+4. mirror score 0.447
+   pieces (8-connected, >= 1 unit^2): 1 (allowed 1-4) sizes in unit^2: 865
+   ink in parts thinner than 2.5 units (opening r=1.25u): 2.5% (tips and edges, info)
+6. erode 1 px at 49.5 px cell: 35.8% of ink lost
+7. ascii/ring.txt written
+
+## wand  canvas 96x192 units
+1. whitelist: PASS
+   vertices 61 (budget 25-90); segments 61, curves 0 = 0% (max 40%); off 0.5 grid: 0; paths 3, subpaths 8, shade planes 0
+   inner subpaths (cuts/holes), width estimate 2*area/length in units: 2.47, 2.37, 2.44, 3.11, 3.78
+2. QSvgRenderer + SourceIn: 60px x1: 120x240 ink 3363px; 60px x1.5: 180x360 ink 7305px; 49.5px x1: 99x198 ink 2344px; 49.5px x1.5: 149x297 ink 5077px
+3. coverage 10.6% of canvas (alpha-weighted 10.4%); shade-only share of ink 3.1% (max 25%)  FLAG
+4. mirror score 0.725
+   pieces (8-connected, >= 1 unit^2): 3 (allowed 1-4) sizes in unit^2: 1933, 11, 10
+   ink in parts thinner than 2.5 units (opening r=1.25u): 1.5% (tips and edges, info)
+6. erode 1 px at 49.5 px cell: 28.9% of ink lost
+7. ascii/wand.txt written
+
+## 5. pair scores (same footprint, centred IoU; flag > 0.6)
+boots vs helmet (96x96): 0.457
+
+FLAGS: wand: coverage/shade

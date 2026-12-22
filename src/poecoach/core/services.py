@@ -12,11 +12,13 @@ import hashlib
 import json
 import logging
 import os
+import re
 import sqlite3
 import threading
 import uuid
-from collections.abc import Callable
-from dataclasses import dataclass
+from collections import Counter
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from enum import StrEnum
 from functools import lru_cache
@@ -28,6 +30,9 @@ from poecoach.calc.compose import ComposeError, compose_xml, quest_inputs_by_key
 from poecoach.calc.engine import EngineClient, EngineError
 from poecoach.calc.heuristic import is_gear
 from poecoach.calc.slots import ITEM_SLOT_BUILD_IDS, POB_GEAR_SLOTS, POB_TO_BUILD, pob_slot
+from poecoach.core import mainskill, mainstore, pairs, treestore
+from poecoach.core.history import LevelHistory, LevelPoint, level_history
+from poecoach.core.mainskill import MainSkill, SkillDps
 from poecoach.core.models import (
     BuildStats,
     CalibrationResult,
@@ -54,6 +59,25 @@ from poecoach.core.models import (
     WornConflict,
 )
 from poecoach.core.models import EngineStatus as EngineLiveStatus
+from poecoach.core.next_steps import NextStep, next_steps
+from poecoach.core.pairs import (
+    DetectedCharacter,
+    Pair,
+    PairError,
+    PairSource,
+    PairState,
+    SourceChoice,
+    SourceInfo,
+)
+from poecoach.core.playing import Playing
+from poecoach.core.skillspage import SkillsPage, skills_page
+from poecoach.core.treepage import (
+    TreeEditResult,
+    TreePage,
+    may_keep_unconnected,
+    pob_drops,
+    tree_page,
+)
 from poecoach.engine.manager import (
     EngineManager,
     EngineStatus,
@@ -72,14 +96,19 @@ from poecoach.ingest.configini import read_active_builds, read_display_mode
 from poecoach.ingest.gearsource import GearXml, PobCodeSource, list_saves
 from poecoach.ingest.itemtext import ParsedItem, parse_item, priority_stat_keys
 from poecoach.ingest.pobcode import PobCodeError
-from poecoach.ingest.pobsaves import FILE, NEWEST, SaveWatcher
+from poecoach.ingest.pobitem import normalise_pob_item
+from poecoach.ingest.pobsaves import read_save, save_mtime
 from poecoach.ingest.pobxml import (
     SpecData,
+    active_spec,
+    parse_root,
     penalty_for_act,
     quest_inputs,
     read_pob_xml,
+    read_skills,
     read_spec,
     resistance_penalty,
+    write_build,
 )
 from poecoach.platform.paths import (
     buildplanner_dir,
@@ -88,6 +117,9 @@ from poecoach.platform.paths import (
     pob2_builds_dir,
 )
 from poecoach.storage import db
+from poecoach.storage.db import BackupError
+from poecoach.tree.edit import check_edit
+from poecoach.tree.graph import TreeGraph, is_start
 from poecoach.tree.layout import TreeLayout, ensure_layout, layout_path, load_layout
 from poecoach.tree.replay import Replay, ReplayedTree, sid_index
 from poecoach.verdict import calibrate as calibrate_mod
@@ -95,7 +127,7 @@ from poecoach.verdict.decide import decide
 from poecoach.verdict.explain import worn_line
 from poecoach.verdict.score import score_item
 from poecoach.verdict.uniques import is_used_by, to_facts, unique_facts
-from poecoach.verdict.worn import item_hash, match_worn, worn_conflict, worn_ref
+from poecoach.verdict.worn import WornMatch, item_hash, match_worn, worn_conflict, worn_ref
 
 # On the first run (or after a long gap) only this much of the end of Client.txt is read;
 # the whole file can be hundreds of MB and tick() runs on the UI thread.
@@ -106,11 +138,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "card.hotkey": None,
     "card.esc_closes": True,
     "ui.fullscreen_tip_shown": False,
-    "mybuild.mode": "newest",  # newest | file
-    "mybuild.file": None,  # the pinned save when mode is "file"
     "mybuild.folder": None,  # overrides finding the PoB2 Builds folder
-    "guide.pinned": False,  # True: a pasted guide beats the character's .build files
-    "guide.pob_snapshot_id": None,  # snapshots.id of the pasted guide code (role 'guide')
     "engine.idle_timeout_s": 600,  # the PoB worker exits this long after the last op/log line
     "overlay.enabled": False,
     "overlay.visible": False,
@@ -123,10 +151,11 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "overlay.auto_hide": True,  # hide when neither PoE2 nor poe-coach is in front
     "overlay.hotkey": None,  # None = off
     "ui.main_geometry": None,
-    "guide.stage_pin": None,  # a stage's ordinal or label: compare against it, not the level's
+    "ui.native_title_bar": True,  # until S7b (frameless) lands; it flips this default to False
     "calibration.nudged_session": None,  # the session that was last asked to calibrate
 }
 
+_DPS_LABELS = {"per_s": "DPS", "dot": "DoT DPS", "per_use": "Per use", "per_minion": "Per minion"}
 _CURSOR_KEY = "log.cursor"
 _GUIDE_SIG_KEY = "guides.signature"
 _LEGACY_CONSENT = "legacy_tree_0_5"
@@ -150,6 +179,7 @@ def _legacy_message(e: LegacyTreeError) -> str:
 
 log = logging.getLogger(__name__)
 
+NO_STAGE = "No stage for your level"  # a guide is chosen, but has nothing for the character now
 _SIGNAL_KINDS = ("level", "death", "own_chat", "log_opened")  # who-is-playing evidence
 # Every stored kind the passive replay folds (tree/replay.py).
 _REPLAY_KINDS = (*_SIGNAL_KINDS, "passive_alloc", "passive_unalloc", "points")
@@ -174,10 +204,34 @@ class CardResult:
     worn_slot: str | None = None  # PoB slot of the copied item when status is WORN
     worn_conflict: WornConflict | None = None  # WORN from a changed copy: ask, then confirm
     candidate_slots: tuple[str, ...] = ()  # PoB slots the item could go in ("I'm wearing this")
-    lines: tuple[str, ...] = ()  # WORN: the one line to show ("You're wearing this in Ring 2.")
+    # WORN: the one line to show ("You're wearing this in Ring 2."). NO_GUIDE: NO_STAGE when a
+    # guide is chosen, empty without one.
+    lines: tuple[str, ...] = ()
+    pair_gen: int = 0  # which pair selection made it: check_item drops a stale card
+    # the copied text, for "I'm wearing this": kept in memory only, never in JSON or logs
+    item_text: str = field(default="", repr=False)
+    # Services.verdict_basis when it was made: also memory only
+    basis: tuple[Any, ...] = field(default=(), repr=False, compare=False)
 
 
-_MY_CHARACTER = "My character"  # owner of captured gear until the log names the real character
+@dataclass(frozen=True)
+class PageData:
+    """What the Character, Progress and Loot pages show, for the active pair only."""
+
+    next_steps: tuple[NextStep, ...] = ()
+    levels: LevelHistory = LevelHistory()
+    quests: tuple[QuestRow, ...] = ()
+    guide_hit: int = 0  # guide mods on worn items
+    guide_total: int = 0  # hit + missing; 0 = no guide, hide it
+    cards: tuple[CardHistoryRow, ...] = ()
+    pair_gen: int = 0  # the Services.pair_gen these rows belong to: writes hand it back
+    no_stage: bool = False  # a guide is chosen, but no stage of it fits the character
+    skills: SkillsPage | None = None  # None until refreshed
+    tree: TreePage | None = None
+    main_skill: MainSkill | None = None  # None = not computed yet
+
+
+_KEEP: Any = object()  # "leave this source as it is"
 _CAPTURE_ORDER = (
     "Weapon 1",
     "Weapon 2",
@@ -208,6 +262,108 @@ _WEAPON_SET = {
     "Weapon 1 Set 3": 3,
     "Weapon 2 Set 3": 3,
 }
+TWO_HANDED_CLASSES = frozenset(
+    {
+        "Two Hand Maces",
+        "Two Hand Swords",
+        "Two Hand Axes",
+        "Quarterstaves",
+        "Staves",
+        "Crossbows",
+        "Bows",
+    }
+)
+# Last word of a base name -> item class, for items with no "Item Class:" line (PoB items).
+# Whole-word match on the last word, so "Crossbow" is never read as "Bow".
+_CLASS_BY_LAST_WORD = {
+    "wand": "Wands",
+    "staff": "Staves",
+    "quarterstaff": "Quarterstaves",
+    "crossbow": "Crossbows",
+    "bow": "Bows",
+    "sceptre": "Sceptres",
+    "focus": "Foci",
+    "quiver": "Quivers",
+    "buckler": "Bucklers",
+    "shield": "Shields",
+    "spear": "Spears",
+    "dagger": "Daggers",
+    "mace": "One Hand Maces",
+    "club": "One Hand Maces",
+    "hammer": "One Hand Maces",
+    # Two-hand base words, from PoB2 v0.26.0 Data/Bases (mace/sword/axe.lua) where the base
+    # type is Two Hand Mace/Sword/Axe. Left out on purpose: "sword" and "blade" (both one- and
+    # two-hand bases end in them) and "axe" (every base ending in it is one-hand).
+    "maul": "Two Hand Maces",
+    "greathammer": "Two Hand Maces",
+    "greatclub": "Two Hand Maces",
+    "greatmace": "Two Hand Maces",
+    "sledge": "Two Hand Maces",
+    "greatsword": "Two Hand Swords",
+    "longsword": "Two Hand Swords",
+    "claymore": "Two Hand Swords",
+    "flamberge": "Two Hand Swords",
+    "montante": "Two Hand Swords",
+    "khanda": "Two Hand Swords",
+    "greataxe": "Two Hand Axes",
+    "halberd": "Two Hand Axes",
+    "glaive": "Two Hand Axes",
+}
+# Two-hand sword bases whose last word is the generic "sword"/"blade" (PoB2 v0.26.0 sword.lua).
+# Checked before the last-word table; a leading Runeforged/Runemastered prefix is ignored.
+# One-hand bases with generic words stay unclassified (None) on purpose.
+_TWO_HAND_SWORD_BASES = frozenset(
+    {
+        "bastard sword",
+        "ritual sword",
+        "arced blade",
+        "saw blade",
+        "chieftain sword",
+        "lithe blade",
+        "ancestral sword",
+        "tyrant blade",
+        "covetous blade",
+        "cursed blade",
+        "primordial blade",
+        "keyblade",
+        "energy blade two handed",
+    }
+)
+_BASE_PREFIXES = ("runeforged ", "runemastered ")
+_MAIN_HAND = {1: "Weapon 1", 2: "Weapon 1 Swap", 3: "Weapon 1 Set 3"}
+_OFF_HAND = {1: "Weapon 2", 2: "Weapon 2 Swap", 3: "Weapon 2 Set 3"}
+
+
+def item_class(view: SlotView) -> str | None:
+    """The item's class: the captured text's "Item Class:" line, else a keyword on its base."""
+    for line in (view.item_text or "").splitlines():
+        key, _, value = line.partition(":")
+        if key.strip().lower() == "item class" and value.strip():
+            return value.strip()
+    base = " ".join((view.base or "").lower().split())
+    for prefix in _BASE_PREFIXES:
+        base = base.removeprefix(prefix)
+    if base in _TWO_HAND_SWORD_BASES:
+        return "Two Hand Swords"
+    words = (view.base or "").split()
+    return _CLASS_BY_LAST_WORD.get(words[-1].lower()) if words else None
+
+
+def is_two_handed(view: SlotView) -> bool:
+    return item_class(view) in TWO_HANDED_CLASSES
+
+
+def ghost_off_hand(views: Sequence[SlotView], weapon_set: int) -> bool:
+    """True when the set's main hand is two-handed (a bow excepted: its off hand is the
+    quiver) and the set's off hand is empty, so the page can draw a ghost slot."""
+    by_slot = {v.slot: v for v in views}
+    main = by_slot.get(_MAIN_HAND.get(weapon_set, ""))
+    if main is None or not is_two_handed(main) or item_class(main) == "Bows":
+        return False
+    off = by_slot.get(_OFF_HAND[weapon_set])
+    return off is None or (off.name is None and off.base is None)
+
+
 # Character view order: the capture slots always, then the others (Ring 3, charms, flasks,
 # weapon set 3) only when something is known for them.
 _SLOT_ORDER = (*_CAPTURE_ORDER, *(s for s in POB_GEAR_SLOTS if s not in _CAPTURE_ORDER))
@@ -235,6 +391,8 @@ def _clean_pin(pin: Any) -> int | str | None:
 
 
 _ELEMENTS = ("fire", "cold", "lightning", "chaos")
+_DAMAGE_TYPES = ("physical", *_ELEMENTS)
+_REQ_KEYS = {"str": "ReqStr", "dex": "ReqDex", "int": "ReqInt"}
 
 
 def _stat_delta(res: dict[str, Any]) -> StatDelta:
@@ -252,14 +410,90 @@ def _stat_delta(res: dict[str, Any]) -> StatDelta:
     )
 
 
+def _no_dps(main: MainSkill | None) -> str | None:
+    """Why the resolved main skill gives no DPS, in the words the user sees; None when it
+    does, or when nothing was resolved."""
+    if main is None:
+        return None
+    if main.state == "ask":
+        return "pick your main skill"
+    if main.state == "missing":
+        return "your main skill is gone, pick another"
+    if main.state == "none":
+        return "no damage skill found"
+    if main.main.value is None:
+        return "PoB has no DPS number for your main skill"
+    return None
+
+
 def _check_capture_slot(slot: str) -> None:
     if slot not in POB_GEAR_SLOTS and not slot.startswith("Jewel:"):
         raise ValueError(f"Unknown capture slot: {slot}")
 
 
+def _known_level(level: int | None) -> int | None:
+    """A level out of pasted or saved XML; one the game can't have is unknown."""
+    return level if level is not None and 1 <= level <= 100 else None
+
+
+def _sha(xml: str) -> str:
+    return hashlib.sha256(xml.encode("utf-8")).hexdigest()
+
+
 def _jewel_no(slot: str) -> int:
     tail = slot.removeprefix("Jewel:")
     return int(tail) if tail.isdigit() else 0
+
+
+def _has_class_id(xml: str) -> bool:
+    """A save from before classInternalId can be shown, but not edited."""
+    spec = active_spec(parse_root(xml).find("Tree"))
+    return spec is None or spec.get("classInternalId") is not None
+
+
+def _tree_class(xml: str, tree: SpecData) -> tuple[str, str | None]:
+    """(class, ascendancy) names of the PoB build that `tree` belongs to."""
+    build = read_pob_xml(xml)
+    return build.class_name, build.ascendancy if tree.ascendancy_internal_id else None
+
+
+def _tree_nodes(tree: SpecData) -> set[int]:
+    return {*tree.nodes, *(n for ns in tree.weapon_sets.values() for n in ns)}
+
+
+def _without(tree: SpecData, drop: set[int]) -> SpecData:
+    return dataclasses.replace(
+        tree,
+        nodes=tuple(n for n in tree.nodes if n not in drop),
+        weapon_sets={
+            s: tuple(n for n in ns if n not in drop) for s, ns in tree.weapon_sets.items()
+        },
+    )
+
+
+def _can_keep(graph: TreeGraph | None, xml: str, base: SpecData, mine: SpecData) -> bool:
+    """Do the stored edits `mine` still make a whole tree on the new PoB tree `base`?"""
+    if graph is None or not _has_class_id(xml):
+        return False
+    if (mine.ascendancy_internal_id, mine.tree_version) != (
+        base.ascendancy_internal_id,
+        base.tree_version,
+    ):
+        return False
+    class_, ascendancy = _tree_class(xml, base)
+    nodes = _tree_nodes(mine)
+    if not graph.roots(class_, None) or nodes - graph.nodes.keys():
+        return False
+    if may_keep_unconnected(graph, nodes | _tree_nodes(base), xml):
+        return False  # view only: what hangs together can't be judged
+    starts = {n for n in nodes if is_start(graph.nodes[n])}
+    if starts - graph.roots(class_, ascendancy):
+        return False
+    sets = [set(mine.weapon_sets.get(s, ())) for s in (1, 2)]
+    main = nodes - sets[0] - sets[1]
+    return not any(
+        graph.orphans(main | extra, class_, ascendancy) - starts for extra in (set(), *sets)
+    )
 
 
 @lru_cache(maxsize=64)
@@ -286,6 +520,91 @@ def _same_file(a: Path, b: Path) -> bool:
     # active_builds can point at another copy of the folder (other PC, OneDrive), so the
     # file name is accepted when the full path differs.
     return os.path.normcase(str(a)) == os.path.normcase(str(b)) or a.name.lower() == b.name.lower()
+
+
+def _code_label(xml: str) -> str:
+    """A stored PoB code's name: ascendancy and main skill, else the item set's title."""
+    try:
+        root = parse_root(xml)
+        return _root_label(root) or "Pasted code"
+    except (PobCodeError, ValueError):
+        return "Pasted code"
+
+
+def _root_label(root: Any) -> str | None:
+    build = root.find("Build")
+    attrs = build.attrib if build is not None else {}
+    who = attrs.get("ascendClassName") or attrs.get("className") or ""
+    if who == "None":
+        who = attrs.get("className", "")
+    skill = _main_skill(root, attrs.get("mainSocketGroup"))
+    if skill:
+        return f"{who} {skill}".strip()
+    items = root.find("Items")
+    for item_set in items.findall("ItemSet") if items is not None else ():
+        if item_set.get("id") == items.get("activeItemSet") and item_set.get("title"):
+            title = item_set.get("title", "").strip()
+            if title and title != "Default":
+                return title
+    return None
+
+
+def _mark(value: str | None) -> int | None:
+    """A 1-based mark from pasted XML; None for anything int() could choke on."""
+    return int(value) if re.fullmatch(r"[0-9]{1,4}", value or "") else None
+
+
+def _main_skill(root: Any, group: str | None) -> str | None:
+    skills = root.find("Skills")
+    number = _mark(group)
+    if skills is None or number is None:
+        return None
+    sets = skills.findall("SkillSet")
+    active = skills.get("activeSkillSet")
+    scope = next((s for s in sets if s.get("id") == active), sets[0] if sets else skills)
+    groups = scope.findall("Skill")
+    if not 0 < number <= len(groups):
+        return None
+    main = groups[number - 1]
+    gems = [
+        g.get("nameSpec")
+        for g in main.findall("Gem")
+        if g.get("nameSpec") and "SupportGem" not in (g.get("gemId") or "")
+    ]
+    if not gems:
+        return None
+    n = _mark(main.get("mainActiveSkill")) or 1
+    return gems[n - 1] if n <= len(gems) else gems[0]
+
+
+def _stored_pin(row: dict[str, Any]) -> str | None:
+    """A label only: a number is a position, and the order of stages has changed."""
+    pin = json.loads(row["stage_pin"]) if row["stage_pin"] else None
+    return pin if isinstance(pin, str) else None
+
+
+def _ahead(start: int | None, level: int | None) -> int | None:
+    """A from-level of the next stage: None once reached, never a past level."""
+    return start if start is None or level is None or start > level else None
+
+
+def _future_ref(ref: GuideRef, level: int | None) -> GuideRef:
+    return dataclasses.replace(ref, from_level=_ahead(ref.from_level, level))
+
+
+def _same_path(a: str | None, b: Path) -> bool:
+    return a is not None and os.path.normcase(a) == os.path.normcase(str(b))
+
+
+@dataclass(frozen=True)
+class _Source:
+    """A SourceChoice read and checked before any write."""
+
+    kind: str | None = None
+    path: Path | None = None
+    snapshot_id: int | None = None
+    gear: GearXml | None = None  # a new snapshot to store
+    mtime_ns: int | None = None
 
 
 def _event_record(ev: clientlog.Event) -> tuple[str, dict[str, Any]] | None:
@@ -347,12 +666,21 @@ class Services:
         self._stage_ids: dict[str, int] = {}
         self._last_card: CardResult | None = None
         self._last_card_at: str | None = None
-        self._deaths = 0
-        self._char: dict[str, Any] = {}  # character, class, level, zone, act
+        self._deaths: Counter[str] = Counter()  # this session, per character
+        self._playing = Playing()  # who the log shows, fed own characters' events only
+        self._pair: dict[str, Any] | None = None  # the active pair's row (the user's choice)
+        self._pair_gen = 0  # bumped on every change of pair or source
+        self._cleared_gen = 0  # bumped by a tree edit or hidden old gear: running results drop
+        # Bumped by worn-gear and quest writes. Apart from _cleared_gen: those must not throw
+        # away a running stats or page refresh.
+        self._gear_gen = 0
+        self._autofilled: tuple[Any, ...] | None = None  # what the quests were last filled for
+        self._pair_state = PairState("none_saved", None, None, ())
+        self._state_seq = self._stored_seq = 0
+        self._code_labels: dict[int, str] = {}  # snapshot id -> label; snapshots never change
         self._live = LiveState()
         self._pob_builds = Path(pob_builds) if pob_builds else None
-        self._saves = SaveWatcher()
-        self._mine: dict[str, Any] | None = None  # newest 'mine' snapshot row (without the xml)
+        self._mine: dict[str, Any] | None = None  # the active pair's snapshot (without the xml)
         self._worn_cache: tuple[int, dict[str, str]] | None = None
         self._capture_skipped: set[str] = set()
         self._pasted_guide: Family | None = None
@@ -364,31 +692,45 @@ class Services:
         self._client: EngineClient | None = None
         self._loaded: tuple[str, bool] | None = None  # (sha of the loaded xml, legacy_tree)
         self._loaded_stats: dict[str, Any] = {}  # what client.load() returned for `_loaded`
+        # sha of the newest composed build and of the one `_stats` is about
+        self._want_sha: str | None = None
+        self._stats_sha: str | None = None
+        # (pair_gen, slot -> (item text, PoB's own numbers for it)) of the last load: in memory only
+        self._item_values: tuple[int, dict[str, tuple[str, dict]]] = (0, {})
         self._stats: BuildStats | None = None  # G1 cache, filled by the engine loads
         self._stats_error: str | None = None
+        # (sha of the composed xml, its skills): written under _engine_lock
+        self._listing: tuple[str, mainskill.Listing] | None = None
+        # (pair_gen, cleared_gen, the resolved main skill): see _main_now()
+        self._main: tuple[int, int, MainSkill] | None = None
         self._stats_landed = False  # a new result arrived since the last tick()
+        self._page = PageData()  # filled by refresh_page_data()
+        self._page_published: int | None = None  # pair_gen of the last refreshed page
+        # One refresh at a time, so an older read never lands last. Lock order: before _lock.
+        self._refresh_lock = threading.Lock()
         self._layout: tuple[tuple[int, int] | None, TreeLayout] | None = None  # (file sig, layout)
         self._sids: tuple[TreeLayout, dict[str, int]] | None = None  # string id index of _layout
         self._replay = Replay()  # passive allocations from the log, folded event by event
+        self._graph: tuple[TreeLayout, TreeGraph] | None = None  # path graph of _layout
+        self._layout_tried: str | None = None  # engine version ensure_tree_layout ran for
         self._closed = False
-        self._gear_rekeyed = False  # 'My character' gear moves to a roster character once a session
-        self._started = False
         self._session = uuid.uuid4().hex  # "once a session" rules (calibration_due)
 
         self._tailer: Tailer | None = None
         self._cursor: dict[str, Any] = {}
+        # log_events ids: a line counts once, whichever process stored it first
+        self._seen: set[int] = set()  # read by this process
+        self._folded_id = 0  # newest one already in _playing and _replay
         self._refresh_config()
         self._refresh_guides()
-        self._load_pasted_guide()
+        self._load_pair()
         self._tailer = self._make_tailer(log) if log else None
         self._signal_char = self._last_signal_char()
         self._poll(session=False)
         self._fold_stored_events()
-        self._started = True
-        if self._char.get("character") in self._roster:
-            self._rekey_once(self._char["character"])
-        self._load_mine()
+        self._start_id = self._folded_id  # later deaths happened in this session
         self._live = self._compute_live()
+        self._refresh_pair_state()
 
     # -- public API ---------------------------------------------------------------------
 
@@ -397,21 +739,467 @@ class Services:
         return self._tailer is not None and self._tailer.path.exists()
 
     def tick(self) -> bool:
-        """Poll the log, pick up changed guide/config files. True if the LiveState changed."""
+        """Poll the log, pick up changed guide/config files and re-stat the active pair's files.
+        True if the LiveState or the PairState changed. Never imports a save."""
+        gen = self._pair_gen
+        scan = self._scan_guides()
         with self._lock:
             self._refresh_config()
-            self._refresh_guides()
-            self._refresh_my_build()
+            self._apply_guides(scan, gen)
             self._poll(session=True)
             new = self._compute_live()
             changed = new != self._live or self._stats_landed
             self._stats_landed = False
             self._live = new
-            return changed
+            self._autofill_due()
+            before = self._pair_state
+        self._refresh_pair_state()
+        return changed or self._pair_state != before
 
     def live_state(self) -> LiveState:
         with self._lock:
             return self._live
+
+    # -- saved pairs (docs/design/tracked-pairs.md) --------------------------------------
+
+    def pair_state(self) -> PairState:
+        """Cached by tick() and by every pair write; no file IO."""
+        with self._lock:
+            return self._pair_state
+
+    def list_pairs(self) -> list[Pair]:
+        """Every pair by name. Stats their files: call it off the UI thread."""
+        with self._lock:
+            rows = pairs.pair_rows(self._db)
+        return [self._labelled(pairs.to_pair(r)) for r in rows]
+
+    def create_pair(
+        self,
+        character: str,
+        build: SourceChoice | None = None,
+        guide: SourceChoice | None = None,
+        name: str | None = None,
+        activate: bool = False,
+    ) -> Pair:
+        """A new saved pair; `character` may be typed. Nothing is stored if anything fails.
+        Reads files: off the UI thread. Raises PairError or PobCodeError."""
+        with self._lock:
+            typed = character.strip()
+            character = next((n for n in self._roster if n.casefold() == typed.casefold()), typed)
+        new_build = self._read_source(build, "mine") if build else _Source()
+        new_guide = self._read_source(guide, "guide") if guide else _Source()
+        with self._lock:
+            own = self._own_names()
+            with pairs.transaction(self._db):
+                pair_id = pairs.create_pair(self._db, character, name)
+                if build:
+                    pairs.set_build(self._db, pair_id, *self._build_columns(new_build))
+                if guide:
+                    pairs.set_guide(self._db, pair_id, *self._guide_columns(new_guide))
+                if activate:
+                    pairs.activate_pair(self._db, pair_id)
+            if self._own_names() != own:
+                self._rebuild_tracking()
+            if activate:
+                self._load_pair(switched=True)
+        self._refresh_pair_state()
+        return self._pair_object(pair_id)
+
+    def rename_pair(self, pair_id: int, name: str) -> Pair:
+        with self._lock:
+            pairs.rename_pair(self._db, pair_id, name)
+            self._reload_row()
+        self._refresh_pair_state()
+        return self._pair_object(pair_id)
+
+    def set_pair_build(self, pair_id: int, build: SourceChoice | None) -> Pair:
+        """None = captured gear only. The same source again is a no-op (Sync re-reads a save).
+        Reads files: off the UI thread."""
+        return self._save_sources(pair_id, build=build)
+
+    def set_pair_guide(self, pair_id: int, guide: SourceChoice | None) -> Pair:
+        """`code` or `planner`; None = the game's own .build. A change clears the stage pin."""
+        return self._save_sources(pair_id, guide=guide)
+
+    def set_pair_sources(
+        self, pair_id: int, build: SourceChoice | None, guide: SourceChoice | None
+    ) -> Pair:
+        """Both sources in one transaction: if either fails, neither is stored."""
+        return self._save_sources(pair_id, build=build, guide=guide)
+
+    def set_stage_pin(self, pin: int | str | None) -> None:
+        """Compare against this stage of the active pair's guide; None follows the character."""
+        with self._lock:
+            pairs.set_stage_pin(self._db, _clean_pin(pin))
+            self._reload_row()
+            self._live = self._compute_live()
+        self._refresh_pair_state()
+
+    def activate_pair(self, pair_id: int) -> PairState:
+        """The user's choice of what to follow. No file IO under the lock, no engine."""
+        with self._lock:
+            if self._pair is None or self._pair["id"] != pair_id:
+                pairs.activate_pair(self._db, pair_id)
+                self._load_pair(switched=True)
+        self._refresh_pair_state()
+        return self.pair_state()
+
+    def confirm_playing(self) -> PairState:
+        """The user says "I'm on the chosen character": holds until the log names another."""
+        with self._lock:
+            if self._pair is not None:
+                self._playing.assume(self._pair["character"])
+                self._live = self._compute_live()
+                self._stats_landed = True
+        self._refresh_pair_state()
+        return self.pair_state()
+
+    def delete_pair(self, pair_id: int) -> PairState:
+        """Only the pair goes. Deleting the active one leaves nothing active."""
+        with self._lock:
+            active = self._pair is not None and self._pair["id"] == pair_id
+            pairs.delete_pair(self._db, pair_id)
+            if active:
+                self._load_pair(switched=True)
+        self._refresh_pair_state()
+        return self.pair_state()
+
+    def detected_characters(self) -> list[DetectedCharacter]:
+        with self._lock:
+            return pairs.detected_characters(self._db, self._roster, self._playing.current)
+
+    def list_build_sources(self) -> list[SourceInfo]:
+        """Saves (newest first), stored pasted codes, .build files. Off the UI thread."""
+        out = []
+        for path in self.list_my_build_saves():
+            if (mtime := save_mtime(path)) is None:
+                continue  # gone since the listing
+            at = datetime.fromtimestamp(mtime / 1e9, UTC).isoformat(timespec="seconds")
+            out.append(SourceInfo("save", path.stem, path, None, None, at))
+        return out + self._code_sources("mine") + self._planner_sources()
+
+    def list_guide_sources(self) -> list[SourceInfo]:
+        """Stored guide codes, then .build files. Off the UI thread."""
+        return self._code_sources("guide") + self._planner_sources()
+
+    def _code_sources(self, role: str) -> list[SourceInfo]:
+        with self._lock:
+            return [
+                dataclasses.replace(s, label=self._label_of_code(s.snapshot_id))
+                for s in pairs.stored_codes(self._db, role)
+            ]
+
+    def _planner_sources(self) -> list[SourceInfo]:
+        gen = self._pair_gen
+        scan = self._scan_guides()
+        with self._lock:
+            self._apply_guides(scan, gen)
+            paths = [s.build.path for f in self._families for s in f.stages]
+            labels = {p: self._planner_label(p) for p in paths}
+        out = []
+        for path, label in labels.items():
+            if (mtime := save_mtime(path)) is None:
+                continue
+            at = datetime.fromtimestamp(mtime / 1e9, UTC).isoformat(timespec="seconds")
+            out.append(SourceInfo("planner", label or path.stem, path, None, None, at))
+        return out
+
+    def _label_of_code(self, snapshot_id: int) -> str:
+        """Call with the lock held."""
+        if snapshot_id not in self._code_labels:
+            row = self._db.execute(
+                "SELECT xml FROM snapshots WHERE id = ?", (snapshot_id,)
+            ).fetchone()
+            self._code_labels[snapshot_id] = (
+                _code_label(row["xml"]) if row and row["xml"] else "Pasted code"
+            )
+        return self._code_labels[snapshot_id]
+
+    def _planner_family(
+        self, path: Path, families: list[Family] | None = None
+    ) -> tuple[Family, Stage] | None:
+        """The scanned guide family holding this .build, matched by full path, then name."""
+        families = self._families if families is None else families
+        stages = [(f, s) for f in families for s in f.stages]
+        for fam, stage in stages:
+            if _same_path(str(stage.build.path), path):
+                return fam, stage
+        return next(((f, s) for f, s in stages if _same_file(s.build.path, path)), None)
+
+    def _planner_label(self, path: Path) -> str | None:
+        found = self._planner_family(path)
+        if found is None:
+            return None
+        fam, stage = found
+        title = stage.build.name.removeprefix(stage.label).lstrip(" -:|")
+        if title == stage.build.name:  # the stage isn't a prefix of the name
+            return stage.build.name or None
+        return f"{title or fam.author or 'Guide'} · {stage.label}"
+
+    def _labelled_source(self, source: PairSource | None) -> PairSource | None:
+        """Call with the lock held."""
+        if source is None:
+            return None
+        if source.kind == "code":
+            return dataclasses.replace(source, label=self._label_of_code(source.snapshot_id))
+        if source.kind == "planner" and (label := self._planner_label(source.path)):
+            return dataclasses.replace(source, label=label)
+        return source
+
+    def _labelled(self, pair: Pair) -> Pair:
+        with self._lock:
+            return dataclasses.replace(
+                pair,
+                build=self._labelled_source(pair.build),
+                guide=self._labelled_source(pair.guide),
+            )
+
+    def _pair_object(self, pair_id: int) -> Pair:
+        with self._lock:
+            row = pairs.pair_row(self._db, pair_id)
+        return self._labelled(pairs.to_pair(row))
+
+    def _refresh_pair_state(self) -> None:
+        """Re-read the pairs and stat the active one's files (outside the lock)."""
+        with self._lock:
+            if self._closed:
+                return
+            rows = pairs.pair_rows(self._db)
+            playing = self._playing.current
+            remade = self._remade()
+            self._state_seq += 1
+            seq = self._state_seq
+        state = dataclasses.replace(pairs.pair_state(rows, playing), remade=remade)
+        with self._lock:
+            if seq < self._stored_seq or self._closed:  # a newer refresh already landed
+                return
+            if state.pair is not None:
+                state = dataclasses.replace(state, pair=self._labelled(state.pair))
+            self._pair_state, self._stored_seq = state, seq
+
+    def _remade(self) -> bool:
+        """Is there something of the old character left to ask about? Call with the lock held."""
+        cid = self._character_id()
+        if cid is None:
+            return False
+        if self._db.execute(
+            "SELECT 1 FROM evaluations WHERE character_id = ? AND stale = 1", (cid,)
+        ).fetchone():
+            return True
+        old = self._db.execute(
+            "SELECT slot FROM captured_gear WHERE character_id = ? AND stale = 1", (cid,)
+        ).fetchall()
+        return bool(old) and not self._visible_captures().keys().isdisjoint(r["slot"] for r in old)
+
+    def answer_remade(self, clear: bool, pair_gen: int | None = None) -> None:
+        """The answer to PairState.remade. `clear` hides the old character's captured gear and
+        item checks (nothing is deleted), else they stay. `pair_gen` as for clear_captured."""
+        with self._lock:
+            with pairs.transaction(self._db):
+                if pair_gen is not None and pair_gen != self._pair_gen:
+                    raise PairError("stale_card", "Page was for another pair")
+                cid = self._character_id()
+                if cid is None:
+                    return
+                for table in ("captured_gear", "evaluations"):
+                    self._db.execute(
+                        f"UPDATE {table} SET stale = ? WHERE character_id = ? AND stale = 1",
+                        (2 if clear else 0, cid),
+                    )
+            if clear:
+                self._capture_skipped.clear()
+                # not _pair_gen: that would refuse open pages and a capture walk
+                self._cleared_gen += 1
+                self._stats = self._stats_error = None  # computed with the hidden gear
+                self._last_card = self._last_card_at = None
+            self._stats_landed = True  # the next tick() reports the change
+        self._refresh_pair_state()
+
+    def _reload_row(self) -> None:
+        row = pairs.active_row(self._db)
+        self._pair = dict(row) if row else None
+
+    def _load_pair(self, *, switched: bool = False, keep_capture: bool = False) -> None:
+        """Load what the active pair names. DB only: callers hold the lock."""
+        self._reload_row()
+        sid = self._pair["build_snapshot_id"] if self._pair else None
+        row = (
+            self._db.execute(
+                "SELECT id, sha256, source, taken_at, build_name, level FROM snapshots "
+                "WHERE id = ?",
+                (sid,),
+            ).fetchone()
+            if sid is not None
+            else None
+        )
+        self._mine = dict(row) if row else None
+        self._worn_cache = None
+        self._load_pasted_guide()
+        if self._pair:
+            self._claim_placeholder(self._pair["character_id"])
+        if not switched:
+            return
+        self._pair_gen += 1
+        self._stats = self._stats_error = None
+        self._page = PageData(pair_gen=self._pair_gen)
+        self._last_card = self._last_card_at = None
+        if not keep_capture:
+            self._capture_skipped.clear()
+            self.set_setting("capture.active", False)
+        self._live = self._compute_live()
+        self._stats_landed = True  # the next tick() reports the change
+
+    def _mismatch(self) -> bool:
+        """The log shows a character other than the chosen one."""
+        current = self._playing.current
+        return self._pair is not None and current not in (None, self._pair["character"])
+
+    def _record_refusal(self) -> PairError | None:
+        """Why nothing from the game may be recorded now. Call with the lock held."""
+        if self._pair is None:
+            return PairError("no_pair", "Choose a pair first.")
+        if self._mismatch():
+            return PairError("other_character", "You're on another character.")
+        return None
+
+    def _read_source(self, choice: SourceChoice, role: str) -> _Source:
+        """Read and check a choice before anything is written. `role` is mine | guide."""
+        bad = PairError("bad_source", "Choose a file or paste a code.")
+        kinds = ("save", "code", "planner") if role == "mine" else ("code", "planner")
+        given = [x for x in (choice.path, choice.code, choice.snapshot_id) if x is not None]
+        if choice.kind not in kinds or len(given) != 1:
+            raise bad
+        if choice.kind == "save":
+            if choice.path is None:
+                raise bad
+            path = Path(choice.path)
+            read = read_save(path)
+            unreadable = PairError("unreadable_save", "Can't read that save file.")
+            if read is None:
+                raise unreadable
+            try:
+                read_pob_xml(read.gear.xml)
+            except PobCodeError as e:
+                raise unreadable from e
+            return _Source("save", path, None, read.gear, read.mtime_ns)
+        if choice.kind == "planner":
+            if choice.path is None:
+                raise bad
+            path = Path(choice.path)
+            gen = self._pair_gen
+            scan = self._scan_guides()
+            there = save_mtime(path) is not None
+            with self._lock:
+                self._apply_guides(scan, gen)
+                # a dropped scan is still what the folder held when the user chose
+                if not there or self._planner_family(path, scan[1] if scan else None) is None:
+                    raise bad
+            return _Source("planner", path)
+        if choice.snapshot_id is not None:
+            with self._lock:
+                row = self._db.execute(
+                    "SELECT 1 FROM snapshots WHERE id = ? AND role = ? AND source = 'code'",
+                    (choice.snapshot_id, role),
+                ).fetchone()
+            if row is None:
+                raise bad
+            return _Source("code", snapshot_id=choice.snapshot_id)
+        if choice.code is None:
+            raise bad
+        gear = PobCodeSource(choice.code).fetch()
+        if gear is None:
+            raise PobCodeError("Paste a PoB code first.")
+        read_pob_xml(gear.xml)
+        if role == "guide" and pob_guide_family(gear.xml) is None:
+            raise PobCodeError("That PoB build has no item sets to use as a guide.")
+        return _Source("code", gear=gear)
+
+    def _same_source(self, row: Any, role: str, choice: SourceChoice | None) -> bool:
+        """True when the pair already has this choice. Call with the lock held."""
+        prefix = "build" if role == "mine" else "guide"
+        kind = row[f"{prefix}_kind"]
+        if choice is None or choice.kind != kind:
+            return choice is None and kind is None
+        if kind in ("save", "planner"):
+            return choice.path is not None and _same_path(row[f"{prefix}_path"], Path(choice.path))
+        sid = row[f"{prefix}_snapshot_id"]
+        if choice.snapshot_id is not None:
+            return choice.snapshot_id == sid
+        try:
+            gear = PobCodeSource(choice.code or "").fetch()
+        except PobCodeError:
+            return False
+        stored = self._db.execute("SELECT sha256 FROM snapshots WHERE id = ?", (sid,)).fetchone()
+        return gear is not None and stored is not None and stored["sha256"] == gear.sha256
+
+    def _save_sources(self, pair_id: int, build: Any = _KEEP, guide: Any = _KEEP) -> Pair:
+        with self._lock:
+            row = pairs.pair_row(self._db, pair_id)
+            if build is not _KEEP and self._same_source(row, "mine", build):
+                build = _KEEP
+            if guide is not _KEEP and self._same_source(row, "guide", guide):
+                guide = _KEEP
+        new_build = self._read_source(build, "mine") if build not in (_KEEP, None) else _Source()
+        new_guide = self._read_source(guide, "guide") if guide not in (_KEEP, None) else _Source()
+        if build is _KEEP and guide is _KEEP:
+            return self._pair_object(pair_id)
+        with self._lock:
+            with pairs.transaction(self._db):
+                pairs.pair_row(self._db, pair_id)
+                if build is not _KEEP:
+                    pairs.set_build(self._db, pair_id, *self._build_columns(new_build))
+                if guide is not _KEEP:
+                    pairs.set_guide(self._db, pair_id, *self._guide_columns(new_guide))
+            self._apply_source_change(pair_id)
+        self._refresh_pair_state()
+        return self._pair_object(pair_id)
+
+    def _apply_source_change(self, pair_id: int) -> None:
+        if self._pair is not None and self._pair["id"] == pair_id:
+            self._load_pair(switched=True, keep_capture=True)
+
+    def _build_columns(self, src: _Source) -> tuple:
+        """set_build's (kind, path, snapshot_id, mtime_ns), storing a new import first."""
+        sid = src.snapshot_id
+        if src.gear is not None:
+            sid = self._insert_snapshot(src.gear, "mine", src.path, src.mtime_ns)
+        return src.kind, src.path, sid, src.mtime_ns
+
+    def _guide_columns(self, src: _Source) -> tuple:
+        """set_guide's (kind, path, snapshot_id). A guide code is stored once per XML."""
+        sid = src.snapshot_id
+        if src.gear is not None:
+            row = self._db.execute(
+                "SELECT id FROM snapshots WHERE role = 'guide' AND sha256 = ?", (src.gear.sha256,)
+            ).fetchone()
+            sid = row["id"] if row else self._insert_snapshot(src.gear, "guide", None, None)
+        return src.kind, src.path, sid
+
+    def _insert_snapshot(
+        self, gear: GearXml, role: str, path: Path | None, mtime_ns: int | None
+    ) -> int:
+        build = read_pob_xml(gear.xml)
+        if role == "guide":
+            name = "Pasted guide"
+        else:
+            name = path.stem if path else "Pasted code"
+        return self._db.execute(
+            "INSERT INTO snapshots (source, taken_at, xml, role, origin_path, origin_mtime_ns, "
+            "sha256, build_name, level, tree_version, seq) "
+            f"VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, {pairs.NEXT_SEQ})",
+            (
+                "import" if path else "code",
+                datetime.now(UTC).isoformat(timespec="seconds"),
+                gear.xml,
+                role,
+                str(path) if path else None,
+                mtime_ns,
+                gear.sha256,
+                name,
+                _known_level(build.level),
+                build.tree_version,
+            ),
+        ).lastrowid
 
     def guide_position(self) -> tuple[Stage, Stage | None] | None:
         """(current stage, next base stage or None) of the active character's guide; read-only."""
@@ -424,14 +1212,23 @@ class Services:
 
     @staticmethod
     def _next_stage(fam: Family, cur: Stage) -> Stage | None:
-        return next((s for s in fam.stages if s.variant is None and s.rank > cur.rank), None)
+        return next(
+            (
+                s
+                for s in fam.stages
+                if s.variant is None
+                and s.rank > cur.rank
+                # an empty guide file asks for nothing
+                and (s.build.skills or s.build.passives or s.build.slots)
+            ),
+            None,
+        )
 
     def character_slots(self) -> list[SlotView]:
         """One row per worn slot (G2), no engine. The capture slots are always listed; the
         others (Ring 3, charms, flasks, weapon set 3) only when an item is known. Per slot the
-        newer source wins (plan §1.3): a PoB import counts as newest by the time it was imported
-        (its `taken_at`, not the save's mtime), so it deletes the captured rows for the slots it
-        supplies; a captured row left is therefore newer than the build's item in its slot."""
+        newer source wins: an import hides (never deletes) the older captures of the slots it
+        supplies."""
         with self._lock:
             captured = self._captured_rows()
             pob = self._pob_slots()
@@ -449,7 +1246,7 @@ class Services:
                     continue
                 else:
                     continue
-                item = _parsed(raw)
+                item = _shown(raw)  # PoB's own text has no base or mods until rewritten
                 guide: GuideRef | None = None
                 hit: list[str] = []
                 missing: list[str] = []
@@ -457,8 +1254,9 @@ class Services:
                     fam, stage = found
                     build_id = POB_TO_BUILD[slot]
                     if item.rarity.upper() == "UNIQUE":
-                        guide = guide_status(fam, stage, build_id, item.name, level)
-                    elif not item.unidentified and (gs := self._guide_slot(stage, build_id)):
+                        ref = guide_status(fam, stage, build_id, item.name, level)
+                        guide = _future_ref(ref, level)
+                    elif not item.unidentified and (gs := self._guide_slot(stage, build_id, level)):
                         hit, missing = check_priorities(gs, item)
                 rows.append(
                     SlotView(
@@ -479,8 +1277,21 @@ class Services:
             return rows
 
     @staticmethod
-    def _guide_slot(stage: Stage, build_id: str) -> Slot | None:
-        return next((s for s in stage.build.slots if s.slot == build_id), None)
+    def _guide_slot(stage: Stage, build_id: str, level: int | None) -> Slot | None:
+        """The guide's row for this slot at this level; None if no row covers it."""
+        return next(
+            (
+                s
+                for s in stage.build.slots
+                if s.slot == build_id
+                and (
+                    level is None
+                    or not s.level_interval
+                    or s.level_interval[0] <= level <= s.level_interval[1]
+                )
+            ),
+            None,
+        )
 
     def guide_view(self) -> GuideView | None:
         """The character's whole guide for the Guide tab (G4), or None without one."""
@@ -499,8 +1310,8 @@ class Services:
                 stages=tuple(self._stage_view(s) for s in fam.stages),
             )
 
-    def _stage_pin(self) -> int | str | None:
-        return _clean_pin(self.get_setting("guide.stage_pin"))
+    def _stage_pin(self) -> str | None:
+        return _stored_pin(self._pair) if self._pair else None
 
     @staticmethod
     def _stage_view(stage: Stage) -> StageView:
@@ -567,8 +1378,8 @@ class Services:
                 stage_levels=span,
                 now=self._digest_now(cur, worn, live.level),
                 next_stage=nxt.label if nxt else None,
-                next_from_level=nxt.lvl_min if nxt else None,
-                next=self._digest_next(cur, nxt, worn) if nxt else (),
+                next_from_level=_ahead(nxt.lvl_min, live.level) if nxt else None,
+                next=self._digest_next(cur, nxt, worn, live.level) if nxt else (),
             )
 
     @staticmethod
@@ -599,7 +1410,7 @@ class Services:
                 if not self._wears_unique(worn, gs):
                     out.append(DigestLine("unique_now", f"Get {gs.unique_name} for {label}", "now"))
                 continue
-            item = _parsed(worn[slot]) if slot in worn else None
+            item = _shown(worn[slot]) if slot in worn else None
             if item is None:
                 text = look_for(gs, label)
             elif item.unidentified or item.rarity.upper() == "UNIQUE":
@@ -611,8 +1422,16 @@ class Services:
                 out.append(DigestLine("rare_mods", text, "rare"))
         return tuple(out)
 
-    def _digest_next(self, cur: Stage, nxt: Stage, worn: dict[str, str]) -> tuple[DigestLine, ...]:
-        """New uniques (that aren't worn) and new skills of the next stage."""
+    def _digest_next(
+        self, cur: Stage, nxt: Stage, worn: dict[str, str], level: int | None
+    ) -> tuple[DigestLine, ...]:
+        """New uniques (that aren't worn) and new skills of the next stage. `when` is empty
+        once the level is reached."""
+
+        def when(interval: tuple[int, int] | None) -> str:
+            start = _ahead(interval[0] if interval else nxt.lvl_min, level)
+            return "" if start is None else f"Lv {start}"
+
         out: list[DigestLine] = []
         listed = {
             (slot_kind(s.slot), s.unique_name.casefold()) for s in cur.build.slots if s.unique_name
@@ -624,26 +1443,37 @@ class Services:
             if (slot_kind(gs.slot), gs.unique_name.casefold()) in listed:
                 continue  # the current stage already asks for it
             if not self._wears_unique(worn, gs):
-                start = gs.level_interval[0] if gs.level_interval else nxt.lvl_min
-                out.append(
-                    DigestLine("unique_later", f"{gs.unique_name} in {_label(slot)}", f"Lv {start}")
-                )
+                text = f"{gs.unique_name} in {_label(slot)}"
+                out.append(DigestLine("unique_later", text, when(gs.level_interval)))
         have = {k.id for k in cur.build.skills}
         for k in nxt.build.skills:
             if k.id not in have:
-                start = k.level_interval[0] if k.level_interval else nxt.lvl_min
-                out.append(DigestLine("skill", f"Add {gem_name(k.id)}", f"Lv {start}"))
+                text = f"Add {gem_name(k.id)}"
+                out.append(DigestLine("skill", text, when(k.level_interval)))
         return tuple(out[:_DIGEST_NEXT])
 
     def last_card(self) -> CardResult | None:
         with self._lock:
-            return self._last_card
+            card = self._last_card
+            if card and card.basis != self.verdict_basis:  # its verdict is out of date
+                return None
+            # "no stage for your level" is no longer true once a stage fits
+            if card and card.lines == (NO_STAGE,) and self._current_stage(self._live):
+                return None
+            return card
 
     def evaluate_item_text(self, text: str) -> CardResult:
         """The fast card (no engine): the guide rows of the decision table, else the rough
         verdict. Call check_item next for the PoB-checked card."""
         with self._lock:
-            self._last_card = result = self._evaluate(text)
+            self._autofill_due()  # a copy can come before the tick that would do it
+            result = dataclasses.replace(
+                self._evaluate(text),
+                pair_gen=self._pair_gen,
+                item_text=text,
+                basis=self.verdict_basis,
+            )
+            self._last_card = result
             self._last_card_at = datetime.now(UTC).isoformat(timespec="seconds")
             return result
 
@@ -660,6 +1490,9 @@ class Services:
         if item.unidentified:
             return result
         with self._lock:
+            gen, cleared = self._pair_gen, self._cleared_gen
+            if result.pair_gen != gen:  # made for another pair or build
+                return result
             found = self._current_family_stage(self._live)
             if found is None:
                 return result
@@ -670,12 +1503,13 @@ class Services:
         slots = candidate_slots(item.item_class) or result.candidate_slots[:1]
         delta: SlotDelta | None = None
         legacy = False
+        main: MainSkill | None = None
         if unavailable is None and not slots:
             unavailable = "this kind of item isn't compared in PoB yet."
         if unavailable is None:
             assert xml is not None
             try:
-                delta, legacy = self._run_pob(xml, text, slots)
+                delta, legacy, main = self._run_pob(xml, text, slots, gen, cleared)
             except EngineError as e:
                 unavailable = str(e)
             except (KeyError, TypeError, ValueError) as e:  # a reply we don't understand
@@ -685,12 +1519,23 @@ class Services:
         with self._lock:
             # Checked under the lock: close() takes it to shut the database, so it can't slip in
             # between this check and the writes below.
-            if self._closed:  # close() ran during the check: the database is gone
+            # close() ran during the check (the database is gone), or the user switched
+            # or cleared the old gear it was compared with
+            if self._closed or result.basis != self.verdict_basis:
+                if self._last_card is result:  # nor may Show last card call it current
+                    self._last_card = self._last_card_at = None
                 return result
             found = self._current_family_stage(self._live) or found
             verdict = self._judge(item, *found, delta, unavailable, legacy, worn, snapshot)
             if delta is not None:
                 verdict = dataclasses.replace(verdict, engine_version=engine_version)
+                if main is not None:
+                    names = (s.name for s in main.extras)
+                    verdict = dataclasses.replace(
+                        verdict,
+                        main_skill=main.main.name,
+                        extra_dps=tuple(zip(names, delta.extras, strict=True)),
+                    )
             card = dataclasses.replace(result, verdict=verdict)
             # The PoB numbers replace the fast card's row; a Rough fallback changes nothing stored.
             self._remember(text, item, verdict, update=delta is not None)
@@ -711,9 +1556,10 @@ class Services:
             return (
                 None,
                 "no gear synced yet. Import your character in Path of Building 2, "
-                "or paste a PoB code (Settings → My build).",
+                "or paste a PoB code (Settings → Pairs).",
                 "no_build",
             )
+        self._want_sha = _sha(xml)
         return xml, None, None
 
     def _engine_client(self, idle_timeout: float) -> EngineClient:
@@ -730,27 +1576,56 @@ class Services:
                 raise EngineError("PoB engine is closed")
         return self._client
 
-    def _run_pob(self, xml: str, text: str, slots: tuple[str, ...]) -> tuple[SlotDelta, bool]:
-        """Load `xml` if it is not the loaded build, then compare `text` in `slots`; the best slot
-        and whether the build is on the legacy tree. Raises EngineError."""
-        fresh: dict[str, Any] | None = None
+    def _run_pob(
+        self, xml: str, text: str, slots: tuple[str, ...], gen: int, cleared: int
+    ) -> tuple[SlotDelta, bool, MainSkill | None]:
+        """Load `xml` with the main skill if that is not the loaded build, then compare `text` in
+        `slots`; the best slot, whether the build is on the legacy tree, and the main skill the
+        numbers are about. Raises EngineError, also when there is no main skill to compare."""
+        fresh: tuple[dict[str, Any], MainSkill | None] | None = None
         idle = float(self.get_setting("engine.idle_timeout_s"))
+        with self._lock:
+            stored = self._stored_main()
         try:
             with self._engine_lock:
                 client = self._engine_client(idle)
-                stats, is_fresh = self._ensure_loaded(client, xml)
-                fresh = stats if is_fresh else None
-                picked = best(compare(client, text, slots))
+                stats, is_fresh, main, extras = self._load_main(client, xml, stored)
+                fresh = (stats, main) if is_fresh else None
+                if why := _no_dps(main):
+                    raise EngineError(why)
+                picked = best(compare(client, text, slots, extras))
                 assert picked is not None  # slots is not empty
                 assert self._loaded is not None
-                return picked, self._loaded[1]
+                return picked, self._loaded[1], main
         finally:
             if fresh is not None:  # outside _engine_lock: _lock is never taken while it is held
-                self._store_stats(xml, fresh)
+                self._store_stats(xml, fresh[0], gen, cleared, fresh[1])
+
+    def _load_main(
+        self, client: EngineClient, xml: str, stored: list[dict] | None
+    ) -> tuple[dict[str, Any], bool, MainSkill | None, tuple[tuple[int, int], ...]]:
+        """Leave the engine holding `xml` with the resolved main skill marked: (its stats, True
+        if this call loaded anything, the main skill, the extras as the engine counts them).
+        Call with _engine_lock held."""
+        was = self._loaded
+        key = _sha(xml)
+        if self._listing is None or self._listing[0] != key:
+            self._ensure_loaded(client, xml)
+            self._listing = (key, mainskill.listing(client.skills(), xml))
+        found = self._listing[1]
+        main = found.choose(stored)
+        target = xml
+        if main.main is not None and (main.main.group, main.main.index) != found.mark:
+            target = write_build(
+                xml, main_socket_group=main.main.group, main_active_skill=main.main.index
+            )
+        stats, _ = self._ensure_loaded(client, target)
+        extras = tuple((found.engine_groups[s.group], s.index) for s in main.extras)
+        return stats, self._loaded is not was, main, extras
 
     def _ensure_loaded(self, client: EngineClient, xml: str) -> tuple[dict[str, Any], bool]:
         """(stats of the loaded build, True if this call loaded it). Call with _engine_lock held."""
-        key = hashlib.sha256(xml.encode("utf-8")).hexdigest()
+        key = _sha(xml)
         if self._loaded is not None and self._loaded[0] == key:
             return self._loaded_stats, False
         self._loaded = None
@@ -759,11 +1634,22 @@ class Services:
         self._loaded = (key, bool(stats.get("legacy_tree")))
         return stats, True
 
-    def _store_stats(self, xml: str, stats: dict[str, Any]) -> None:
-        """Turn a load's raw stats into the G1 cache; the next tick() reports it."""
+    def _store_stats(
+        self,
+        xml: str,
+        stats: dict[str, Any],
+        gen: int,
+        cleared: int,
+        main: MainSkill | None = None,
+    ) -> None:
+        """Turn a load's raw stats into the G1 cache; the next tick() reports it. Dropped if
+        the pair changed since `gen`, or old gear was hidden since `cleared`."""
         status = self._engine.status()
         with self._lock:
-            if self._closed:
+            if self._closed or gen != self._pair_gen or cleared != self._cleared_gen:
+                return
+            key = _sha(xml)
+            if self._want_sha not in (None, key):  # a newer build was composed meanwhile
                 return
             try:
                 build = read_pob_xml(xml)
@@ -773,8 +1659,19 @@ class Services:
             live = self._live
             res = {e: float(stats.get(f"{e.title()}Resist", 0)) for e in _ELEMENTS}
             missing = {e: float(stats.get(f"Missing{e.title()}Resist", 0)) for e in _ELEMENTS}
+            # The extra keys are absent when PoB has no number: keep them unknown, never 0.
+            max_hit_keys = {t: f"{t.title()}MaximumHitTaken" for t in _DAMAGE_TYPES}
+            unlimited = stats.get("unlimited") or ()
+
+            def known(key: str, cast: Callable[[Any], Any] = float) -> Any:
+                return cast(stats[key]) if key in stats else None
+
+            # without a usable main skill, the hit numbers are about some other skill
+            unknown = _no_dps(main) is not None
+            label = _DPS_LABELS.get(stats.get("dps_unit"), "DPS")
+
             self._stats = BuildStats(
-                level=build.level or live.level,
+                level=_known_level(build.level) or live.level,
                 class_=build.class_name or live.class_,
                 ascendancy=build.ascendancy or live.ascendancy,
                 tree_version=build.tree_version,
@@ -784,8 +1681,8 @@ class Services:
                 mana=int(stats.get("Mana", 0)),
                 spirit=int(stats.get("Spirit", 0)),
                 ehp=float(stats.get("TotalEHP", 0)),
-                dps=float(stats.get("dps", 0)),
-                dps_label="DoT DPS" if stats.get("showAverage") else "DPS",
+                dps=None if unknown else known("dps"),
+                dps_label=label,
                 str_=int(stats.get("Str", 0)),
                 dex=int(stats.get("Dex", 0)),
                 int_=int(stats.get("Int", 0)),
@@ -796,15 +1693,109 @@ class Services:
                 engine_version=status.active_version,
                 snapshot=self._gear_ref(self._mine) if self._mine else None,
                 computed_at=datetime.now(UTC).isoformat(timespec="seconds"),
+                max_hit={t: float(stats[k]) for t, k in max_hit_keys.items() if k in stats},
+                max_hit_unlimited=tuple(t for t, k in max_hit_keys.items() if k in unlimited),
+                armour=known("Armour", int),
+                evasion=known("Evasion", int),
+                block=known("EffectiveBlockChance"),
+                phys_reduction=known("PhysicalDamageReduction"),
+                avg_hit=None if unknown else known("AverageHit"),
+                hits_per_s=None if unknown else known("HitRate"),
+                hit_chance=None if unknown else known("HitChance"),
+                req={a: int(stats[k]) for a, k in _REQ_KEYS.items() if k in stats},
             )
+            values = stats.get("items") or {}
+            self._item_values = (
+                gen,
+                # An item PoB gave nothing for gets {}: answered, not still waiting.
+                # (An empty Lua table arrives as [], hence "or {}".)
+                {s: (text, values.get(s) or {}) for s, text in build.slots.items()},
+            )
+            self._main = (gen, cleared, main) if main is not None else None
+            self._stats_sha = key
             self._stats_error = None
             self._stats_landed = True
+
+    # -- main skill -----------------------------------------------------------------------
+
+    @property
+    def verdict_basis(self) -> tuple[int, int, int, int | None, int | None]:
+        """Changes when what a card is judged against does: pair or source, old gear, tree,
+        main skill, worn gear, quests, build, act. A card made under another value is out of
+        date.
+        Lock-free, so the UI thread can read it."""
+        mine = self._mine
+        build = mine["id"] if mine else None
+        # the act sets PoB's resistance penalty
+        return (self._pair_gen, self._cleared_gen, self._gear_gen, build, self._live.act)
+
+    def set_main_skill(self, picks: tuple[tuple[int, int], ...], *, pair_gen: int) -> None:
+        """Choose the pair's main skill: `picks` are (group, index) of
+        page_data().main_skill.options, or of its present main or extras (which may have no
+        number), the first the main skill, then up to two extras; () goes back to automatic.
+        No engine work: refresh_build_stats() then has the new numbers.
+        PairError("stale_card") and nothing written if `pair_gen`, the page's, is old or the page
+        has no skill list yet; ValueError for any other pick."""
+        with self._lock:
+            with pairs.transaction(self._db):
+                if pair_gen != self._pair_gen:
+                    raise PairError("stale_card", "Skill was for another pair")
+                if self._pair is None:
+                    raise PairError("no_pair", "Choose a pair first.")
+                if not picks:
+                    mainstore.clear(self._db, self._pair["id"])
+                else:
+                    shown, ref = self._page.main_skill, self._main_ref()
+                    if shown is None or ref is None:
+                        raise PairError("stale_card", "Skill list is out of date")
+                    held = (shown.main, *shown.extras)
+                    options = {(s.group, s.index): s for s in (*shown.options, *held) if s}
+                    if len(set(picks)) != len(picks) or not set(picks) <= options.keys():
+                        raise ValueError(f"not a choice of listed skills: {picks}")
+                    mainstore.save(self._db, self._pair["id"], ref, [options[p] for p in picks])
+            # as for hidden old gear: not _pair_gen, so open pages and a capture walk stay valid
+            self._cleared_gen += 1
+            self._stats = self._stats_error = None
+            self._last_card = self._last_card_at = None
+            self._stats_landed = True  # the next tick() reports the change
+
+    def _main_ref(self) -> str | None:
+        """Which build a stored choice is for. Unlike a tree edit's ref, a pasted code is told
+        apart by its content. Call with the lock held."""
+        ref = treestore.build_ref(self._pair["build_kind"], self._pair["build_path"])
+        if ref == "code":
+            xml = self._mine_xml()
+            if xml is None:
+                return None
+            text = "\n".join(line.rstrip() for line in xml.splitlines()).rstrip()
+            return f"code:{_sha(text)[:16]}"
+        return ref
+
+    def _stored_main(self) -> list[dict] | None:
+        """Call with the lock held."""
+        if self._closed or self._pair is None:
+            return None
+        return mainstore.read(self._db, self._pair["id"], self._main_ref())
+
+    def _main_now(self) -> MainSkill | None:
+        """The resolved main skill, unless the pair, the gear or the choice moved on since.
+        Call with the lock held."""
+        if self._main is None or self._main[:2] != (self._pair_gen, self._cleared_gen):
+            return None
+        return self._main[2]
 
     def build_stats(self) -> BuildStats | None:
         """The loaded build's numbers (G1); cache only, never blocks. None before the first
         result, and with no gear or no engine. The check_item loads fill it too."""
         with self._lock:
             return self._stats
+
+    def pob_item_values(self, view: SlotView) -> dict | None:
+        """PoB's own numbers for the item in `view`, or None until a load has them. Tied to the
+        item's text, so another item in the slot never gets them. Lock-free."""
+        gen, held = self._item_values
+        text, values = held.get(view.slot, (None, None))
+        return values if gen == self._pair_gen and text == view.item_text else None
 
     def build_stats_error(self) -> str | None:
         """Why the last `refresh_build_stats` could not compute (engine or compose error); None
@@ -817,25 +1808,35 @@ class Services:
         engine when it isn't the loaded one): call it off the UI thread. True if the cache
         changed; the next tick() reports it too. Never raises for engine problems."""
         with self._lock:
+            gen, cleared = self._pair_gen, self._cleared_gen
             before = (self._stats, self._stats_error)
             xml, why, code = self._build_for_engine()
+            stored = self._stored_main()
         if xml is None:
             with self._lock:
+                if (gen, cleared) != (self._pair_gen, self._cleared_gen):
+                    return False
                 self._stats, self._stats_error = None, (None if code == "no_build" else why)
+                self._main = None
                 return self._note_stats(before)
         idle = float(self.get_setting("engine.idle_timeout_s"))
         try:
             with self._engine_lock:
-                stats, is_fresh = self._ensure_loaded(self._engine_client(idle), xml)
+                client = self._engine_client(idle)
+                stats, is_fresh, main, _extras = self._load_main(client, xml, stored)
             with self._lock:
-                empty = self._stats is None
-            if is_fresh or empty:
-                self._store_stats(xml, stats)
+                outdated = self._stats is None or self._stats_sha != _sha(xml)
+            if is_fresh or outdated:
+                self._store_stats(xml, stats, gen, cleared, main)
         except EngineError as e:
             with self._lock:
-                self._stats, self._stats_error = None, str(e)
+                # not if a newer build was composed meanwhile: these numbers may be its own
+                same = (gen, cleared) == (self._pair_gen, self._cleared_gen)
+                if same and self._want_sha == _sha(xml):
+                    self._stats, self._stats_error = None, str(e)
+                    self._main = None
         with self._lock:
-            return self._note_stats(before)
+            return gen == self._pair_gen and self._note_stats(before)
 
     def _note_stats(self, before: tuple[BuildStats | None, str | None]) -> bool:
         changed = (self._stats, self._stats_error) != before
@@ -847,27 +1848,220 @@ class Services:
         add: tuple[int, ...] = (),
         remove: tuple[int, ...] = (),
         attribute: tuple[int, str] | None = None,
+        pair_gen: int | None = None,
     ) -> StatDelta:
         """What the current build would gain or lose with passive nodes added or removed
         (I9; the Tree tab's readout), without changing the tree. Blocking: off the UI thread.
         Loads the build first when needed. Raises EngineError (also for a build that can't be
-        composed, with the reason as the message; `not_connected: <id>` for a bad path)."""
+        composed, with the reason as the message; `not_connected: <id>` for a bad path; without a
+        main skill, e.g. "pick your main skill"; and when the tree changed or old gear was hidden
+        meanwhile). PairError("stale_card") if `pair_gen`, the page's, is old."""
         with self._lock:
+            self._check_tree_gen(pair_gen)
+            gen, cleared = self._pair_gen, self._cleared_gen
             xml, why, _code = self._build_for_engine()
+            stored = self._stored_main()
         if xml is None:
             raise EngineError(why or "no build to preview")
-        fresh: dict[str, Any] | None = None
+        fresh: tuple[dict[str, Any], MainSkill | None] | None = None
         idle = float(self.get_setting("engine.idle_timeout_s"))
         try:
             with self._engine_lock:
                 client = self._engine_client(idle)
-                stats, is_fresh = self._ensure_loaded(client, xml)
-                fresh = stats if is_fresh else None
+                stats, is_fresh, main, _extras = self._load_main(client, xml, stored)
+                fresh = (stats, main) if is_fresh else None
+                if why := _no_dps(main):
+                    raise EngineError(why)
                 res = client.eval_nodes(add, remove, attribute)
         finally:
             if fresh is not None:
-                self._store_stats(xml, fresh)
+                self._store_stats(xml, fresh[0], gen, cleared, fresh[1])
+        with self._lock:
+            self._check_tree_gen(pair_gen)
+            if (gen, cleared) != (self._pair_gen, self._cleared_gen):
+                raise EngineError("The build changed. Try again.")
         return _stat_delta(res)
+
+    # -- tree edits (the app's database only: PoB's save is never written) ----------------
+
+    def edit_tree(
+        self,
+        add: tuple[int, ...] = (),
+        remove: tuple[int, ...] = (),
+        attributes: Mapping[int, str] | None = None,
+        *,
+        pair_gen: int,
+    ) -> TreeEditResult:
+        """Remove `remove` (and what that cuts off), then take `add` with the route to each, and
+        set attribute choices ("str" | "dex" | "int"). All or nothing. `pair_gen` is the page's
+        PageData.pair_gen: PairError("stale_card") and nothing written if it is old. No engine
+        work, but it may read the tree layout; refresh_build_stats() then has the new numbers."""
+        layout = self.tree_layout()
+        graph = self._tree_graph(layout)
+
+        def change(ref: str, base: SpecData, choice: treestore.TreeChoice, xml: str) -> str | None:
+            if choice.question:
+                return "question"  # an edit would answer it without being asked
+            have = _tree_nodes(choice.spec)
+            # view only: nothing may be dropped on the strength of a tree that can't be judged
+            if have - layout.nodes.keys() or may_keep_unconnected(graph, have, xml):
+                return "read_only"
+            # start from what PoB shows, not from everything it saved
+            if not choice.edited:
+                shown = _without(choice.spec, pob_drops(layout, graph, choice.spec, None, xml))
+                choice = dataclasses.replace(choice, spec=shown)
+            mine = choice.spec
+            sets = {n: s for s, ns in sorted(mine.weapon_sets.items()) for n in ns}
+            have = _tree_nodes(mine)
+            class_, ascendancy = _tree_class(xml, mine)
+            check = check_edit(graph, have, add, remove, class_, ascendancy, sets.items())
+            if not check.ok and check.code != "nothing":
+                return check.code
+            nodes = (have | set(check.added)) - set(check.removed)
+            old = {n: a for a, ns in mine.attributes.items() for n in ns}
+            chosen = {n: a for n, a in old.items() if n in nodes}
+            for n, a in (attributes or {}).items():
+                free = n in nodes and n not in sets and layout.nodes.get(n, {}).get("attr")
+                if a not in ("str", "dex", "int") or not free:
+                    return "not_editable"
+                chosen[n] = a
+            if not check.ok and all(old.get(n) == a for n, a in chosen.items()):
+                return "nothing"
+            if not nodes:
+                return "not_editable"  # PoB loads a tree with no node as a Ranger
+            tree = dataclasses.replace(
+                mine,
+                nodes=tuple(sorted((set(mine.nodes) | set(check.added)) - set(check.removed))),
+                attributes={
+                    a: tuple(sorted(n for n, v in chosen.items() if v == a))
+                    for a in ("str", "dex", "int")
+                },
+            )
+            replayed = self._log_tree(layout)
+            logged = set(replayed.nodes) if replayed else set()
+            # only what the log shows now and the user removed: the rest stays visible
+            seen = (choice.log_seen & logged) | (set(check.removed) & logged)
+            treestore.save_edit(
+                self._db, self._pair["id"], ref, base, tree, seen - set(check.added)
+            )
+            return None
+
+        return self._write_tree(pair_gen, change)
+
+    def undo_tree(self, *, pair_gen: int) -> TreeEditResult:
+        """Take back the last tree write. `pair_gen` as for edit_tree."""
+
+        def change(ref: str, base: SpecData, choice: treestore.TreeChoice, xml: str) -> str | None:
+            if choice.question:
+                return "question"
+            return None if treestore.undo(self._db, self._pair["id"], ref, base) else "nothing"
+
+        return self._write_tree(pair_gen, change)
+
+    def reset_tree(self, *, pair_gen: int) -> TreeEditResult:
+        """Back to the PoB tree; undo_tree() brings the edits back. `pair_gen` as for edit_tree."""
+
+        def change(ref: str, base: SpecData, choice: treestore.TreeChoice, xml: str) -> str | None:
+            return None if treestore.use_pob(self._db, self._pair["id"], ref, base) else "nothing"
+
+        return self._write_tree(pair_gen, change, use_pob=True)
+
+    def answer_tree(self, keep_mine: bool, *, pair_gen: int) -> TreeEditResult:
+        """The answer to TreePage.question, when the PoB tree changed under the edits: keep them
+        or use PoB's. Keeping is refused ("not_editable") when they no longer fit the new tree
+        (question "pob_replaced"). `pair_gen` as for edit_tree."""
+        graph = self._tree_graph(self.tree_layout())  # before the lock: it may read a file
+
+        def change(ref: str, base: SpecData, choice: treestore.TreeChoice, xml: str) -> str | None:
+            if choice.question is None:
+                return "nothing"
+            pair_id = self._pair["id"]
+            if not keep_mine:
+                treestore.use_pob(self._db, pair_id, ref, base)
+            elif not _can_keep(graph, xml, base, treestore.stored(self._db, pair_id, ref, base)):
+                return "not_editable"
+            else:
+                treestore.keep_mine(self._db, pair_id, ref, base)
+            return None
+
+        return self._write_tree(pair_gen, change, use_pob=not keep_mine)
+
+    def _check_tree_gen(self, pair_gen: int | None) -> None:
+        if pair_gen is not None and pair_gen != self._pair_gen:
+            raise PairError("stale_card", "Tree was for another pair")
+
+    def _write_tree(
+        self,
+        pair_gen: int,
+        change: Callable[[str, SpecData, treestore.TreeChoice, str], str | None],
+        *,
+        use_pob: bool = False,
+    ) -> TreeEditResult:
+        """Run one tree write: `change` returns None, or why it wrote nothing. Going back to
+        PoB's tree (`use_pob`) needs no layout, version or class: it must always work."""
+        layout = self.tree_layout()
+        graph = self._tree_graph(layout)
+        with self._lock:
+            with pairs.transaction(self._db):
+                self._check_tree_gen(pair_gen)
+                xml = self._mine_xml()
+                own = self._own_spec(xml)
+                if (
+                    own is None
+                    or own[0] is None
+                    or not use_pob
+                    and (
+                        layout is None
+                        or own[1].tree_version != layout.tree_version
+                        or not _has_class_id(xml)
+                    )
+                ):
+                    return TreeEditResult(False, code="read_only")
+                ref, base, choice = own
+                if code := change(ref, base, choice, xml):
+                    return TreeEditResult(False, code=code)
+                after = treestore.read(self._db, self._pair["id"], ref, base)
+            # like hidden old gear: not _pair_gen, so open pages and a capture walk stay valid
+            self._cleared_gen += 1
+            self._stats = self._stats_error = None
+            card = self._last_card
+            if card and card.verdict and card.verdict.method.value == "pob":
+                self._last_card = self._last_card_at = None
+            self._stats_landed = True  # the next tick() reports the change
+
+        def shown(choice: treestore.TreeChoice) -> set[int]:
+            tree = choice.spec
+            if choice.edited or graph is None:
+                return _tree_nodes(tree)
+            return _tree_nodes(tree) - pob_drops(layout, graph, tree, None, xml)
+
+        old, new = shown(choice), shown(after)
+        return TreeEditResult(True, tuple(sorted(new - old)), tuple(sorted(old - new)))
+
+    def _own_spec(
+        self, xml: str | None
+    ) -> tuple[str | None, SpecData, treestore.TreeChoice] | None:
+        """(build ref, the PoB tree in `xml`, what counts: it or the stored edits), or None
+        without a PoB tree. Every reader of my tree goes through here. Call under `_lock`."""
+        try:
+            base = read_spec(xml) if xml else None
+        except PobCodeError as e:
+            log.warning("stored PoB build unreadable: %s", e)
+            return None
+        if base is None:
+            return None
+        ref = treestore.build_ref(self._pair["build_kind"], self._pair["build_path"])
+        if ref is None:  # no source to keep edits for: PoB's tree counts, and it is read-only
+            return None, base, treestore.TreeChoice(base)
+        return ref, base, treestore.read(self._db, self._pair["id"], ref, base)
+
+    def _tree_graph(self, layout: TreeLayout | None) -> TreeGraph | None:
+        if layout is None:
+            return None
+        cached = self._graph
+        if cached is None or cached[0] is not layout:
+            cached = self._graph = (layout, TreeGraph(layout))  # a race only builds it twice
+        return cached[1]
 
     def tree_layout(self) -> TreeLayout | None:
         """The passive tree's layout (I9) from the file written at engine install, or None
@@ -895,14 +2089,21 @@ class Services:
         return read_display_mode(self._config_ini)
 
     def recent_cards(self, limit: int = 50) -> list[CardHistoryRow]:
-        """The last `limit` checked items, newest first (G6). One row per evaluation; `at` is
-        when the item was first seen."""
+        """The active pair's last `limit` checked items, newest first (G6). One row per item,
+        its newest check; empty with no active pair. Checks stored without a character (made
+        before that was recorded) are not shown."""
         with self._lock:
+            cid = self._character_id()
+            if cid is None:
+                return []
             rows = self._db.execute(
                 "SELECT e.id, e.slot, e.method, e.dps_pct, e.ehp_pct, e.verdict, "
-                "i.raw, i.parsed_json, i.ts FROM evaluations e JOIN items_seen i "
-                "ON i.id = e.item_id ORDER BY e.id DESC LIMIT ?",
-                (max(0, limit),),
+                "e.verdict_json, i.raw, i.parsed_json, i.ts FROM evaluations e "
+                "JOIN items_seen i ON i.id = e.item_id WHERE e.id IN "
+                "(SELECT MAX(id) FROM evaluations WHERE character_id = ? AND stale < 2 "
+                "GROUP BY item_id) "
+                "ORDER BY e.id DESC LIMIT ?",
+                (cid, max(0, limit)),
             ).fetchall()
         out: list[CardHistoryRow] = []
         for r in rows:
@@ -911,10 +2112,14 @@ class Services:
                 kind, method = VerdictKind(r["verdict"]), Method(r["method"])
             except ValueError:  # a row from a newer or older version: skip, don't crash
                 continue
+            try:
+                verdict = Verdict.from_json(r["verdict_json"]) if r["verdict_json"] else None
+            except (AttributeError, KeyError, TypeError, ValueError):
+                verdict = None  # unreadable: the columns still describe the check
             out.append(
                 CardHistoryRow(
                     id=r["id"],
-                    at=r["ts"],
+                    at=(verdict.created_at if verdict else None) or r["ts"],
                     item_name=parsed.get("name") or parsed.get("base") or "Unknown item",
                     kind=kind,
                     method=method,
@@ -923,9 +2128,153 @@ class Services:
                     slot=r["slot"],
                     dps_pct=r["dps_pct"],
                     ehp_pct=r["ehp_pct"],
+                    stage_label=verdict.stage_label if verdict else None,
+                    main_skill=verdict.main_skill if verdict else None,
+                    extra_dps=verdict.extra_dps if verdict else (),
+                    verdict=verdict,
+                    # by the text alone, as on the live card: worn items don't change them
+                    candidate_slots=match_worn(r["raw"], {}).candidate_slots,
                 )
             )
         return out
+
+    def page_data(self) -> PageData:
+        """The cached page data; never reads anything. Empty until refresh_page_data()."""
+        with self._lock:
+            return self._page
+
+    def refresh_page_data(self) -> bool:
+        """Re-read what the pages show: call it off the UI thread, after tick() returned True,
+        set_quest() or a capture. True if the cache changed. A result that overlaps a pair
+        switch is dropped. The first call after an engine install may also write the tree
+        layout (ensure_tree_layout)."""
+        self.ensure_tree_layout()
+        with self._refresh_lock:
+            return self._refresh_page_data()
+
+    def _refresh_page_data(self) -> bool:
+        with self._lock:
+            gen, cleared = self._pair_gen, self._cleared_gen
+            if self._closed or self._pair is None:
+                return False
+            name = self._pair["character"]
+        try:
+            stats = self.build_stats()
+            slots = self.character_slots()
+            quests = self.quest_rewards()
+            cards = tuple(self.recent_cards())
+            with self._lock:
+                events = self._db.execute(
+                    "SELECT ts, kind, payload FROM log_events WHERE kind IN ('level', 'death') "
+                    "AND json_extract(payload, '$.character') = ? ORDER BY substr(ts, 1, 10), id",
+                    (name,),
+                ).fetchall()
+            with self._lock:
+                main = self._main_now()
+            skills, tree = self._build_pages(gen)
+        except sqlite3.ProgrammingError:
+            if self._closed:  # close() ran during the refresh
+                return False
+            raise
+        hit = sum(len(v.mods_hit) for v in slots)
+        no_stage = self.no_stage()
+        page = PageData(
+            next_steps=next_steps(stats, slots, quests),
+            levels=level_history((r["ts"], r["kind"], json.loads(r["payload"])) for r in events),
+            quests=quests,
+            guide_hit=hit,
+            guide_total=hit + sum(len(v.mods_missing) for v in slots),
+            cards=cards,
+            pair_gen=gen,
+            no_stage=no_stage,
+            skills=skills,
+            tree=tree,
+            main_skill=main,
+        )
+        with self._lock:
+            # after a tree edit or hidden old gear these rows are old: the next refresh has them
+            if self._closed or (gen, cleared) != (self._pair_gen, self._cleared_gen):
+                return False
+            # A switch leaves an empty page under the new generation: equal rows still have to
+            # be announced once, or the UI never picks that generation up.
+            if page == self._page and gen == self._page_published:
+                return False
+            self._page, self._page_published = page, gen
+            return True
+
+    def _build_pages(self, gen: int) -> tuple[SkillsPage | None, TreePage | None]:
+        """The Skills and Tree pages of pair `gen`: inputs read under the lock, the work done
+        outside it. (None, None) if the pair is gone."""
+        layout = self.tree_layout()
+        with self._lock:
+            main = self._main_now()
+            if self._pair is None or gen != self._pair_gen:
+                return None, None
+            xml = self._mine_xml()
+            build_at = self._mine["taken_at"] if self._mine else None
+            found = self._current_family_stage(self._live)
+            stage = found[1] if found else None
+            nxt = self._next_stage(*found) if found else None
+            level = self._live.level
+            # LiveState.class_ shows the ascendancy, so the base class comes from the log
+            track = self._playing.track(self._pair["character"])
+            if track.level is None:
+                class_, ascendancy = self._pair["class"], self._pair["ascendancy"]
+            else:
+                class_, ascendancy = track.class_, track.ascendancy
+            replayed = self._log_tree(layout) if layout else None
+            ref, base, choice = self._own_spec(xml) or (None, None, None)
+            stored = None
+            if choice and choice.question:
+                stored = treestore.stored(self._db, self._pair["id"], ref, base)
+
+        mine = None
+        no_class_id = False
+        if xml:
+            try:
+                mine = read_skills(xml)
+                no_class_id = not _has_class_id(xml)
+            except PobCodeError as e:
+                log.warning("stored PoB build unreadable: %s", e)
+
+        if mine is not None and main is not None:  # the resolved choice, not the save's mark
+            group = main.main.group if main.main else None
+            mine = tuple(dataclasses.replace(g, main=n == group) for n, g in enumerate(mine, 1))
+        skills = skills_page(mine, stage, nxt, level, build_at)
+        skills = dataclasses.replace(
+            skills,
+            changes=tuple(
+                dataclasses.replace(c, from_level=_ahead(c.from_level, level)) if c.stage else c
+                for c in skills.changes
+            ),
+        )
+        graph = self._tree_graph(layout)
+        question = choice.question if choice else None
+        if stored is not None and not _can_keep(graph, xml, base, stored):
+            question = "pob_replaced"  # only "use PoB" can answer it
+        tree = tree_page(
+            layout,
+            choice.spec if choice else None,
+            "edited" if choice and choice.edited else "pob",
+            replayed,
+            stage,
+            nxt,
+            level,
+            class_,
+            ascendancy,
+            log_seen=choice.log_seen if choice else (),
+            build_at=build_at,
+            can_undo=choice.can_undo if choice else False,
+            question=question,
+            graph=graph,
+            xml=xml or "",
+        )
+        runs = tuple(
+            dataclasses.replace(r, from_level=_ahead(r.from_level, level)) if r.stage else r
+            for r in tree.next
+        )
+        read_only = tree.read_only or ("old_tree" if no_class_id else None)
+        return skills, dataclasses.replace(tree, next=runs, read_only=read_only)
 
     def get_setting(self, key: str, default: Any = None) -> Any:
         with self._lock:
@@ -941,8 +2290,6 @@ class Services:
                 "ON CONFLICT(key) DO UPDATE SET json = excluded.json",
                 (key, json.dumps(value)),
             )
-            if key == "guide.stage_pin":
-                self._live = self._compute_live()
 
     def engine_status(self) -> EngineStatus:
         """Fast, no network."""
@@ -969,7 +2316,26 @@ class Services:
             self._write_tree_layout()
         return status
 
-    def _write_tree_layout(self) -> None:
+    def ensure_tree_layout(self) -> bool:
+        """Write the tree layout file when the active engine has none, or an old one (engines
+        installed before the file existed). Blocking (about 2 s): off the UI thread. True if
+        written. Tried once per engine version and run, so a failure is not repeated."""
+        version = self._engine.status().active_version
+        if version is None or self._closed:
+            return False
+        with self._lock:
+            if version == self._layout_tried:
+                return False
+        layout = self.tree_layout()
+        if layout is not None and layout.engine == version:
+            return False
+        with self._lock:
+            if version == self._layout_tried:
+                return False
+            self._layout_tried = version
+        return self._write_tree_layout()
+
+    def _write_tree_layout(self) -> bool:
         """Last step of an install or rollback: (re)write the tree layout file if its stamp
         differs from the active engine's. Never raises; without it the Tree tab shows 'engine
         needed' and the next install retries. A short-lived worker (the live client, if any,
@@ -977,19 +2343,23 @@ class Services:
         `_loaded`, so the first verdict after an install does a cold reload of the build."""
         status = self._engine.status()
         if status.active_version is None:
-            return
+            return False
         with self._engine_lock:
             old, self._client, self._loaded = self._client, None, None
+            self._listing = None
             if old is not None:
                 old.close()
             if self._closed:
-                return
+                return False
             client = None
             try:
                 client = EngineClient.from_manager(self._engine)
                 ensure_layout(client, self._engine.root.parent / "data", status.active_version)
-            except (EngineError, OSError, ValueError) as e:
+                return True
+            # anything: this also runs inside a page refresh, which must not die with it
+            except Exception as e:
                 log.warning("tree layout not written: %s", e)
+                return False
             finally:
                 if client is not None:
                     client.close()
@@ -1079,17 +2449,19 @@ class Services:
         self._roster = read_active_builds(self._config_ini)
         if self._tailer:
             self._tailer.own_characters = self._own_names()
+            self._tailer.any_level = not self._roster
 
     def _own_names(self) -> set[str]:
-        """Who the Tailer treats as the user's own: the roster, plus characters already stored
-        (the roster can miss an alt). Empty with no roster: the Tailer then reports any
-        character's level line, so a new character is never missed."""
-        if not self._roster:
-            return set()
+        """The user's own characters: the roster, plus those stored as own (the roster can miss
+        an alt, and saving a pair marks its character). Only these move who is playing."""
         known = self._db.execute("SELECT name FROM characters WHERE own = 1")
-        return {*self._roster, *(r["name"] for r in known)}
+        return {*self._roster, *(r["name"] for r in known)} - {pairs.PLACEHOLDER}
 
     def _refresh_guides(self) -> None:
+        self._apply_guides(self._scan_guides(), self._pair_gen)
+
+    def _scan_guides(self) -> tuple[tuple, list[Family]] | None:
+        """(signature, families) if the guide folder changed. All file IO: needs no lock."""
         folder = self._buildplanner
         try:
             files = sorted(folder.glob("*.build")) if folder else []
@@ -1097,10 +2469,16 @@ class Services:
             files = []
         sig = tuple((p.name, *(_sig(p) or ())) for p in files)
         if sig == self._guide_sig:
-            return
-        self._guide_sig = sig
+            return None
         builds, _errors = scan_folder(folder) if folder else ([], [])
-        self._families = group_families(builds)
+        return sig, group_families(builds)
+
+    def _apply_guides(self, scan: tuple[tuple, list[Family]] | None, gen: int) -> None:
+        """Call with the lock held. A scan that raced a pair switch is dropped (read again
+        next time)."""
+        if scan is None or gen != self._pair_gen:
+            return
+        self._guide_sig, self._families = scan
         self._store_guides()
 
     def _store_guides(self) -> None:
@@ -1187,32 +2565,41 @@ class Services:
         return found[1] if found else None
 
     def _current_family_stage(self, live: LiveState) -> tuple[Family, Stage] | None:
-        path = self._roster.get(live.character or "")
-        files = []
-        if path is not None:
-            for fam in self._families:
-                if any(_same_file(s.build.path, path) for s in fam.stages):
-                    files = [s.build for s in fam.stages]
-                    break
-        # A .build guide wins; a pasted one fills in when there is none, or when it is pinned.
-        pinned, pin = self._guide_pins()
-        fam = choose_guide(files, self._pasted_guide, pinned)
+        """The active pair's guide and the stage to compare against."""
+        fam = self._current_family()
         if fam is None:
             return None
-        stage = pick_stage(fam, live.act, live.level, pin)
+        stage = pick_stage(fam, live.act, live.level, _stored_pin(self._pair))
         return (fam, stage) if stage else None
 
-    def _guide_pins(self) -> tuple[bool, int | str | None]:
-        """`guide.pinned` (is it True) and `guide.stage_pin`, read with one SELECT: this runs on
-        every overlay tick."""
-        keys = ("guide.pinned", "guide.stage_pin")
+    def no_stage(self) -> bool:
+        """True when a guide is chosen but none of its stages fits the character now."""
         with self._lock:
-            rows = self._db.execute(
-                "SELECT key, json FROM settings WHERE key IN (?, ?)", keys
-            ).fetchall()
-        stored = {r["key"]: json.loads(r["json"]) for r in rows}
-        pinned, pin = (stored.get(k, DEFAULT_SETTINGS.get(k)) for k in keys)
-        return pinned is True, _clean_pin(pin)
+            return (
+                self._current_family() is not None
+                and self._current_family_stage(self._live) is None
+            )
+
+    def _current_family(self) -> Family | None:
+        """The active pair's guide (tracked-pairs.md §4.4). Call with the lock held."""
+        row = self._pair
+        if row is None:
+            return None
+        if row["guide_kind"] == "planner":
+            found = self._planner_family(Path(row["guide_path"]))
+            fam = found[0] if found else None  # a missing file never falls back silently
+        else:
+            files = []
+            if row["guide_kind"] is None:
+                if row["build_kind"] == "planner":
+                    path = Path(row["build_path"])
+                else:
+                    path = self._roster.get(row["character"])
+                if path is not None and (found := self._planner_family(path)):
+                    files = [s.build for s in found[0].stages]
+            # A .build guide wins; a pasted one fills in when there is none, or when chosen.
+            fam = choose_guide(files, self._pasted_guide, row["guide_kind"] == "code")
+        return fam
 
     # -- Client.txt ---------------------------------------------------------------------
 
@@ -1220,7 +2607,9 @@ class Services:
         cursor = self.get_setting(_CURSOR_KEY) or {}
         sig = _sig(log)
         offset = max(int(cursor.get("offset", 0)), (sig[1] if sig else 0) - BACKFILL_BYTES, 0)
-        return Tailer(log, offset, self._own_names(), cursor.get("file_gen"))
+        return Tailer(
+            log, offset, self._own_names(), cursor.get("file_gen"), any_level=not self._roster
+        )
 
     def _poll(self, session: bool) -> None:
         t = self._tailer
@@ -1230,17 +2619,35 @@ class Services:
         if t.offset != self._cursor.get("offset") and (client := self._client) is not None:
             client.touch()  # any new Client.txt bytes keep a running engine alive
         gen = t.file_gen or ""
+        own = self._own_names()
         for ev, offset in zip(events, t.event_offsets, strict=True):
             rec = _event_record(ev)
             if rec is None:
                 continue
             kind, payload = rec
-            if kind == "own_chat" and payload["character"] == self._signal_char:
-                continue  # chat is thousands of lines; only a change of character is a signal
-            if self._store_event(ev.ts, kind, payload, gen, offset):
-                self._apply(kind, payload, session)
-                if kind in _SIGNAL_KINDS:
-                    self._signal_char = payload.get("character")
+            name = payload.get("character")
+            # Chat is thousands of lines; only a change of character is a signal. The user's
+            # "I'm on it" moves who is playing without a line, so both must agree.
+            if (
+                kind == "own_chat"
+                and name == self._signal_char
+                and self._playing.current in (None, name)
+            ):
+                continue
+            event_id, new = self._store_event(ev.ts, kind, payload, gen, offset)
+            unseen = event_id not in self._seen
+            self._seen.add(event_id)
+            # Another process (`poecoach status`) may have stored the line first: it still counts
+            # here. Start-up folds from the database instead.
+            if session and unseen:
+                if event_id > self._folded_id:
+                    self._feed(kind, payload, own, ev.ts.isoformat())
+                    new = True
+                if kind == "death" and name in own and event_id > self._start_id:
+                    self._deaths[name] += 1
+            # a party member's level line never counts as who was last signalled
+            if new and kind in _SIGNAL_KINDS and (name is None or name in own):
+                self._signal_char = name
         cursor = {"offset": t.offset, "file_gen": t.file_gen}
         if cursor != self._cursor:
             self._cursor = cursor
@@ -1248,12 +2655,19 @@ class Services:
 
     def _store_event(
         self, ts: datetime, kind: str, payload: dict[str, Any], gen: str, offset: int
-    ) -> bool:
-        """INSERT OR IGNORE; True if the event was new."""
+    ) -> tuple[int, bool]:
+        """INSERT OR IGNORE; the event's row id, and True if this call added it."""
         name = payload.get("character")
-        char_id = None
+        char_id = last = None
         if name:
             if kind == "level":
+                last = self._db.execute(
+                    "SELECT substr(ts, 1, 10) AS day, json_extract(payload, '$.level') AS level "
+                    "FROM log_events WHERE kind = 'level' "
+                    "AND json_extract(payload, '$.character') = ? "
+                    "ORDER BY day DESC, id DESC LIMIT 1",
+                    (name,),
+                ).fetchone()
                 # Own only when a roster filtered the Tailer; without one a party member passes.
                 self._db.execute(
                     "INSERT INTO characters (name, class, ascendancy, level, last_seen, own) "
@@ -1274,43 +2688,69 @@ class Services:
                 )
             row = self._db.execute("SELECT id FROM characters WHERE name = ?", (name,)).fetchone()
             char_id = row["id"] if row else None
-            if kind == "level" and self._started and name in self._roster:
-                self._rekey_once(name)
-        cur = self._db.execute(
-            "INSERT OR IGNORE INTO log_events "
-            "(ts, character_id, kind, payload, source, file_gen, file_offset) "
-            "VALUES (?, ?, ?, ?, 'Client.txt', ?, ?)",
-            (ts.isoformat(), char_id, kind, json.dumps(payload, sort_keys=True), gen, offset),
+        record = (ts.isoformat(), json.dumps(payload, sort_keys=True))
+        with pairs.transaction(self._db):  # the line and what it marks land together
+            cur = self._db.execute(
+                "INSERT OR IGNORE INTO log_events "
+                "(ts, character_id, kind, payload, source, file_gen, file_offset) "
+                "VALUES (?, ?, ?, ?, 'Client.txt', ?, ?)",
+                (record[0], char_id, kind, record[1], gen, offset),
+            )
+            # A lower level on a later line: the name was reused (as in level_history).
+            # An older log read later is no drop.
+            if (
+                cur.rowcount == 1
+                and last
+                and payload["level"] < last["level"]
+                and ts.date().isoformat() >= last["day"]
+                # nor is a copied or replaced log repeating a line already stored
+                and not self._db.execute(
+                    "SELECT 1 FROM log_events "
+                    "WHERE kind = 'level' AND ts = ? AND payload = ? AND id <> ?",
+                    (*record, cur.lastrowid),
+                ).fetchone()
+            ):
+                self._drop_old_character(char_id, payload["level"])
+        if cur.rowcount == 1:
+            return cur.lastrowid, True
+        row = self._db.execute(
+            "SELECT id FROM log_events "
+            "WHERE source = 'Client.txt' AND file_gen = ? AND file_offset = ?",
+            (gen, offset),
+        ).fetchone()
+        return row["id"], False
+
+    def _drop_old_character(self, char_id: int, level: int) -> None:
+        """The name was reused. What is stored now is the old character's: the user is asked
+        about its gear and checks (answer_remade); what comes later is the new one's."""
+        self._db.execute(
+            "DELETE FROM quest_choices WHERE character_id = ? AND source = 'auto'", (char_id,)
         )
-        return cur.rowcount == 1
+        self._autofilled = None
+        self._db.execute("UPDATE characters SET level = ? WHERE id = ?", (level, char_id))
+        for table in ("captured_gear", "evaluations"):
+            self._db.execute(
+                f"UPDATE {table} SET stale = 1 WHERE character_id = ? AND stale = 0", (char_id,)
+            )
 
-    def _rekey_once(self, name: str) -> None:
-        """At most once per session: startup (active character in the roster) or the first
-        roster level line after it, so later level lines never move the gear again."""
-        if self._gear_rekeyed:
-            return
-        self._gear_rekeyed = True
-        row = self._db.execute("SELECT id FROM characters WHERE name = ?", (name,)).fetchone()
-        if row is not None:
-            self._rekey_captured_gear(row["id"])
-
-    def _rekey_captured_gear(self, char_id: int) -> None:
-        """Gear captured before the log named the character sits under 'My character': move it
-        to the real one (its own rows win a slot clash) and drop the placeholder once nothing
-        else uses it. Only called for the user's own characters, never a party member."""
+    def _claim_placeholder(self, char_id: int) -> None:
+        """Gear, quest answers and calibrations the old app kept under 'My character' go to the
+        first character the user chooses, once. Its own rows win a clash; the losers stay under
+        the placeholder."""
         db = self._db
-        mine = db.execute("SELECT id FROM characters WHERE name = ?", (_MY_CHARACTER,)).fetchone()
+        mine = db.execute(
+            "SELECT id FROM characters WHERE name = ?", (pairs.PLACEHOLDER,)
+        ).fetchone()
         if mine is None or mine["id"] == char_id:
             return
-        db.execute("BEGIN IMMEDIATE")
-        try:
+        with pairs.transaction(db):
+            if self.get_setting("pairs.claimed"):
+                return
             db.execute(
                 "UPDATE OR IGNORE captured_gear SET character_id = ? WHERE character_id = ?",
                 (char_id, mine["id"]),
             )
-            db.execute("DELETE FROM captured_gear WHERE character_id = ?", (mine["id"],))
-            # Quest answers follow: the real character's user row wins a clash, but the
-            # user's placeholder answer beats the real character's auto row.
+            # The user's placeholder answer beats the real character's auto row.
             db.execute(
                 "DELETE FROM quest_choices WHERE character_id = ? AND source = 'auto' "
                 "AND quest_key IN (SELECT quest_key FROM quest_choices "
@@ -1321,82 +2761,90 @@ class Services:
                 "UPDATE OR IGNORE quest_choices SET character_id = ? WHERE character_id = ?",
                 (char_id, mine["id"]),
             )
-            db.execute("DELETE FROM quest_choices WHERE character_id = ?", (mine["id"],))
+            for table in ("calibrations", "evaluations"):
+                db.execute(
+                    f"UPDATE {table} SET character_id = ? WHERE character_id = ?",
+                    (char_id, mine["id"]),
+                )
             used = " OR ".join(
                 f"EXISTS (SELECT 1 FROM {t} WHERE character_id = c.id)"
                 for t in (
                     "snapshots",
                     "log_events",
                     "tree_revisions",
+                    "captured_gear",
                     "quest_choices",
                     "calibrations",
                 )
             )
-            db.execute(
-                f"DELETE FROM characters AS c WHERE c.id = ? AND NOT ({used})", (mine["id"],)
-            )
-            db.execute("COMMIT")
-        except BaseException:
-            db.execute("ROLLBACK")
-            raise
+            sql = f"DELETE FROM characters AS c WHERE c.id = ? AND NOT ({used})"
+            db.execute(sql, (mine["id"],))
+            self.set_setting("pairs.claimed", True)
 
     def _last_signal_char(self) -> str | None:
-        row = self._db.execute(
+        own = self._own_names()
+        for row in self._db.execute(
             "SELECT kind, payload FROM log_events WHERE kind IN "
-            "('level', 'death', 'own_chat', 'log_opened') ORDER BY id DESC LIMIT 1"
-        ).fetchone()
-        if row is None or row["kind"] == "log_opened":
-            return None
-        return json.loads(row["payload"]).get("character")
+            "('level', 'death', 'own_chat', 'log_opened') ORDER BY id DESC"
+        ):
+            if row["kind"] == "log_opened":
+                return None
+            if (name := json.loads(row["payload"]).get("character")) in own:
+                return name
+        return None
 
     def _fold_stored_events(self) -> None:
         marks = ",".join("?" * len(_REPLAY_KINDS))
+        last = self._db.execute("SELECT MAX(id) FROM log_events").fetchone()[0] or 0
         rows = self._db.execute(
-            f"SELECT kind, payload FROM log_events WHERE kind IN ('zone', {marks}) ORDER BY ts, id",
-            _REPLAY_KINDS,
+            f"SELECT ts, kind, payload FROM log_events WHERE kind IN ('zone', {marks}) "
+            # By day, then as read: the autumn clock change repeats an hour, and an older
+            # log read later gets higher ids.
+            "AND id <= ? ORDER BY substr(ts, 1, 10), id",
+            (*_REPLAY_KINDS, last),
         ).fetchall()
+        self._folded_id = last
         own = self._own_names()
         for row in rows:
-            payload = json.loads(row["payload"])
-            # Lines stored before a roster existed may be a party member's: they must not
-            # move the current character.
-            if own and payload.get("character") not in (None, *own):
-                continue
-            self._apply(row["kind"], payload, session=False)
-            if row["kind"] in _REPLAY_KINDS:
-                self._replay.feed(row["kind"], payload)
+            self._feed(row["kind"], json.loads(row["payload"]), own, row["ts"])
 
-    def _apply(self, kind: str, p: dict[str, Any], session: bool) -> None:
-        s = self._char
-        if session and kind in _REPLAY_KINDS:  # live events; start-up folds from the database
-            self._replay.feed(kind, p)
-        if kind == "level":
-            # LiveState.class_ keeps showing the ascendancy once ascended, as before.
-            s.update(character=p["character"], cls=p.get("ascendancy") or p["class"])
-            s.update(level=p["level"], ascendancy=p.get("ascendancy"))
-        elif kind == "zone":
-            s["zone"] = p["zone_name"]
-            if p["act"] is not None:
-                s["act"] = p["act"]
-            elif p["kind"] != "hideout":  # a hideout trip keeps the act you were in
-                s["act"] = None
-        elif kind == "death" and session:
-            self._deaths += 1
+    def _rebuild_tracking(self) -> None:
+        """A character became the user's own: its stored events now count."""
+        if self._tailer:
+            self._tailer.own_characters = self._own_names()
+        self._playing, self._replay = Playing(), Replay()
+        self._fold_stored_events()
+        self._signal_char = self._last_signal_char()
+        self._live = self._compute_live()
+
+    def _feed(self, kind: str, p: dict[str, Any], own: set[str], ts: str) -> None:
+        # Stored lines may be a party member's: they must not move anyone.
+        if (name := p.get("character")) is not None and name not in own:
+            return
+        self._playing.feed(kind, p)
+        self._replay.feed(kind, p, ts)
 
     def _compute_live(self) -> LiveState:
-        s = self._char
+        """The chosen character's state, never "whoever the log named last"."""
+        engine = EngineState(version=None, status=EngineLiveStatus.OFF)  # no PoB engine in Phase 1
+        row = self._pair
+        if row is None:
+            return LiveState(engine=engine)
+        name = row["character"]
+        t = self._playing.track(name)
+        if t.level is None:  # no level line yet: what the characters table knows
+            t.class_, t.ascendancy, t.level = row["class"], row["ascendancy"], row["level"]
         base = LiveState(
-            character=s.get("character"),
-            class_=s.get("cls"),
-            ascendancy=s.get("ascendancy"),
-            level=s.get("level"),
-            act=s.get("act"),
-            zone=s.get("zone"),
-            deaths_session=self._deaths,
+            character=name,
+            # LiveState.class_ keeps showing the ascendancy once ascended, as before.
+            class_=t.ascendancy or t.class_,
+            ascendancy=t.ascendancy,
+            level=t.level,
+            act=t.act,
+            zone=t.zone,
+            deaths_session=self._deaths[name],
             gear=self._gear_ref(self._mine) if self._mine else None,
-            engine=EngineState(
-                version=None, status=EngineLiveStatus.OFF
-            ),  # no PoB engine in Phase 1
+            engine=engine,
         )
         stage = self._current_stage(base)
         if stage is None:
@@ -1407,53 +2855,75 @@ class Services:
 
     # -- my build (PoB2 saves, pasted code, Ctrl+C overrides) -----------------------------
 
-    def sync_my_build(self) -> str:
-        """Re-read the followed save now. 'updated' | 'unchanged' | 'none' (no readable save)."""
+    def sync_my_build(self, pair_id: int | None = None) -> str:
+        """Import the save of a pair (None = the active one); it is not activated.
+        'updated' | 'unchanged' | 'none' (no save pair, or an unreadable file)."""
         with self._lock:
-            return self._refresh_my_build(force=True)
+            if pair_id is None:
+                if self._pair is None:
+                    return "none"
+                pair_id = self._pair["id"]
+            row = pairs.pair_row(self._db, pair_id)
+        if row["build_kind"] != "save":
+            return "none"
+        path = Path(row["build_path"])
+        read = read_save(path)
+        if read is None:
+            return "none"
+        try:
+            read_pob_xml(read.gear.xml)
+        except PobCodeError as e:
+            log.warning("unreadable PoB build %s: %s", path, e)
+            return "none"
+        with self._lock:
+            with pairs.transaction(self._db):
+                now = pairs.pair_row(self._db, pair_id)
+                if now["build_kind"] != "save" or now["build_path"] != row["build_path"]:
+                    return "none"  # the source changed while the file was read
+                sid = now["build_snapshot_id"]
+                old = self._db.execute(
+                    "SELECT sha256 FROM snapshots WHERE id = ?", (sid,)
+                ).fetchone()
+                changed = old is None or old["sha256"] != read.gear.sha256
+                if changed:
+                    sid = self._insert_snapshot(read.gear, "mine", path, read.mtime_ns)
+                pairs.set_build(self._db, pair_id, "save", path, sid, read.mtime_ns)
+            if changed:
+                self._apply_source_change(pair_id)
+        self._refresh_pair_state()
+        return "updated" if changed else "unchanged"
 
     def paste_pob_code(self, text: str, role: str = "mine") -> SnapshotRef:
-        """Store a pasted PoB code (or XML) as My build, or as the guide (role 'guide': its item
-        sets become the stages). Raises PobCodeError (str(e) is for the user) for links, PoE1
-        builds and anything that isn't a PoB2 code."""
+        """Store a pasted PoB code (or XML) as the active pair's build, or as its guide (role
+        'guide': its item sets become the stages). Raises PobCodeError (str(e) is for the user)
+        for links, PoE1 builds and anything that isn't a PoB2 code, and PairError with no pair."""
         if role not in ("mine", "guide"):
             raise ValueError(f"Unknown role: {role}")
-        gear = PobCodeSource(text).fetch()
-        if gear is None:
+        choice = SourceChoice("code", code=text)
+        if not text.strip():
             raise PobCodeError("Paste a PoB code first.")
-        if role == "guide":
-            family = pob_guide_family(gear.xml)
-            if family is None:
-                raise PobCodeError("That PoB build has no item sets to use as a guide.")
-            with self._lock:
-                return self._store_guide(gear, family)
+        self._read_source(choice, role)  # a bad code is reported before a missing pair
         with self._lock:
-            self._store_mine(gear, "code", None, None)
-            assert self._mine is not None
-            return self._gear_ref(self._mine)
-
-    def _store_guide(self, gear: GearXml, family: Family) -> SnapshotRef:
-        build = read_pob_xml(gear.xml)
-        row = self._db.execute(
-            "SELECT id, taken_at FROM snapshots WHERE role = 'guide' AND sha256 = ?",
-            (gear.sha256,),
-        ).fetchone()
-        taken = row["taken_at"] if row else datetime.now(UTC).isoformat(timespec="seconds")
-        if row is None:
-            sid = self._db.execute(
-                "INSERT INTO snapshots (source, taken_at, xml, role, sha256, build_name, level, "
-                "tree_version) VALUES ('code', ?, ?, 'guide', ?, ?, ?, ?)",
-                (taken, gear.xml, gear.sha256, "Pasted guide", build.level, build.tree_version),
-            ).lastrowid
-        else:
-            sid = row["id"]
-        self.set_setting("guide.pob_snapshot_id", sid)
-        self._pasted_guide = family
-        self._live = self._compute_live()
-        return SnapshotRef(source="code", name="Pasted guide", taken_at=taken, level_at=build.level)
+            if self._pair is None:
+                raise PairError("no_pair", "Choose a pair first.")
+            pair_id = self._pair["id"]
+        if role == "mine":
+            self._save_sources(pair_id, build=choice)
+            with self._lock:
+                assert self._mine is not None
+                return self._gear_ref(self._mine)
+        self._save_sources(pair_id, guide=choice)
+        with self._lock:
+            row = self._db.execute(
+                "SELECT taken_at, level FROM snapshots WHERE id = ?",
+                (self._pair["guide_snapshot_id"],),
+            ).fetchone()
+        return SnapshotRef(
+            source="code", name="Pasted guide", taken_at=row["taken_at"], level_at=row["level"]
+        )
 
     def _load_pasted_guide(self) -> None:
-        sid = self.get_setting("guide.pob_snapshot_id")
+        sid = self._pair["guide_snapshot_id"] if self._pair else None
         row = (
             self._db.execute(
                 "SELECT xml FROM snapshots WHERE id = ? AND role = 'guide'", (sid,)
@@ -1466,16 +2936,40 @@ class Services:
         except PobCodeError:
             self._pasted_guide = None
 
-    def mark_equipped(self, slot: str, item_text: str) -> None:
-        """Record that `item_text` is worn in PoB slot `slot`. Needs no PoB build."""
+    def mark_equipped(self, slot: str, item_text: str, pair_gen: int | None = None) -> None:
+        """Record that `item_text` is worn in PoB slot `slot`. Needs no PoB build.
+        `pair_gen` is the card's CardResult.pair_gen: a card for another pair writes nothing."""
         if slot not in POB_GEAR_SLOTS:
             raise ValueError(f"Unknown PoB slot: {slot}")
+        if not item_text.strip():
+            raise ValueError("No item text: copy the item again.")
         with self._lock:
+            if pair_gen is not None and pair_gen != self._pair_gen:
+                raise PairError("stale_card", "Card was for another pair")
+            if refusal := self._record_refusal():
+                raise refusal
             self._set_captured(slot, item_text)
 
-    def confirm_worn_replacement(self, slot: str, item_text: str) -> None:
-        """The user said yes to a CardResult.worn_conflict: `item_text` replaces what `slot` has."""
-        self.mark_equipped(slot, item_text)
+    def confirm_worn_replacement(
+        self,
+        slot: str,
+        item_text: str,
+        pair_gen: int | None = None,
+        basis: tuple[Any, ...] | None = None,
+    ) -> None:
+        """The user said yes to a CardResult.worn_conflict: `item_text` replaces what `slot` has.
+        With the card's `basis`, nothing is written if it has moved: what the card asked about
+        may no longer be what's worn."""
+        with self._lock:  # compare and write in one hold
+            same_pair = pair_gen is None or pair_gen == self._pair_gen  # else: stale_card
+            if same_pair and basis is not None and basis != self.verdict_basis:
+                raise PairError("outdated_card", "Your build changed. Copy the item again.")
+            self.mark_equipped(slot, item_text, pair_gen)
+
+    def worn_match(self, item_text: str) -> WornMatch:
+        """How `item_text` relates to what's worn, by the rule the overlay card uses."""
+        with self._lock:
+            return match_worn(item_text, self._worn_items())
 
     # -- worn-gear capture (Ctrl+C into captured_gear; plan §2) --------------------------
 
@@ -1486,6 +2980,9 @@ class Services:
     def capture_begin(self) -> CaptureSlot | None:
         """Turn capture mode on and name the first slot still needed."""
         with self._lock:
+            if self._record_refusal():
+                self.set_setting("capture.active", False)
+                return None
             self._capture_skipped.clear()
             self.set_setting("capture.active", True)
             return self._next_needed()
@@ -1499,23 +2996,49 @@ class Services:
             self._capture_skipped.add(slot)
             return self._next_needed()
 
-    def clear_captured(self, slot: str) -> None:
+    def clear_captured(self, slot: str, pair_gen: int | None = None) -> None:
+        """Forget the captured item in `slot`. `pair_gen` is the page's PageData.pair_gen:
+        PairError("stale_card") and nothing deleted if another pair is active by now."""
         _check_capture_slot(slot)
         with self._lock:
-            cid = self._character_id(create=False)
+            if pair_gen is not None and pair_gen != self._pair_gen:
+                raise PairError("stale_card", "Page was for another pair")
+            cid = self._character_id()
             if cid is not None:
                 self._db.execute(
-                    "DELETE FROM captured_gear WHERE character_id = ? AND slot = ?", (cid, slot)
+                    "DELETE FROM captured_gear WHERE character_id = ? AND slot = ? AND stale < 2",
+                    (cid, slot),
                 )
+                self._gear_gen += 1
             self._capture_skipped.discard(slot)
 
-    def capture_item(self, text: str, slot: str | None = None) -> CaptureResult:
+    @property
+    def pair_gen(self) -> int:
+        """Changes with every switch of pair or source. Read it when a walk or a page starts
+        and hand it back with the write."""
+        return self._pair_gen
+
+    def capture_item(
+        self,
+        text: str,
+        slot: str | None = None,
+        pair_id: int | None = None,
+        pair_gen: int | None = None,
+    ) -> CaptureResult:
         """Store a copied item as worn. `slot` None = the first slot still needed. Never raises
-        for bad text: the reason_code says what to tell the user."""
+        for bad text: the reason_code says what to tell the user. `pair_id` is the pair the
+        walk was started for: PairError("stale_card") and nothing written if it isn't active.
+        `pair_gen` does the same for the selection, since a deleted pair's id is reused."""
         if slot is not None:
             _check_capture_slot(slot)
         item = parse_item(text)
         with self._lock:
+            if (pair_id is not None and (self._pair is None or self._pair["id"] != pair_id)) or (
+                pair_gen is not None and pair_gen != self._pair_gen
+            ):
+                raise PairError("stale_card", "Gear was for another pair")
+            if refusal := self._record_refusal():
+                return CaptureResult(ok=False, reason_code=refusal.code, message=str(refusal))
             if not isinstance(item, ParsedItem):
                 return self._refuse("not_item", "That isn't an item. Copy it in game with Ctrl+C.")
             item_class = (item.item_class or "").lower()
@@ -1560,7 +3083,14 @@ class Services:
             if len(free) == 1:
                 slot = f"Jewel:{free[0]}"
             else:
-                used = set(self._captured(all_slots=True))
+                # hidden rows too: a new jewel must not overwrite a cleared one
+                used = {
+                    r["slot"]
+                    for r in self._db.execute(
+                        "SELECT slot FROM captured_gear WHERE character_id = ?",
+                        (self._character_id(),),
+                    )
+                }
                 n = next(i for i in range(1, 1000) if f"Jewel:{i}" not in used)
                 self._set_captured(f"Jewel:{n}", text)
                 return self._captured_result(
@@ -1584,10 +3114,10 @@ class Services:
         return [i for i in layout.socket_ids if i in allocated and i not in taken]
 
     def _log_tree(self, layout: TreeLayout) -> ReplayedTree | None:
-        """The current character's tree as the Client.txt replay sees it."""
-        name = self._char.get("character")
-        if not name:
+        """The chosen character's tree as the Client.txt replay sees it."""
+        if self._pair is None:
             return None
+        name = self._pair["character"]
         if self._sids is None or self._sids[0] is not layout:
             self._sids = (layout, sid_index(layout))
         return self._replay.resolve(name, layout, self._sids[1])
@@ -1595,18 +3125,15 @@ class Services:
     def _allocated_nodes(
         self, layout: TreeLayout
     ) -> tuple[frozenset[int], SpecData | None, ReplayedTree | None]:
-        """(allocated node ids, my PoB build's tree if any, the log replay if any): the PoB
-        tree with the log's allocations on top. A refund in the log never removes a PoB node
-        (the log is a hint; I11 takes over with stored revisions). Call under `_lock`."""
-        xml = self._mine_xml()
-        try:
-            spec = read_spec(xml) if xml else None
-        except PobCodeError:
-            spec = None
+        """(allocated node ids, my tree if any, the log replay if any): the PoB tree or the
+        stored edits, with the log's allocations on top. A refund in the log never removes a
+        node of that tree (the log is a hint). Call under `_lock`."""
+        own = self._own_spec(self._mine_xml())
+        spec = own[2].spec if own else None
         replayed = self._log_tree(layout)
         nodes = set(spec.nodes) if spec else set()
         if replayed:
-            nodes.update(replayed.nodes)
+            nodes.update(set(replayed.nodes) - (own[2].log_seen if own else set()))
         return frozenset(nodes & layout.nodes.keys()), spec, replayed
 
     def _tree_context(self) -> dict[str, Any]:
@@ -1665,39 +3192,25 @@ class Services:
     def _next_needed(self) -> CaptureSlot | None:
         return next((p for p in self._plan() if p.state == "needed"), None)
 
-    def _character_id(self, create: bool) -> int | None:
-        """The character the capture belongs to: the one in the log, else one row named
-        'My character' (re-keyed when a level line names the real one)."""
-        # No roster: gear is global, and a level line may be a party member's. The same holds
-        # for a logged name the roster doesn't list.
-        c = self._char.get("character")
-        name = c if c in self._roster else _MY_CHARACTER
-        sql = "SELECT id FROM characters WHERE name = ?"
-        row = self._db.execute(sql, (name,)).fetchone()
-        if row is None and create:
-            self._db.execute("INSERT OR IGNORE INTO characters (name) VALUES (?)", (name,))
-            row = self._db.execute(sql, (name,)).fetchone()
-        return row["id"] if row else None
+    def _character_id(self) -> int | None:
+        """The chosen character, or None with no active pair."""
+        return self._pair["character_id"] if self._pair else None
+
+    def _visible_captures(self) -> dict[str, tuple[str, str]]:
+        cid = self._character_id()
+        if cid is None:
+            return {}
+        sid = self._mine["id"] if self._mine else None
+        return pairs.visible_captures(self._db, cid, sid, self._pob_slots())
 
     def _captured(self, all_slots: bool = False) -> dict[str, str]:
         """slot -> raw text of this character's captured gear (jewels only if `all_slots`)."""
-        cid = self._character_id(create=False)
-        if cid is None:
-            return {}
-        rows = self._db.execute(
-            "SELECT slot, raw FROM captured_gear WHERE character_id = ?", (cid,)
-        )
-        return {r["slot"]: r["raw"] for r in rows if all_slots or r["slot"] in POB_GEAR_SLOTS}
+        rows = self._visible_captures()
+        return {s: raw for s, (raw, _) in rows.items() if all_slots or s in POB_GEAR_SLOTS}
 
     def _captured_rows(self) -> dict[str, tuple[str, str]]:
         """slot -> (raw text, captured at) of this character's worn-slot captures."""
-        cid = self._character_id(create=False)
-        if cid is None:
-            return {}
-        rows = self._db.execute(
-            "SELECT slot, raw, ts FROM captured_gear WHERE character_id = ?", (cid,)
-        )
-        return {r["slot"]: (r["raw"], r["ts"]) for r in rows if r["slot"] in POB_GEAR_SLOTS}
+        return {s: v for s, v in self._visible_captures().items() if s in POB_GEAR_SLOTS}
 
     def list_my_build_saves(self) -> list[Path]:
         """The saves the picker offers, newest first."""
@@ -1711,9 +3224,9 @@ class Services:
             return self._pob_folder()
 
     def current_build_xml(self) -> str | None:
-        """The XML the engine loads (step 2.9), or None: my build's snapshot with the captured
-        gear on top, all 17 quest inputs written (this character's choices, else the
-        snapshot's own, else PoB's defaults) and the resistance penalty for the current act.
+        """The XML the engine loads (step 2.9), or None: my build's snapshot with the tree edits
+        and the captured gear on top, all 17 quest inputs written (this character's choices,
+        else the snapshot's own, else PoB's defaults) and the current act's resistance penalty.
         With no snapshot it composes from the captured gear alone; until a tree exists (I10)
         that raises ComposeError("incomplete"). None = nothing to compose from.
         Raises ComposeError (a ValueError) when that composition is invalid."""
@@ -1726,13 +3239,22 @@ class Services:
                 ).fetchone()
             if row is None and not captured:
                 return None
-            cid = self._quest_character()
+            cid = self._character_id()
             quests = self._quest_inputs(cid, row["xml"] if row else None)
             act = self._live.act
             level = self._live.level
+            own = self._own_spec(row["xml"]) if row else None
+        # without edits the tree is not rewritten: the XML stays as it was
+        edited = own[2].spec if own and own[2].edited else None
+        layout = self.tree_layout() if edited else None
+        if layout is not None and layout.tree_version != edited.tree_version:
+            layout = None  # another tree's ids can't vouch for these
         return compose_xml(
             base_xml=row["xml"] if row else None,
             level=None if row else level,
+            spec=edited,
+            # PoB's own nodes stay valid: one the layout lacks must not stop every number
+            valid_nodes=layout.nodes.keys() | _tree_nodes(own[1]) if layout else None,
             items=captured,
             quests=quests,
             resistance_penalty=penalty_for_act(act),
@@ -1764,20 +3286,38 @@ class Services:
                 out[q.key] = r["value"]
         return out
 
+    def _autofill_due(self) -> None:
+        """The quest auto-fill, ahead of the compose that would otherwise do it in the middle of
+        a check and outdate that very check. No database work until the character, its confirmed
+        act or the build changes. Call with the lock held."""
+        if self._pair is None:
+            return
+        due = (
+            self._character_id(),
+            self._playing.track(self._pair["character"]).confirmed_act,
+            self._mine["id"] if self._mine else None,
+        )
+        if due != self._autofilled:
+            self._autofill_quests(due[0], self._mine_xml())
+            self._autofilled = due
+
     def _autofill_quests(self, character_id: int, base_xml: str | None) -> None:
-        """Stat quests of the acts finished (the log's act) become `auto`/done unless the user
-        or this character's own PoB build already says something: a pasted build's explicit
-        quest config is never overridden. Choices are never filled."""
+        """Stat quests of the acts finished (the act at the chosen character's last own signal)
+        become `auto`/done unless the user or this character's own PoB build already says
+        something: a pasted build's explicit quest config is never overridden. Choices are never
+        filled."""
         explicit = quest_inputs(base_xml) if base_xml else {}
         stamp = datetime.now(UTC).isoformat(timespec="seconds")
-        for key in quests_mod.auto_done(self._live.act):
+        act = self._playing.track(self._pair["character"]).confirmed_act
+        for key in quests_mod.auto_done(act):
             if key not in explicit:
-                self._db.execute(
+                added = self._db.execute(
                     "INSERT OR IGNORE INTO quest_choices "
                     "(character_id, quest_key, value, source, updated_at) "
                     "VALUES (?, ?, ?, 'auto', ?)",
                     (character_id, key, quests_mod.DONE, stamp),
                 )
+                self._gear_gen += added.rowcount
 
     def quest_rewards(self) -> tuple[QuestRow, ...]:
         """All 29 quest rows in the engine's order. `value` is what the build uses: this
@@ -1786,7 +3326,7 @@ class Services:
         reached the act). Point quests are `done` once their act is past and cannot be set."""
         with self._lock:
             base = self._mine_xml()
-            cid = self._quest_character()
+            cid = self._character_id()
             if cid is not None:
                 self._autofill_quests(cid, base)
             stored = {
@@ -1798,6 +3338,9 @@ class Services:
             }
             pob = quest_inputs(base) if base else {}
             act = self._live.act
+            if act is None and self._pair and self._playing.track(self._pair["character"]).endgame:
+                # Maps have no act, but the campaign is behind: every quest is reached.
+                act = max(q.act for q in quests_mod.quests()) + 1
         rows = []
         for q in quests_mod.quests():
             value, source = quests_mod.NOT_DONE, "auto"
@@ -1831,6 +3374,8 @@ class Services:
                     source=source,
                     reached=quests_mod.reached(q, act),
                     points=q.points,
+                    info=q.info,
+                    reward=q.stat or (value if value in q.options else " or ".join(q.options)),
                 )
             )
         return tuple(rows)
@@ -1843,20 +3388,26 @@ class Services:
             return False
         return True
 
-    def set_quest(self, key: str, value: str) -> None:
+    def set_quest(self, key: str, value: str, pair_gen: int | None = None) -> None:
         """Store the user's answer for one quest (value: done | not_done | an option text).
         Raises QuestError (a ValueError) with code unknown_quest, no_config_input or
-        bad_quest_value."""
+        bad_quest_value. `pair_gen` is the page's `Services.pair_gen`: PairError("stale_card")
+        and nothing written if the pair changed since."""
         quests_mod.validate(key, value)
         with self._lock:
-            cid = self._quest_character(create=True)
+            if pair_gen is not None and pair_gen != self._pair_gen:
+                raise PairError("stale_card", "Answer was for another pair")
+            cid = self._character_id()
+            if cid is None:
+                raise PairError("no_pair", "Choose a pair first.")
+            self._gear_gen += 1
             self._db.execute(
                 "INSERT INTO quest_choices (character_id, quest_key, value, source, updated_at) "
                 "VALUES (?, ?, ?, 'user', ?) ON CONFLICT(character_id, quest_key) DO UPDATE SET "
                 "value = excluded.value, source = 'user', updated_at = excluded.updated_at",
                 (cid, key, value, datetime.now(UTC).isoformat(timespec="seconds")),
             )
-        self._live = self._compute_live()
+            self._live = self._compute_live()
 
     # -- calibration (I6) ---------------------------------------------------------------
 
@@ -1870,8 +3421,16 @@ class Services:
         is stored for `last_calibration`. Raises ValueError for a bad reading and EngineError
         when the app has no numbers to compare (no build, or no engine)."""
         clean = calibrate_mod.clean_readings(readings)
+        with self._lock:
+            if refusal := self._record_refusal():
+                raise EngineError(str(refusal))
+            gen = self._pair_gen
         self.refresh_build_stats()  # takes the engine lock itself: never call under _lock
         with self._lock:
+            if gen != self._pair_gen:
+                raise EngineError("You switched characters. Try again.")
+            if refusal := self._record_refusal():
+                raise EngineError(str(refusal))
             stats = self._stats
             if stats is None:
                 raise EngineError(self._stats_error or "The app has no numbers to compare yet.")
@@ -1900,7 +3459,7 @@ class Services:
                 xml = self.current_build_xml() or ""
             except (ComposeError, PobCodeError, ValueError):
                 xml = ""
-            cid = self._character_id(create=True)
+            cid = self._character_id()
             self._db.execute(
                 "INSERT INTO calibrations (character_id, ts, level, readings, computed, "
                 "build_sha, result) VALUES (?, ?, ?, ?, ?, ?, ?)",
@@ -1919,7 +3478,7 @@ class Services:
     def last_calibration(self) -> CalibrationResult | None:
         """The newest stored result for this character, or None."""
         with self._lock:
-            cid = self._character_id(create=False)
+            cid = self._character_id()
             row = (
                 self._db.execute(
                     "SELECT result FROM calibrations WHERE character_id = ? "
@@ -1961,96 +3520,9 @@ class Services:
         ).fetchone()
         return row["xml"] if row else None
 
-    def _quest_character(self, create: bool = False) -> int | None:
-        """The character whose quests these are: my build's, else the logged one."""
-        if self._mine is not None:
-            row = self._db.execute(
-                "SELECT character_id FROM snapshots WHERE id = ?", (self._mine["id"],)
-            ).fetchone()
-            if row and row["character_id"] is not None:
-                return row["character_id"]
-        return self._character_id(create=create)
-
     def _pob_folder(self) -> Path | None:
         folder = self.get_setting("mybuild.folder")
         return pob2_builds_dir(Path(folder) if folder else self._pob_builds)
-
-    def _refresh_my_build(self, force: bool = False) -> str:
-        mode = self.get_setting("mybuild.mode")
-        chosen = self.get_setting("mybuild.file")
-        read = self._saves.poll(
-            self._pob_folder(),
-            FILE if mode == FILE else NEWEST,
-            Path(chosen) if chosen else None,
-            force,
-        )
-        if read is None:
-            return "none" if force else "unchanged"
-        mine = self._mine
-        if not force and mine is not None and mine["source"] == "code":
-            # A pasted code stays until a save newer than the paste appears.
-            taken = datetime.fromisoformat(mine["taken_at"]).timestamp()
-            if read.mtime_ns / 1e9 <= taken:
-                return "unchanged"
-        changed = self._store_mine(read.gear, "import", read.gear.origin, read.mtime_ns)
-        return "updated" if changed else "unchanged"
-
-    def _store_mine(
-        self, gear: GearXml, source: str, origin_path: str | None, mtime_ns: int | None
-    ) -> bool:
-        """Insert a snapshot unless it is the same XML as the current one. True if stored."""
-        if self._mine is not None and self._mine["sha256"] == gear.sha256:
-            return False
-        try:
-            build = read_pob_xml(gear.xml)
-        except PobCodeError as e:
-            log.warning("unreadable PoB build %s: %s", gear.origin, e)
-            return False
-        name = Path(origin_path).stem if origin_path else "Pasted code"
-        taken = datetime.now(UTC).isoformat(timespec="seconds")
-        c = self._db
-        c.execute("BEGIN IMMEDIATE")
-        try:
-            c.execute(
-                "INSERT INTO snapshots (source, taken_at, xml, role, origin_path, origin_mtime_ns, "
-                "sha256, build_name, level, tree_version) "
-                "VALUES (?, ?, ?, 'mine', ?, ?, ?, ?, ?, ?)",
-                (
-                    source,
-                    taken,
-                    gear.xml,
-                    origin_path,
-                    mtime_ns,
-                    gear.sha256,
-                    name,
-                    build.level,
-                    build.tree_version,
-                ),
-            )
-            # An import is newest by import time (taken_at = now, whatever the save's own mtime):
-            # the paste is newer than every captured item, so it wins the slots it supplies
-            # (plan §1.3, per slot); a slot it leaves empty and the jewels keep their capture.
-            cid = self._character_id(create=False)
-            if cid is not None and build.slots:
-                marks = ",".join("?" * len(build.slots))
-                c.execute(
-                    f"DELETE FROM captured_gear WHERE character_id = ? AND slot IN ({marks})",
-                    (cid, *build.slots),
-                )
-            c.execute("COMMIT")
-        except BaseException:
-            c.execute("ROLLBACK")
-            raise
-        self._load_mine()
-        return True
-
-    def _load_mine(self) -> None:
-        row = self._db.execute(
-            "SELECT id, sha256, source, taken_at, build_name, level FROM snapshots "
-            "WHERE role = 'mine' ORDER BY id DESC LIMIT 1"
-        ).fetchone()
-        self._mine = dict(row) if row else None
-        self._worn_cache = None
 
     @staticmethod
     def _gear_ref(mine: dict[str, Any]) -> SnapshotRef:
@@ -2062,11 +3534,13 @@ class Services:
         )
 
     def _set_captured(self, slot: str, item_text: str) -> None:
-        cid = self._character_id(create=True)
+        self._gear_gen += 1
+        cid = self._character_id()
         self._db.execute(
-            "INSERT INTO captured_gear (character_id, slot, raw, item_hash, ts) "
-            "VALUES (?, ?, ?, ?, ?) ON CONFLICT(character_id, slot) DO UPDATE SET "
-            "raw = excluded.raw, item_hash = excluded.item_hash, ts = excluded.ts",
+            "INSERT INTO captured_gear (character_id, slot, raw, item_hash, ts, seq) "
+            f"VALUES (?, ?, ?, ?, ?, {pairs.NEXT_SEQ}) "
+            "ON CONFLICT(character_id, slot) DO UPDATE SET raw = excluded.raw, "
+            "item_hash = excluded.item_hash, ts = excluded.ts, seq = excluded.seq, stale = 0",
             (
                 cid,
                 slot,
@@ -2126,7 +3600,8 @@ class Services:
         found = self._current_family_stage(self._live)
         if found is None:
             self._remember(text, item, None)
-            return CardResult(CardStatus.NO_GUIDE, **fields)
+            lines = (NO_STAGE,) if self._current_family() else ()
+            return CardResult(CardStatus.NO_GUIDE, lines=lines, **fields)
         verdict = self._judge(item, *found)
         self._remember(text, item, verdict)
         return CardResult(CardStatus.VERDICT, verdict, **fields)
@@ -2153,7 +3628,8 @@ class Services:
         unique: UniqueFacts | None = None
         build_ids = ITEM_SLOT_BUILD_IDS.get(item.slot or "")
         if item.rarity.upper() == "UNIQUE" and build_ids:
-            guide = guide_status(fam, stage, build_ids[0], item.name, level)
+            ref = guide_status(fam, stage, build_ids[0], item.name, level)
+            guide = _future_ref(ref, level)
             if (record := unique_facts(item.name)) is not None:
                 unique = to_facts(record, is_used_by(record, self._build_gem_texts(stage)))
         compared = None
@@ -2201,9 +3677,12 @@ class Services:
         )
         if verdict is None:
             return
+        self._stats_landed = True  # the next tick() reports the new card
         item_id = self._db.execute(
             "SELECT id FROM items_seen WHERE hash = ?", (digest,)
         ).fetchone()["id"]
+        # The pair behind the card: check_item drops the card if pair_gen moved, under this lock.
+        cid = self._character_id()
         row = (
             verdict.slot,
             verdict.method.value,
@@ -2212,21 +3691,88 @@ class Services:
             json.dumps(verdict.res_deltas),
             verdict.kind.value,
             verdict.reason,
+            cid,
+            verdict.to_json(),
         )
         if update:  # the checked card takes over this item's newest row (the fast card's)
             cur = self._db.execute(
                 "UPDATE evaluations SET slot = ?, method = ?, dps_pct = ?, ehp_pct = ?, "
-                "res_json = ?, verdict = ?, reason = ? WHERE id = "
-                "(SELECT MAX(id) FROM evaluations WHERE item_id = ?)",
-                (*row, item_id),
+                "res_json = ?, verdict = ?, reason = ?, character_id = ?, verdict_json = ? "
+                "WHERE id = (SELECT MAX(id) FROM evaluations "
+                "WHERE item_id = ? AND character_id IS ?)",
+                (*row, item_id, cid),
             )
             if cur.rowcount:
                 return
         self._db.execute(
             "INSERT INTO evaluations (item_id, slot, method, dps_pct, ehp_pct, res_json, "
-            "verdict, reason) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            "verdict, reason, character_id, verdict_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (item_id, *row),
         )
 
 
-__all__ = ["CardResult", "CardStatus", "Services"]
+__all__ = [
+    "BackupError",
+    "CardResult",
+    "CardStatus",
+    "DetectedCharacter",
+    "LevelHistory",
+    "LevelPoint",
+    "MainSkill",
+    "NO_STAGE",
+    "NextStep",
+    "PageData",
+    "Pair",
+    "PairError",
+    "PairSource",
+    "PairState",
+    "Services",
+    "SkillDps",
+    "SourceChoice",
+    "SourceInfo",
+    "WornMatch",
+]
+
+from poecoach.core.glance import Chip, Glance, ItemStats, glance  # noqa: E402,F401  (S5c item glance for the UI)
+from poecoach.core.glance import item_stats as _item_stats  # noqa: E402
+
+__all__ += [
+    "Chip",
+    "Glance",
+    "ItemStats",
+    "glance",
+    "item_glance",
+    "item_glance_text",
+    "item_stats",
+]
+
+
+@lru_cache(maxsize=256)
+def _glance_of(item_text: str) -> Glance | None:
+    item = _shown(item_text)
+    return glance(item) if item else None
+
+
+def _shown(item_text: str) -> ParsedItem | None:
+    """The item as the tip reads it: PoB's own text has no "--------" and needs rewriting first.
+    For display and the guide's mod list only: matching and verdicts read the text as it is."""
+    return _parsed(item_text if "--------" in item_text else normalise_pob_item(item_text))
+
+
+def item_glance_text(item_text: str) -> Glance | None:
+    """The S5c glance of an item's text (cached); None if it is empty or not a readable item."""
+    return _glance_of(item_text) if item_text else None
+
+
+def item_glance(view: SlotView) -> Glance | None:
+    """The glance of a slot's item; None without a readable item."""
+    return item_glance_text(view.item_text or "")
+
+
+def item_stats(view: SlotView, pob: Mapping | None = None) -> ItemStats | None:
+    """The numbers of a slot's item (`pob` from `Services.pob_item_values`); None without one."""
+    text = view.item_text or ""
+    item = _shown(text) if text else None
+    if item is None:
+        return None
+    return _item_stats(item, text, pob, view.slot if view.source == "pob" else None)

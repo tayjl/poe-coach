@@ -1,4 +1,5 @@
 import sqlite3
+from types import SimpleNamespace
 
 import pytest
 
@@ -22,7 +23,7 @@ def conn(tmp_path):
 
 def test_empty_db_migrates_to_latest(conn):
     assert db.current_version(conn) == 0
-    assert db.migrate(conn) == 6
+    assert db.migrate(conn) == 12
     assert [r[0] for r in conn.execute("SELECT version FROM schema_version ORDER BY 1")] == [
         1,
         2,
@@ -30,13 +31,19 @@ def test_empty_db_migrates_to_latest(conn):
         4,
         5,
         6,
+        7,
+        8,
+        9,
+        10,
+        11,
+        12,
     ]
 
 
 def test_migrate_is_idempotent(conn):
     db.migrate(conn)
-    assert db.migrate(conn) == 6
-    assert conn.execute("SELECT COUNT(*) FROM schema_version").fetchone()[0] == 6
+    assert db.migrate(conn) == 12
+    assert conn.execute("SELECT COUNT(*) FROM schema_version").fetchone()[0] == 12
 
 
 def test_pragmas(conn):
@@ -105,3 +112,50 @@ def test_default_db_path(monkeypatch, tmp_path):
 
 def test_open_sets_busy_timeout(conn):
     assert conn.execute("PRAGMA busy_timeout").fetchone()[0] == 5000
+
+
+def _flaky_wal(monkeypatch, failures, message="database is locked"):
+    """Make the WAL pragma raise `failures` times, on a fake clock. Returns the errors raised."""
+    raised = []
+    clock = [0.0]
+
+    class Flaky(sqlite3.Connection):
+        def execute(self, sql, *args):
+            if "journal_mode = WAL" in sql and len(raised) < failures:
+                raised.append(sqlite3.OperationalError(message))
+                raise raised[-1]
+            return super().execute(sql, *args)
+
+    connect = sqlite3.connect
+    monkeypatch.setattr(db.sqlite3, "connect", lambda *a, **kw: connect(*a, factory=Flaky, **kw))
+    fake_time = SimpleNamespace(
+        monotonic=lambda: clock[0],
+        sleep=lambda s: clock.__setitem__(0, clock[0] + s),
+    )
+    monkeypatch.setattr(db, "time", fake_time)
+    return raised
+
+
+def test_open_retries_the_wal_switch_while_locked(monkeypatch, tmp_path):
+    raised = _flaky_wal(monkeypatch, failures=3)
+    c = db.open(tmp_path / "coach.db")
+    try:
+        assert len(raised) == 3
+        assert c.execute("PRAGMA journal_mode").fetchone()[0] == "wal"
+    finally:
+        c.close()
+
+
+def test_open_gives_up_after_five_seconds_with_the_sqlite_error(monkeypatch, tmp_path):
+    raised = _flaky_wal(monkeypatch, failures=10_000)
+    with pytest.raises(sqlite3.OperationalError) as caught:
+        db.open(tmp_path / "coach.db")
+    assert caught.value is raised[-1]
+    assert 5.0 <= db.time.monotonic() < 5.5
+
+
+def test_open_does_not_retry_other_errors(monkeypatch, tmp_path):
+    raised = _flaky_wal(monkeypatch, failures=10_000, message="disk I/O error")
+    with pytest.raises(sqlite3.OperationalError, match="disk I/O error"):
+        db.open(tmp_path / "coach.db")
+    assert len(raised) == 1

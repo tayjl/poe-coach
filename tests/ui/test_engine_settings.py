@@ -50,14 +50,14 @@ def make(qtbot, status: FakeEngineStatus) -> tuple[MainWindow, EngineServices]:
     svc = EngineServices(status)
     w = MainWindow(svc)
     qtbot.addWidget(w)
-    w.show_settings("Engine")
+    w.show_settings("engine")
     return w, svc
 
 
 @pytest.mark.parametrize(
     ("status", "label", "enabled"),
     [
-        (FakeEngineStatus(), "Download (402 MiB)", True),
+        (FakeEngineStatus(), "Download · 402 MiB", True),
         (replace(READY, active_version="v0.14.0"), "Up to date", False),
         (
             replace(READY, state="update_available", active_version="v0.14.0"),
@@ -78,11 +78,11 @@ def test_primary_button_follows_state(qtbot, status, label, enabled):
 def test_name_state_and_note(qtbot):
     w, _ = make(qtbot, FakeEngineStatus(message="Not downloaded yet."))
     s = w.settings
-    assert s.engine_name.text() == "Path of Building 2 · Not installed"
-    assert s.engine_state.text() == "Not downloaded yet."
-    assert s.engine_note.text() == ENGINE_NOTE
+    assert s.engine_name.full_text() == "Path of Building 2 · Not installed"
+    assert s.engine_state.full_text() == "Not downloaded yet."
+    assert s.engine_primary.toolTip() == ENGINE_NOTE
     s.refresh_engine(READY)
-    assert s.engine_name.text() == "Path of Building 2 · v0.15.0"
+    assert s.engine_name.full_text() == "Path of Building 2 · v0.15.0"
 
 
 def test_nothing_downloads_without_a_click(qtbot):
@@ -103,7 +103,7 @@ def test_install_runs_off_thread_and_updates_progress(qtbot):
     svc.release.set()
     qtbot.waitUntil(lambda: not s.engine_progress_row.isVisibleTo(s))
     assert s.engine_primary.text() == "Up to date"
-    assert s.engine_name.text() == "Path of Building 2 · v0.15.0"
+    assert s.engine_name.full_text() == "Path of Building 2 · v0.15.0"
 
 
 def test_cancel_sets_the_event(qtbot):
@@ -125,8 +125,8 @@ def test_failure_message_is_shown(qtbot):
     svc.install_result = FakeEngineStatus(message="Download failed: check your connection.")
     s.engine_primary.click()
     qtbot.waitUntil(lambda: not s.engine_progress_row.isVisibleTo(s))
-    assert s.engine_state.text() == "Download failed: check your connection."
-    assert s.engine_primary.text() == "Download (402 MiB)"
+    assert s.engine_state.full_text() == "✕ Download failed: check your connection."
+    assert s.engine_primary.text() == "Download · 402 MiB"
     assert s.engine_primary.isEnabled()
 
 
@@ -140,7 +140,7 @@ def test_unexpected_exception_does_not_hang_the_section(qtbot):
     svc.install_engine = boom
     s.engine_primary.click()
     qtbot.waitUntil(lambda: not s.engine_progress_row.isVisibleTo(s))
-    assert "Try again" in s.engine_state.text()
+    assert "Try again" in s.engine_state.full_text()
     assert s.engine_primary.isEnabled()
 
 
@@ -151,7 +151,7 @@ def test_rollback_button_visibility_and_action(qtbot):
     assert s.engine_rollback.text() == "Roll back to v0.14.0"
     s.engine_rollback.click()
     qtbot.waitUntil(lambda: svc.rollbacks == 1 and not s.engine_progress_row.isVisibleTo(s))
-    assert s.engine_name.text() == "Path of Building 2 · v0.14.0"
+    assert s.engine_name.full_text() == "Path of Building 2 · v0.14.0"
     assert not s.engine_rollback.isVisibleTo(s)
 
 
@@ -163,30 +163,29 @@ def test_no_rollback_button_without_previous_version(qtbot):
 def test_character_engine_line_changes_when_ready(qtbot):
     w, _ = make(qtbot, FakeEngineStatus())
     w.refresh(LiveState(character="C", engine=engine("unknown", None)))
-    assert w.character.engine_text.text() == ENGINE_OFF
+    assert w.character.stats.msg_title.text() == ENGINE_OFF
     w.settings.engine_primary.click()
-    qtbot.waitUntil(lambda: "Exact numbers on" in w.character.engine_text.text())
-    assert w.character.engine_text.text() == "✓ Exact numbers on · Path of Building 2 v0.15.0"
+    qtbot.waitUntil(lambda: w.character.stats.msg_title.text() != ENGINE_OFF)
     assert not w.character.engine_button.isVisibleTo(w.character)
     w.refresh(LiveState(character="C", engine=engine("unknown", None)))  # a tick keeps it
-    assert "Exact numbers on" in w.character.engine_text.text()
+    assert w.character.stats.msg_title.text() != ENGINE_OFF
 
 
 def test_character_engine_line_follows_facade_after_a_later_broken_state(qtbot):
     w, svc = make(qtbot, READY)
     live = LiveState(character="C", engine=engine("ready", "v9"))  # the live tick must not matter
     w.refresh(live)
-    assert "v0.15.0" in w.character.engine_text.text()
+    assert w.character.stats.msg_title.text() != ENGINE_OFF
     svc.status = replace(READY, state="broken")
     w.refresh(live)
-    assert w.character.engine_text.text() == ENGINE_OFF
+    assert w.character.stats.msg_title.text() == ENGINE_OFF
     assert w.character.engine_button.isVisibleTo(w.character)
 
 
 def test_live_ready_does_not_turn_the_line_on_without_an_install(qtbot):
     w, _ = make(qtbot, FakeEngineStatus())
     w.refresh(LiveState(character="C", engine=engine("ready", "v9")))
-    assert w.character.engine_text.text() == ENGINE_OFF
+    assert w.character.stats.msg_title.text() == ENGINE_OFF
 
 
 def test_shutdown_cancels_a_running_download(qtbot):

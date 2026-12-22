@@ -32,7 +32,7 @@ def normalise_pob_item(text: str) -> str:
     counted = False
     for ln in lines[1 + n_names :]:
         low = ln.lower()
-        if low.startswith("implicits:") and ln.split(":", 1)[1].strip().isdigit():
+        if low.startswith("implicits:") and re.fullmatch(r"\s*[0-9]{1,3}\s*", ln.split(":", 1)[1]):
             n_implicit, counted = int(ln.split(":", 1)[1]), True
         elif not counted:
             if low.startswith("item level:"):

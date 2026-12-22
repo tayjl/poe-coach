@@ -1,0 +1,13 @@
+Item Class: Staves
+Rarity: Magic
+Sturdy Ashen Staff of the Mind
+--------
+Physical Damage: 10-21
+Critical Hit Chance: 7.00%
+Attacks per Second: 1.40
+--------
+Requires: Level 45, 77 Int
+--------
+Item Level: 58
+--------
++18 to maximum Mana

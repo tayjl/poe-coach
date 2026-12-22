@@ -2,7 +2,11 @@
 
 from __future__ import annotations
 
+import json
 import re
+from functools import cache
+from importlib import resources
+from typing import NamedTuple
 
 from poecoach.calc.heuristic import item_stat_keys
 from poecoach.ingest.buildfile import PriorityLine, Slot
@@ -40,7 +44,28 @@ def check_priorities(slot: Slot, item: ParsedItem) -> tuple[list[str], list[str]
     return hit, missing
 
 
+class Gem(NamedTuple):
+    name: str
+    type: str  # PoB's gemType; "Support" marks a support, the id text does not always
+    family: str | None
+
+
+@cache
+def gems() -> dict[str, list]:
+    text = resources.files("poecoach.data").joinpath("gems.json").read_text(encoding="utf-8")
+    return json.loads(text)
+
+
+def gem_info(gem_id: str) -> Gem | None:
+    """PoB's facts about a gem id, or None when data/gems.json does not know it."""
+    row = gems().get(gem_id.rsplit("/", 1)[-1])
+    return Gem(*row) if row else None
+
+
 def gem_name(gem_id: str) -> str:
-    """'Metadata/Items/Gems/SkillGemFakeBolt' -> 'Fake Bolt' (ids are all the guide carries)."""
+    """'Metadata/Items/Gems/SupportGemScattershot' -> 'Multishot I' (ids are all the guide
+    carries). An id newer than data/gems.json is split into words instead."""
+    if gem := gem_info(gem_id):
+        return gem.name
     tail = gem_id.rsplit("/", 1)[-1].removeprefix("SkillGem").removeprefix("SupportGem")
     return _CAMEL.sub(" ", tail) or gem_id

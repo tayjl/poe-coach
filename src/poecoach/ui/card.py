@@ -5,14 +5,15 @@ from __future__ import annotations
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Literal
 
-from PySide6.QtCore import QPoint, QRect, QSize, Qt, QTimer, Signal
-from PySide6.QtGui import QCursor, QFontMetrics, QGuiApplication, QKeyEvent
+from PySide6.QtCore import QPoint, QRect, QRectF, QSize, Qt, QTimer, Signal
+from PySide6.QtGui import QColor, QCursor, QFontMetrics, QGuiApplication, QKeyEvent, QPainter
 from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
     QLabel,
+    QLayout,
     QPushButton,
     QSizePolicy,
     QToolButton,
@@ -20,33 +21,62 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from poecoach.core.services import NO_STAGE
 from poecoach.platform.win32 import VK_ESCAPE
-from poecoach.ui.theme import BAR_COLOURS, QSS
+from poecoach.ui.ornament import dashed_path, paint_gouge, ring_path
+from poecoach.ui.theme import (
+    BAD,
+    BAR_COLOURS,
+    BLOCK,
+    BONE,
+    BONE_2,
+    CHAOS,
+    COLD,
+    EMBER,
+    ES,
+    FIRE,
+    GOOD,
+    IRON,
+    IRON_DIM,
+    LIFE,
+    LIGHTNING,
+    QSS,
+    WARN,
+    Role,
+    apply_font,
+)
+from poecoach.ui.widgets import MarkLabel
 
 CARD_WIDTH = 300
 SLOT_MAX_SHARE = 0.4  # of the bar; longer slot names are elided (full name in the tooltip)
-CARD_MAX_HEIGHT = 420  # room for a PoB-checked card's lines, chips, warnings and buttons
 ESC_HOTKEY_ID = 0x5043  # arbitrary, unique per app
 TIMEOUT_MS = 10_000
 SHORT_TIMEOUT_MS = 4_000
 MOUSE_AWAY_MS = 300
 KEEP_MARGIN = 48
-MAX_CHIPS = 3
+MAX_CHIPS = 2  # simplicity pass: a card shows at most two badges
+MAX_GAPS = 2
+MAX_LINES = 4  # the pinned details
+ELEMENT_COLOURS = {"fire": FIRE, "cold": COLD, "lightning": LIGHTNING, "chaos": CHAOS}
 BAR_SPACING = 8
 FOOTER_SPACING = 6
-CHIP_MAX_WIDTH = CARD_WIDTH - 2 - 24 - 2  # card border, body margins, 2px safety
+EDGE = 2  # the stone's iron edge, painted in paintEvent
+CHIP_MAX_WIDTH = CARD_WIDTH - 2 * EDGE - 24 - 2  # card edge, body margins, 2px safety
+DELTA_SPACING = 12  # between delta chips in a row
+DELTA_ROWS = 3  # the spec wants two; with the real fonts DPS, EHP, a gap and life need three
+DELTA_ROOM = CARD_WIDTH - 2 * EDGE - 24  # a delta row's width: card edge and body margins gone
 WORDS = {
-    "guide_pick": "★ GUIDE PICK",
-    "later": "⏳ KEEP FOR LATER",
-    "unknown": "? NO VERDICT",
-    "upgrade": "▲ UPGRADE",
-    "sidegrade": "◆ SIDEGRADE",
-    "fix_resists": "◆ FIX RESISTS",
-    "skip": "▼ SKIP",
+    "guide_pick": "★ Guide pick",
+    "later": "⏳ Keep for later",
+    "unknown": "? No verdict",
+    "upgrade": "▲ Upgrade",
+    "sidegrade": "◆ Sidegrade",
+    "fix_resists": "◆ Fix resists",
+    "skip": "▼ Skip",
 }
 WORN_WORD = "✓ You're wearing this"
 CHANGED_WORD = "? Changed worn item"
-CHECKING = "Checking with PoB…"
+CHECKING = "Checking…"
 SPOKEN = {
     "guide_pick": "Guide pick",
     "later": "Keep for later",
@@ -63,6 +93,7 @@ FALLBACK_REASONS = {
     "skip": "Not useful for your current stage.",
 }
 CANT_READ = "poe-coach couldn't read this item. It may be a new or non-English item."
+NO_GUIDE = "No guide"
 NO_GUIDE_INFO = (
     "No guide found, so this only checks resistances. "
     "Load a build in the game's Build Planner for guide-aware advice."
@@ -72,14 +103,30 @@ ROUGH_TIP = (
     "Path of Building once it's set up (Settings → Engine)."
 )
 
-# Non-verdict states: (bar word, body text)
+# Non-verdict states: (bar word, one line of body text)
 PLAIN_STATES = {
-    "parse_error": ("? CAN'T READ ITEM", CANT_READ),
-    "not_gear": ("? NO VERDICT", "Only gear gets a verdict for now."),
-    "loading": ("⋯ CHECKING", "Checking this item…"),
-    "too_slow": ("? CAN'T READ ITEM", "Checking took too long. Copy the item again."),
-    "no_item": ("? NO ITEM", "Copy an item in the game first (Ctrl+C)."),
+    "parse_error": ("? Can't read item", CANT_READ),
+    "not_gear": ("? No verdict", "Only gear gets a verdict for now."),
+    "loading": ("⋯ Checking", ""),  # the bar already says it
+    "too_slow": ("? Can't read item", "Checking took too long. Copy the item again."),
+    "no_item": ("? No item", "Copy an item in the game first (Ctrl+C)."),
+    "stale": ("? Not saved", "Card was for another pair"),
+    "outdated": ("? Not checked", "Your build changed. Copy the item again."),
+    "no_guide": ("? No verdict", "No guide"),
+    "no_stage": ("? No verdict", NO_STAGE),
 }
+# core's reasons for a Rough check that has no main skill number; shown bare and wrapped, as
+# behind "PoB check unavailable:" the one-line warning chip would cut them
+_MAIN_WHY = {
+    f"PoB check unavailable: {why}": why[0].upper() + why[1:]
+    for why in (
+        "pick your main skill",
+        "your main skill is gone, pick another",
+        "no damage skill found",
+        "PoB has no DPS number for your main skill",
+    )
+}
+EdgeState = Literal["normal", "waiting", "paused"]
 
 
 @dataclass(frozen=True)
@@ -93,7 +140,6 @@ class CardView:
     slot: str | None = None  # worn cards: the slot the copy matched
     candidates: tuple[str, ...] = ()  # slots for the "I'm wearing this" buttons
     checking: bool = False  # the PoB check is still running
-    gear: str | None = None  # footer: "gear 2h" or "no gear"
     conflict_slot: str | None = None  # worn cards: a changed copy of this slot's item; ask first
 
 
@@ -101,9 +147,110 @@ def _value(x: Any) -> str:
     return str(getattr(x, "value", x))
 
 
-def view_from_result(
-    result: Any, *, gear: str | None = None, checking: bool = False
-) -> CardView | None:
+def _sentence(text: str) -> str:
+    """Guide files shout their stage names; the card says them in sentence case."""
+    return text.capitalize() if text.isupper() else text
+
+
+def _signed(x: float) -> str:
+    n = round(x)
+    return f"{'+' if n > 0 else '−'}{abs(n)}"
+
+
+def _tinted(text: str, colour: str, role: Role) -> QLabel:
+    lab = QLabel(text)
+    apply_font(lab, role)
+    lab.setStyleSheet(f"QLabel {{ color: {colour}; background: transparent; }}")
+    return lab
+
+
+def chip_of(parts: list[tuple[str, str, Role]], name: str, tip: str = "") -> QWidget:
+    """A row of coloured parts, e.g. "▲ +6% EHP": the glyph says better or worse, the number
+    keeps its category colour (spec §2)."""
+    chip = QWidget()
+    chip.setObjectName("delta")
+    chip.setAccessibleName(name)
+    chip.setToolTip(tip)
+    lay = QHBoxLayout(chip)
+    lay.setContentsMargins(0, 0, 0, 0)
+    lay.setSpacing(4)
+    for text, colour, role in parts:
+        lab = _tinted(text, colour, role)
+        lab.setFixedHeight(22)
+        lab.ensurePolished()  # _set_deltas fits the chips by their real width
+        lay.addWidget(lab)
+    return chip
+
+
+def _signed_chip(
+    number: str, colour: str, word: str, up: bool, name: str, tip: str = ""
+) -> QWidget:
+    glyph = ("▲", GOOD) if up else ("▼", BAD)
+    return chip_of(
+        [(*glyph, Role.STATUS), (number, colour, Role.VALUE), (word, BONE_2, Role.STATUS)],
+        name,
+        tip,
+    )
+
+
+def delta_chips(v: Any) -> list[tuple[str, QWidget]]:
+    """The Verdict's own numbers as (kind, chip), most important first: DPS, EHP, the resist
+    gaps, life, then ES. kind is "num" or "gap". Zero or missing numbers are left out."""
+    out: list[tuple[str, QWidget]] = []
+    for attr, colour, word, name, tip, pct in (
+        ("dps_pct", BONE, "DPS", "DPS", "Damage per second", "%"),
+        ("ehp_pct", BONE, "EHP", "EHP", "Effective HP", "%"),
+        (None, "", "", "", "", ""),  # the gap chips go here
+        ("life", LIFE, "life", "Life", "", ""),
+        ("es", ES, "ES", "Energy shield", "", ""),
+    ):
+        if attr is None:
+            out += [("gap", chip) for chip in _gap_chips(v)]
+            continue
+        value = getattr(v, attr, None)
+        if value and round(value):
+            sign = f"{_signed(value)}{pct}"
+            out.append(("num", _signed_chip(sign, colour, word, value > 0, f"{name} {sign}", tip)))
+    return out
+
+
+def _gap_chips(v: Any) -> list[QWidget]:
+    """ "◆ 12 → 0 fire gap" for each element whose gap under its real cap changed, largest first.
+    The gap before comes from PoB (`res_gaps_before`). Without it the chip shows only the gap
+    after, for each element the swap moved: the card never guesses the cap."""
+    deltas = getattr(v, "res_deltas", None) or {}
+    gaps = getattr(v, "res_gaps", None) or {}
+    before_gaps = getattr(v, "res_gaps_before", None) or {}
+    moves: list[tuple[str, int | None, int, bool, float]] = []  # element, before, after, narrowed
+    for element, delta in deltas.items():
+        after_gap = round(gaps.get(element, 0))
+        if before_gaps:
+            before = round(before_gaps.get(element, 0))
+            if before != after_gap:
+                moves.append(
+                    (element, before, after_gap, after_gap < before, abs(before - after_gap))
+                )
+        elif round(delta):
+            moves.append((element, None, after_gap, delta > 0, abs(delta)))
+    moves.sort(key=lambda m: -m[4])
+    chips = []
+    for element, before, now, narrowed, _size in moves[:MAX_GAPS]:
+        colour = ELEMENT_COLOURS.get(element, BONE)
+        parts = [("◆", GOOD if narrowed else WARN, Role.STATUS)]
+        if before is not None:
+            parts += [(f"{before}", colour, Role.VALUE), ("→", BONE_2, Role.STATUS)]
+        parts += [(f"{now}", colour, Role.VALUE), (f"{element} gap", BONE_2, Role.STATUS)]
+        said = f"{before} to {now}" if before is not None else f"{now}"
+        chips.append(chip_of(parts, f"{element} resistance gap {said}"))
+    return chips
+
+
+# Lines a chip already says (verdict/explain.py numbers_line and resist_line), by chip kind.
+_CHIPPED = {"num": ("DPS ",), "gap": ("Closes your", "Narrows your", "Opens a")}
+UNCHANGED = "Resists unchanged"  # says nothing a chip could; never pinned
+
+
+def view_from_result(result: Any, *, checking: bool = False) -> CardView | None:
     """Map a CardResult to a view; None means 'not an item': show no card."""
     status = _value(result.status)
     verdict = result.verdict
@@ -128,7 +275,9 @@ def view_from_result(
         if _value(verdict.kind) == "unknown" and not lines:
             return CardView("parse_error", verdict)  # keeps a backend reason, if any
         no_guide = status == "no_guide" or getattr(verdict, "stage_label", None) is None
-        return CardView("verdict", verdict, no_guide, lines, None, candidates, checking, gear)
+        return CardView("verdict", verdict, no_guide, lines, None, candidates, checking)
+    if status == "no_guide":  # the backend's line says a guide is chosen
+        return CardView("no_stage" if getattr(result, "lines", ()) else "no_guide")
     return CardView("parse_error")
 
 
@@ -148,6 +297,31 @@ def elide_lines(fm: QFontMetrics, text: str, width: int, lines: int) -> str:
         else:
             hi = mid - 1
     return text[:lo].rstrip() + "…"
+
+
+def _clear(layout: QLayout) -> None:
+    """Empty a layout. Hidden at once: until it is deleted a widget would still be drawn."""
+    while layout.count():
+        if widget := layout.takeAt(0).widget():
+            widget.hide()
+            widget.deleteLater()
+
+
+def _settle(layout: QLayout) -> None:
+    """Bring the sizes under `layout` up to date before they are measured. On a visible card Qt
+    only on the next event pass shows an added widget (a hidden one takes no room) and drops a
+    nested widget's cached size hint."""
+    for i in range(layout.count()):
+        item = layout.itemAt(i)
+        if widget := item.widget():
+            if not widget.testAttribute(Qt.WidgetAttribute.WA_WState_ExplicitShowHide):
+                widget.show()
+            if inner := widget.layout():
+                _settle(inner)
+            widget.updateGeometry()
+        elif inner := item.layout():
+            _settle(inner)
+    layout.invalidate()
 
 
 def _zones(screen: QRect) -> list[QRect]:
@@ -202,6 +376,7 @@ class VerdictCard(QWidget):
 
     visibility_changed = Signal(bool)
     pinned_changed = Signal(bool)
+    reshaped = Signal()  # Pin or an update moved it or its save buttons, or changed what they save
     equip_requested = Signal(str)  # a PoB slot: "I'm wearing this" was clicked
     replace_requested = Signal(str)  # a PoB slot: "Replace" on a changed worn item was clicked
 
@@ -220,13 +395,18 @@ class VerdictCard(QWidget):
         self._clock = clock
         self._active = False
         self._pinned = False
+        self._has_lines = False
         self._esc_registered = False
         self._anchor = QPoint()
         self._deadline = 0.0
         self._outside_since: float | None = None
+        self._mouse_seen = False  # mouse-away counts only once the mouse has been at the card
+        self.closed_itself = False  # mouse away or time-out, not the player
         self._timeout = TIMEOUT_MS
         self.view: CardView | None = None
         self._stage_full = ""
+        self._skill = ""  # the main skill a PoB-checked foot names
+        self._edge: EdgeState = "normal"
 
         self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
@@ -254,7 +434,7 @@ class VerdictCard(QWidget):
         card.setObjectName("card")
         outer.addWidget(card)
         root = QVBoxLayout(card)
-        root.setContentsMargins(1, 1, 1, 1)
+        root.setContentsMargins(EDGE, EDGE, EDGE, EDGE)
         root.setSpacing(0)
 
         self.bar = QFrame(card)
@@ -263,11 +443,13 @@ class VerdictCard(QWidget):
         bar_l = QHBoxLayout(self.bar)
         bar_l.setContentsMargins(12, 0, 12, 0)
         bar_l.setSpacing(BAR_SPACING)
-        self.verdict_label = QLabel(self.bar)
+        self.verdict_label = MarkLabel(self.bar)
         self.verdict_label.setObjectName("verdict")
+        apply_font(self.verdict_label, Role.HEADING)  # small caps over sentence case
         self.verdict_label.setSizePolicy(QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Preferred)
         self.slot_label = QLabel(self.bar)
         self.slot_label.setObjectName("slot")
+        apply_font(self.slot_label, Role.SMALL)
         bar_l.addWidget(self.verdict_label)
         bar_l.addStretch(1)
         bar_l.addWidget(self.slot_label)
@@ -278,30 +460,34 @@ class VerdictCard(QWidget):
         body_l = QVBoxLayout(body)
         body_l.setContentsMargins(12, 10, 12, 6)
         body_l.setSpacing(6)
-        # Reserved for 2.4 (PoB headline) and 3.2 (worth); hidden while there is no data.
-        self.headline = QLabel(body)
-        self.headline.setObjectName("headline")
-        self.headline.setWordWrap(True)
         self.reason_label = QLabel(body)
         self.reason_label.setObjectName("reason")
-        self.reason_label.setWordWrap(True)
+        apply_font(self.reason_label, Role.BODY)
         self.lines_label = QLabel(body)
-        self.lines_label.setProperty("role", "lg")
+        apply_font(self.lines_label, Role.STATUS)
+        self.lines_label.setProperty("tone", "text2")
         self.lines_label.setWordWrap(True)
         self.warnings_label = QLabel(body)
-        self.warnings_label.setProperty("role", "help")
+        apply_font(self.warnings_label, Role.STATUS)
+        self.warnings_label.setProperty("tone", "warn")
         self.warnings_label.setWordWrap(True)
         self.actions_box = QVBoxLayout()
         self.actions_box.setSpacing(4)
-        self.info_label = QLabel(NO_GUIDE_INFO, body)
-        self.info_label.setObjectName("info")
-        self.info_label.setWordWrap(True)
+        self.deltas_box = QVBoxLayout()  # up to three rows of delta chips
+        self.deltas_box.setSpacing(2)
+        self._delta_rows = []
+        for _ in range(DELTA_ROWS):
+            row = QHBoxLayout()
+            row.setSpacing(DELTA_SPACING)
+            self.deltas_box.addLayout(row)
+            self._delta_rows.append(row)
         self.chips_box = QVBoxLayout()
         self.chips_box.setSpacing(4)
         self.worth = QWidget(body)
         self.worth.setObjectName("worth")
-        for w in (self.headline, self.lines_label, self.reason_label, self.info_label):
-            body_l.addWidget(w)
+        body_l.addLayout(self.deltas_box)
+        body_l.addWidget(self.reason_label)
+        body_l.addWidget(self.lines_label)
         body_l.addLayout(self.chips_box)
         body_l.addWidget(self.warnings_label)
         body_l.addLayout(self.actions_box)
@@ -316,20 +502,25 @@ class VerdictCard(QWidget):
         foot_l.setSpacing(FOOTER_SPACING)
         self.method_label = QLabel(self.footer)
         self.method_label.setObjectName("method")
+        apply_font(self.method_label, Role.SMALL)
         self.stage_label = QLabel(self.footer)
         self.stage_label.setObjectName("stage")
+        apply_font(self.stage_label, Role.SMALL)
         self.pin_button = QToolButton(self.footer)
         self.pin_button.setObjectName("pin")
+        apply_font(self.pin_button, Role.SMALL)
         self.pin_button.setCheckable(True)
-        self.pin_button.setText("Pin")
+        self._set_pin_text("Pin")
         self.pin_button.setAccessibleName("Keep card open")
         self.pin_button.setFixedHeight(24)
         self.pin_button.toggled.connect(self._on_pin)
         self.close_button = QToolButton(self.footer)
         self.close_button.setObjectName("close")
-        self.close_button.setText("✕")
+        apply_font(self.close_button, Role.SMALL)
+        self.close_button.setText("×")  # the app font has no ✕
         self.close_button.setAccessibleName("Close card")
         self.close_button.setFixedHeight(24)
+        self.close_button.setFixedWidth(28)  # the style's hint is ~50 px, which starves the stage
         self.close_button.clicked.connect(self.close_card)
         foot_l.addWidget(self.method_label)
         foot_l.addWidget(self.stage_label)
@@ -339,19 +530,62 @@ class VerdictCard(QWidget):
         root.addWidget(self.footer)
         QWidget.setTabOrder(self.pin_button, self.close_button)
 
+    # -- painting -----------------------------------------------------------------------------
+
+    def set_edge(self, state: EdgeState) -> None:
+        """normal, paused: solid IRON edge. waiting (a capture awaits a copy): dashed EMBER."""
+        if state != self._edge:
+            self._edge = state
+            self.update()
+
+    def paintEvent(self, event: Any) -> None:
+        # One BLOCK stone, square, no grain. Filled paths, so 2 px stays crisp.
+        p = QPainter(self)
+        p.fillRect(self.rect(), QColor(BLOCK))
+        r = QRectF(self.rect())
+        waiting = self._edge == "waiting"
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(QColor(EMBER if waiting else IRON))
+        p.drawPath(dashed_path(r, EDGE) if waiting else ring_path(r, 0, 0, EDGE))
+        # The rule above the footer, in the body's bottom margin.
+        top = self.footer.mapTo(self, QPoint(0, 0)).y()
+        paint_gouge(p, QRectF(EDGE + 12, top - 5, CARD_WIDTH - 2 * EDGE - 24, 4), IRON_DIM)
+        p.end()
+
     # -- content ------------------------------------------------------------------------------
 
-    def _set_chips(self, texts: list[str], glyph: str = "⚠ ") -> None:
-        while self.chips_box.count():
-            item = self.chips_box.takeAt(0)
-            if item.widget():
-                item.widget().deleteLater()
-        for text in texts[:MAX_CHIPS]:
+    def _set_deltas(self, v: Any) -> set[str]:
+        """Fill the delta rows, each chip in the first row it fits. A chip that fits neither
+        is left out (a card has room for three rows). Returns the kinds shown."""
+        for row in self._delta_rows:
+            _clear(row)
+        shown: set[str] = set()
+        used = [0] * DELTA_ROWS
+        for kind, chip in delta_chips(v) if v is not None else []:
+            need = chip.sizeHint().width()
+            for i, row in enumerate(self._delta_rows):
+                width = used[i] + (DELTA_SPACING if used[i] else 0) + need
+                if width <= DELTA_ROOM:
+                    used[i] = width
+                    row.addWidget(chip)
+                    shown.add(kind)
+                    break
+            else:
+                chip.deleteLater()
+        for row in self._delta_rows:
+            row.addStretch(1)
+        return shown
+
+    def _set_chips(self, texts: list[str], warnings: list[str]) -> None:
+        """The badges are capped; the warnings never are."""
+        _clear(self.chips_box)
+        for text in [*texts[:MAX_CHIPS], *(f"⚠ {w}" for w in warnings)]:
             chip = QLabel(self)
-            chip.setProperty("role", "chip")
+            chip.setObjectName("chip")  # apply_font owns the "role" property
+            apply_font(chip, Role.STATUS)  # before ensurePolished: the elide width needs the font
             chip.ensurePolished()
             fm = QFontMetrics(chip.font())
-            full = f"{glyph}{text}"
+            full = text
             width = CARD_WIDTH - 24 - 24
             chip.setText(fm.elidedText(full, Qt.TextElideMode.ElideRight, width))
             # Padding, border and fallback-font glyphs make the real hint wider than the metrics.
@@ -369,10 +603,7 @@ class VerdictCard(QWidget):
         ]
 
     def _set_actions(self, slots: tuple[str, ...], replace_slot: str | None = None) -> None:
-        while self.actions_box.count():
-            item = self.actions_box.takeAt(0)
-            if item.widget():
-                item.widget().deleteLater()
+        _clear(self.actions_box)
         if replace_slot:
             button = QPushButton("Replace")
             button.setObjectName("replace")
@@ -385,6 +616,8 @@ class VerdictCard(QWidget):
             button.setToolTip(f"Tell poe-coach this item is in your {slot}")
             button.clicked.connect(lambda _=False, s=slot: self.equip_requested.emit(s))
             self.actions_box.addWidget(button)
+        for button in self.equip_buttons():
+            apply_font(button, Role.BUTTON)
 
     def replace_button(self) -> QPushButton | None:
         return next((b for b in self.equip_buttons() if b.objectName() == "replace"), None)
@@ -397,59 +630,80 @@ class VerdictCard(QWidget):
         ]
 
     def _set_reason(self, text: str) -> None:
-        self.reason_label.ensurePolished()  # QSS sets the font size; measure with it
+        self.reason_label.ensurePolished()  # apply_font set the font at build time; measure with it
         fm = QFontMetrics(self.reason_label.font())
-        shown = elide_lines(fm, text, CARD_WIDTH - 24 - 2, 2)
+        shown = elide_lines(fm, text, CARD_WIDTH - 24 - 2 * EDGE, 1)
         self.reason_label.setText(shown)
         self.reason_label.setToolTip(text if shown != text else "")
 
+    def _set_pin_text(self, text: str) -> None:
+        # The style's hint for a tool button is far wider than its text; fit it so the stage reads.
+        self.pin_button.setText(text)
+        self.pin_button.setFixedWidth(self.pin_button.fontMetrics().horizontalAdvance(text) + 16)
+
     def _set_stage(self, full: str) -> None:
-        """Elide the footer stage text to the room left beside the method tag and buttons."""
+        """Elide the footer stage text to the room left beside the method tag and buttons; a
+        skill name in the tag comes first: it loses "PoB · " and the stage shrinks to a third
+        before the name is cut."""
         self._stage_full = full
         for w in (self.method_label, self.stage_label, self.pin_button, self.close_button):
             w.ensurePolished()
         room = (
             CARD_WIDTH
-            - 2
+            - 2 * EDGE
             - 12
             - 4
             - 4 * FOOTER_SPACING
-            - self.method_label.sizeHint().width()
-            - self.pin_button.sizeHint().width()
-            - self.close_button.sizeHint().width()
+            # their fixed widths: the stylesheet's min-width: 0 resets minimumWidth()
+            - self.pin_button.maximumWidth()
+            - self.close_button.maximumWidth()
         )
+        if self._skill:
+            fm = self.method_label.fontMetrics()
+            text = f"PoB · {self._skill}"
+            self.method_label.setText(text)
+            # the tag's padding and border, which the elided text has to leave room for
+            chrome = self.method_label.sizeHint().width() - fm.horizontalAdvance(text)
+            stage = self.stage_label.fontMetrics().horizontalAdvance(full) + 2
+            if fm.horizontalAdvance(text) > max(room - stage, room // 2) - chrome:
+                text = self._skill
+            width = room - min(stage, room // 3) - chrome
+            self.method_label.setText(fm.elidedText(text, Qt.TextElideMode.ElideRight, width))
+        room -= self.method_label.sizeHint().width()
         shown = self.stage_label.fontMetrics().elidedText(
             full, Qt.TextElideMode.ElideRight, max(0, room)
         )
         self.stage_label.setText(shown)
         self.stage_label.setToolTip(full if shown != full else "")
 
-    def set_view(self, view: CardView) -> None:
+    def set_view(self, view: CardView, area: QRect | None = None) -> None:
+        """`area`: the screen the card is about to move to, if not the one it is on."""
         self.view = view
         v = view.verdict
         spoken: list[str]
         chips: list[str] = []
+        self._skill = ""
+        wrap = bool(view.lines)  # warnings in the wrapping label, not one-line chips
         if view.state == "verdict":
             kind = _value(v.kind)
             word, tone = WORDS[kind], kind if kind in BAR_COLOURS else "neutral"
             reason = v.reason or FALLBACK_REASONS.get(kind, "")
             slot = v.slot
-            warnings = list(v.warnings)
+            warnings = [_MAIN_WHY.get(w, w) for w in v.warnings]
+            wrap = wrap or any(w in _MAIN_WHY for w in v.warnings)
             chips = list(v.chips)
             stage = v.stage_label if not view.no_guide else None
             checked = _value(v.method) == "pob"
             if view.checking:
                 method = CHECKING
             else:
-                method = "PoB-checked" if checked else "Rough"
+                method = "PoB" if checked else "Rough"
             self.method_label.setText(method)
             self.method_label.setToolTip(ROUGH_TIP if method == "Rough" else "")
-            footer = [f"· {stage or 'No guide'}"]
-            if view.gear:
-                footer.append(view.gear)
-            if kind == "guide_pick":
-                footer.append("Guide pick")
-            self.stage_label.setText(" · ".join(footer))
+            if method == "PoB" and v.main_skill:
+                self._skill = v.main_skill
+                self.method_label.setToolTip(f"Checked with Path of Building for {self._skill}")
+            self.stage_label.setText(_sentence(stage or NO_GUIDE))
             spoken = [SPOKEN[kind]]
         elif view.state == "worn":
             word = CHANGED_WORD if view.conflict_slot else WORN_WORD
@@ -467,14 +721,14 @@ class VerdictCard(QWidget):
             spoken = [word.lstrip("?⋯ ").capitalize()]
         has_footer_meta = view.state == "verdict"
         self.verdict_label.setText(word)
-        self.verdict_label.ensurePolished()  # QSS sets the bold 16px font; measure with it
+        self.verdict_label.ensurePolished()  # font set by apply_font; polish, then measure
         self.verdict_label.setMinimumWidth(self.verdict_label.sizeHint().width())
         self.bar.setProperty("tone", tone)
         self.bar.style().unpolish(self.bar)
         self.bar.style().polish(self.bar)
         self.slot_label.ensurePolished()
         # The verdict word never shrinks; the slot name gets what is left of the bar.
-        slot_room = CARD_WIDTH - 2 - 24 - BAR_SPACING - self.verdict_label.minimumWidth()
+        slot_room = CARD_WIDTH - 2 * EDGE - 24 - BAR_SPACING - self.verdict_label.minimumWidth()
         self.slot_label.setText(
             self.slot_label.fontMetrics().elidedText(
                 slot or "",
@@ -486,29 +740,35 @@ class VerdictCard(QWidget):
         self.slot_label.setVisible(bool(slot))
         self._set_stage(self.stage_label.text() if has_footer_meta else "")
         # Cards from the verdict engine carry their own lines; older ones fall back to the reason.
+        # Numbers ride in the delta chips; the reason is for cards without any; the engine's lines
+        # are the pinned details.
         use_lines = bool(view.lines)
-        self.lines_label.setText("\n".join(view.lines))
-        self.lines_label.setVisible(use_lines)
-        self.reason_label.setVisible(not use_lines)
+        shown_kinds = self._set_deltas(v if view.state == "verdict" else None)
+        has_deltas = bool(shown_kinds)
+        # A line is dropped only when the chip that says the same thing is on the card.
+        said = tuple(p for kind in shown_kinds for p in _CHIPPED[kind])
+        shown_lines = [
+            line
+            for line in view.lines
+            if not (said and line.startswith(said))
+            and line != UNCHANGED
+            and not (
+                line.startswith("Needs level")
+                and any(c.startswith("Needs level") for c in chips[:MAX_CHIPS])
+            )
+        ][:MAX_LINES]
+        self.lines_label.setText("\n".join(shown_lines))
+        self._has_lines = bool(shown_lines)
+        self.reason_label.setVisible(not has_deltas and bool(reason))
         self._set_reason(reason)
-        self.info_label.setVisible(view.state == "verdict" and view.no_guide)
-        if use_lines:
-            self._set_chips(chips, "")
-            self.warnings_label.setText("\n".join(f"⚠ {w}" for w in warnings))
-        else:
-            self._set_chips(chips + [f"⚠ {w}" for w in warnings], "")
-            self.warnings_label.setText("")
-        self.warnings_label.setVisible(use_lines and bool(warnings))
+        if view.state == "verdict" and view.no_guide:
+            self.stage_label.setToolTip(NO_GUIDE_INFO)
+        self._set_chips(chips, [] if wrap else warnings)  # otherwise the label holds them
+        self.warnings_label.setText("\n".join(f"⚠ {w}" for w in warnings) if wrap else "")
+        self.warnings_label.setVisible(wrap and bool(warnings))
         self._set_actions(
             view.candidates if view.state in ("verdict", "worn") else (), view.conflict_slot
         )
-        dps = getattr(v, "dps_pct", None) if v is not None else None
-        ehp = getattr(v, "ehp_pct", None) if v is not None else None
-        self.headline.setVisible(dps is not None or ehp is not None)
-        if self.headline.isVisibleTo(self):
-            parts = [f"{dps:+.0f}% DPS"] if dps is not None else []
-            parts += [f"EHP {ehp:+.0f}%"] if ehp is not None else []
-            self.headline.setText(" · ".join(parts))
         self.worth.setVisible(False)
         self.method_label.setVisible(has_footer_meta)
         self.stage_label.setVisible(has_footer_meta)
@@ -519,21 +779,31 @@ class VerdictCard(QWidget):
             spoken.append(slot)
         spoken += list(view.lines) if use_lines else [reason]
         spoken += chips[:MAX_CHIPS]
-        spoken += [f"Warning: {w}" for w in (warnings if use_lines else warnings[:MAX_CHIPS])]
+        spoken += [f"Warning: {w}" for w in warnings]
         if has_footer_meta:
             stage_text = stage if view.state == "verdict" and stage else "no guide"
             check = {"Rough": "Rough check", CHECKING: "Checking with PoB"}.get(
                 self.method_label.text(), "PoB-checked"
             )
+            if self._skill:
+                check = f"{check} for {self._skill}"
             spoken.append(f"{check}, {stage_text}")
         self.setAccessibleDescription(". ".join(s.rstrip(".") for s in spoken if s) + ".")
 
+        self._fit(area)
+
+    def _fit(self, area: QRect | None = None) -> None:
+        """Details (the lines) show only while pinned; then size the card to its content."""
+        self.lines_label.setVisible(self._pinned and self._has_lines)
         layout = self.layout()
+        _settle(layout)
         layout.activate()
         height = layout.totalHeightForWidth(CARD_WIDTH)
         if height <= 0:
             height = layout.sizeHint().height()
-        self.setFixedHeight(min(CARD_MAX_HEIGHT, height))
+        # only the screen limits it: any lower cap squashes a full card's warnings
+        area = area or self.screen().availableGeometry()
+        self.setFixedHeight(min(area.height(), height))
 
     # -- showing ------------------------------------------------------------------------------
 
@@ -550,17 +820,21 @@ class VerdictCard(QWidget):
     ) -> None:
         """Show or update the card. `anchor` is the cursor position at copy time."""
         was_visible = self.isVisible()
+        stays = self._pinned and was_visible  # pinned: its own place, on its own screen
+        before = self._click_targets() if was_visible else None
+        old_anchor = self._anchor
         if active != self._active or not (self.windowFlags() & Qt.WindowType.Tool):
             self._active = active
             flags = self._flags if active else self._flags | Qt.WindowType.WindowDoesNotAcceptFocus
             self.setWindowFlags(flags)  # hides the window; shown again below
             was_visible = False
-        self.set_view(view)
         if anchor is None:
             anchor = self._cursor_pos()
-        screen = QGuiApplication.screenAt(anchor) or QGuiApplication.primaryScreen()
+        own = QGuiApplication.screenAt(self.geometry().center()) if stays else None
+        screen = own or QGuiApplication.screenAt(anchor) or QGuiApplication.primaryScreen()
         area = screen.availableGeometry()
-        if self._pinned and was_visible:
+        self.set_view(view, area)
+        if stays:
             pos = clamp_to_screen(self.pos(), self.size(), area)
         else:
             self._anchor = anchor
@@ -569,14 +843,39 @@ class VerdictCard(QWidget):
         self._deadline = self._clock() + self._timeout
         self._outside_since = None
         self.show()
+        carried = was_visible and old_anchor == self._anchor and self._mouse_seen
+        self._mouse_seen = carried or self._keep_area().contains(self._cursor_pos())
         if active:
             self.raise_()
             self.activateWindow()
             self.setFocus()
         self._sync()
+        if before is not None and self._click_targets() != before:
+            self.reshaped.emit()
+
+    def _click_targets(self) -> tuple[QRect, list[tuple[str, QRect]]]:
+        """Where the card and its save buttons are on screen, and what each one saves."""
+        # Qt lays a child widget's own layout out only on the next event pass
+        for widget in (self.bar.parentWidget(), self.worth.parentWidget()):
+            widget.layout().activate()
+        return self.geometry(), [
+            (b.toolTip(), QRect(b.mapToGlobal(QPoint()), b.size())) for b in self.equip_buttons()
+        ]
 
     def close_card(self) -> None:
+        self.closed_itself = False
         self.hide()
+
+    def _close_by_itself(self) -> None:
+        self.close_card()
+        self.closed_itself = True
+
+    def _keep_area(self) -> QRect:
+        return (
+            QRect(self._anchor, self._anchor)
+            .united(self.frameGeometry())
+            .adjusted(-KEEP_MARGIN, -KEEP_MARGIN, KEEP_MARGIN, KEEP_MARGIN)
+        )
 
     def showEvent(self, event: Any) -> None:
         super().showEvent(event)
@@ -591,12 +890,19 @@ class VerdictCard(QWidget):
     # -- dismissal ----------------------------------------------------------------------------
 
     def _on_pin(self, checked: bool) -> None:
+        before = self.geometry()
         self._pinned = checked
-        self.pin_button.setText("Pinned" if checked else "Pin")
+        self._set_pin_text("Pinned" if checked else "Pin")
         self._set_stage(self._stage_full)  # the button's width changed
         if not checked:
             self._deadline = self._clock() + self._timeout
             self._outside_since = None
+        self._fit()
+        # the details grow it downwards; Pinned and × must not leave the screen
+        area = self.screen().availableGeometry()
+        self.move(clamp_to_screen(self.pos(), self.size(), area))
+        if self.geometry() != before:
+            self.reshaped.emit()
         self._sync()
         self.pinned_changed.emit(checked)
 
@@ -628,20 +934,16 @@ class VerdictCard(QWidget):
         pos = self._cursor_pos()
         if self.frameGeometry().contains(pos):
             self._deadline = now + self._timeout
-        keep = (
-            QRect(self._anchor, self._anchor)
-            .united(self.frameGeometry())
-            .adjusted(-KEEP_MARGIN, -KEEP_MARGIN, KEEP_MARGIN, KEEP_MARGIN)
-        )
-        if keep.contains(pos):
+        if self._keep_area().contains(pos):
+            self._mouse_seen = True
             self._outside_since = None
-        elif self._outside_since is None:
+        elif self._mouse_seen and self._outside_since is None:
             self._outside_since = now
-        elif now - self._outside_since >= MOUSE_AWAY_MS:
-            self.close_card()
+        elif self._mouse_seen and now - self._outside_since >= MOUSE_AWAY_MS:
+            self._close_by_itself()
             return
         if now >= self._deadline:
-            self.close_card()
+            self._close_by_itself()
 
     def keyPressEvent(self, event: QKeyEvent) -> None:
         if event.key() == Qt.Key.Key_Escape:

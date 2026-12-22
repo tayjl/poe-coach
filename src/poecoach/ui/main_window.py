@@ -1,60 +1,67 @@
-"""Main window: Character shell, placeholder tabs and Settings (Phase 1 UI spec §3)."""
+"""Main window: the page tabs, Settings behind the cog, and the page-data refresh."""
 
 from __future__ import annotations
 
 import logging
+import sqlite3
 import threading
 from collections.abc import Callable
 from typing import Any
 
-from PySide6.QtCore import QByteArray, QObject, QRunnable, Qt, QThreadPool, Signal
-from PySide6.QtGui import QCloseEvent, QHideEvent, QKeySequence
+from PySide6.QtCore import QByteArray, QEvent, QObject, QRunnable, Qt, QThreadPool, Signal
+from PySide6.QtGui import QCloseEvent, QHideEvent, QKeySequence, QResizeEvent, QShortcut
 from PySide6.QtWidgets import (
     QCheckBox,
-    QGroupBox,
+    QFrame,
     QHBoxLayout,
     QKeySequenceEdit,
-    QLabel,
     QLineEdit,
-    QListWidget,
     QMainWindow,
     QMessageBox,
     QProgressBar,
-    QPushButton,
-    QRadioButton,
-    QStackedWidget,
+    QScrollArea,
     QTabWidget,
     QVBoxLayout,
     QWidget,
 )
 
+from poecoach.ui import loot, progress, skills, tree
 from poecoach.ui.character import CharacterView
-from poecoach.ui.my_build import MyBuildPage
-from poecoach.ui.ornament import OrnamentTabBar
-from poecoach.ui.theme import QSS
+from poecoach.ui.pairs_page import PairsPage, ctl_button
+from poecoach.ui.strip import TitleStrip
+from poecoach.ui.theme import QSS, Role
+from poecoach.ui.widgets import Job, JobSignals, Radio, set_props, v4_label
 
-HOTKEY_ROW_HEIGHT = 28
+HOTKEY_ROW_HEIGHT = 32
 
-LATER = "These settings come in a later version."
-PLACEHOLDERS = {
-    "Tree": "Your passive tree will show here in a later version.",
-    "Guide": "Your guide's next steps will show here in a later version.",
-    "Items": "Items you copy will show here in a later version.",
-}
+# After Character, in tab order. A module's READY says whether it gets a tab.
+PAGES = (
+    ("Skills", skills, skills.SkillsPage),
+    ("Tree", tree, tree.TreePage),
+    ("Progress", progress, progress.ProgressPage),
+    ("Loot", loot, loot.LootPage),
+)
 DEFAULT_SIZE = (1180, 760)
 MIN_SIZE = (960, 640)
-NO_KEY = "Record a hotkey. Until then the card shows when you copy an item."
+COMPACT_BELOW = (1100, 700)  # narrower or shorter than this
+NATIVE_HELP = (
+    "Turn this on if the window won't drag, snap or resize as it should. "
+    "poe-coach then uses the normal Windows frame."
+)
+NO_KEY = "No hotkey yet. The card shows on copy."
 ENGINE_NOTE = (
     "MIT licence. Downloaded from the official PoB2 GitHub release and checked before use. "
     "Updates only when you click."
 )
+NOT_INSTALLED = "No PoB numbers until installed"
 ENGINE_FAILED = "The engine step stopped unexpectedly. Try again."
 LEGACY_STATE = {
-    "installed": "Installed.",
-    "not_installed": "Not installed.",
-    "unavailable": "Needs the engine first.",
+    "installed": "✓ Installed",
+    "not_installed": "Not installed",
+    "unavailable": "Needs the engine",
 }
-LEGACY_FAILED = "Couldn't change the legacy tree. Check your connection and try again."
+LEGACY_FAILED = "Couldn't change it. Try again."  # the row has about 300 px at 960
+LEGACY_FAILED_TIP = "Couldn't change the legacy tree. Check your connection and try again."
 LEGACY_WARNING = (
     "This adds the passive tree from before Path of Exile 2 1.0 (0.5), so builds saved on it "
     "can still be checked. These builds are outdated for 1.0: nodes, ascendancies and numbers "
@@ -62,9 +69,7 @@ LEGACY_WARNING = (
 )
 MIB = 1024 * 1024
 log = logging.getLogger(__name__)
-NEEDS_MODIFIER = (
-    "Add Ctrl, Alt or Shift so the key doesn't clash with the game. F-keys work on their own."
-)
+NEEDS_MODIFIER = "Add Ctrl, Alt or Shift. F-keys work alone."
 
 _QT_F1, _QT_F24 = Qt.Key.Key_F1.value, Qt.Key.Key_F24.value
 
@@ -89,12 +94,27 @@ def check_hotkey(seq: QKeySequence) -> str | None:
     return None
 
 
-def _label(text: str, role: str | None = None, wrap: bool = False) -> QLabel:
-    lab = QLabel(text)
-    if role:
-        lab.setProperty("role", role)
-    lab.setWordWrap(wrap)
-    return lab
+def _stone(heading: str) -> tuple[QFrame, QVBoxLayout]:
+    stone = QFrame()
+    stone.setObjectName("panel")
+    lay = QVBoxLayout(stone)
+    lay.setContentsMargins(14, 12, 14, 12)
+    lay.setSpacing(0)
+    lay.addWidget(v4_label(heading, Role.HEADING, height=22))
+    lay.addSpacing(8)
+    return stone, lay
+
+
+def _scroll_page(page: QWidget) -> QScrollArea:
+    """A page scrolls when it is taller than the window; its rows are never squeezed."""
+    area = QScrollArea()
+    area.setObjectName("pagescroll")
+    area.setFrameShape(QFrame.Shape.NoFrame)
+    area.setWidgetResizable(True)
+    area.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+    area.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+    area.setWidget(page)
+    return area
 
 
 def _repolish(widget: QWidget) -> None:
@@ -125,12 +145,11 @@ class _EngineJob(QRunnable):
 
 
 class SettingsPanel(QWidget):
-    """Left list + pages. Only Card trigger has content in Phase 1."""
+    """One page: Pairs and the open pair on top, Card, Engine and Window below."""
 
     settings_changed = Signal()
     engine_changed = Signal(object)  # the facade's EngineStatus after any refresh
-
-    SECTIONS = ("Card trigger", "Engine", "My build", "Prices", "AI")
+    native_title_bar_changed = Signal(bool)
 
     def __init__(
         self,
@@ -142,95 +161,143 @@ class SettingsPanel(QWidget):
         self._services = services
         self._reload = reload_settings
         self._try_hotkey = try_hotkey
-        row = QHBoxLayout(self)
-        row.setContentsMargins(24, 24, 24, 24)
-        row.setSpacing(16)
-        self.sections = QListWidget()
-        self.sections.setFixedWidth(160)
-        self.sections.addItems(self.SECTIONS)
-        self.pages = QStackedWidget()
-        self.pages.addWidget(self._build_card_trigger())
-        self.pages.addWidget(self._build_engine())
-        self.my_build = MyBuildPage(services)
-        self.pages.addWidget(self.my_build)
-        for _ in self.SECTIONS[3:]:
-            page = QWidget()
-            QVBoxLayout(page).addWidget(_label(LATER, "secondary"), 0, Qt.AlignmentFlag.AlignTop)
-            self.pages.addWidget(page)
-        self.sections.currentRowChanged.connect(self.pages.setCurrentIndex)
-        self.sections.setCurrentRow(0)
-        row.addWidget(self.sections)
-        row.addWidget(self.pages, 1)
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(0)
+        self.pairs = PairsPage(services)
+        lay.addWidget(self._build_page())
+
+    def _build_page(self) -> QScrollArea:
+        card, engine, window = (
+            self._build_card_trigger(),
+            self._build_engine(),
+            self._build_window(),
+        )
+        card.layout().addStretch(1)  # it grows with a taller Engine; its rows stay at the top
+        self.stones = {"pairs": self.pairs.stone, "card": card, "engine": engine, "window": window}
+        host = QWidget()
+        host.setMaximumWidth(1180)  # a wider window shows ground; fields stop growing
+        outer = QVBoxLayout(host)
+        outer.setContentsMargins(8, 8, 8, 8)
+        outer.setSpacing(4)
+        outer.addWidget(self.pairs, 1)
+        bottom = QHBoxLayout()
+        bottom.setSpacing(4)
+        bottom.addWidget(card)
+        right = QVBoxLayout()
+        right.setSpacing(4)
+        right.addWidget(engine)
+        right.addWidget(window)
+        bottom.addLayout(right, 1)
+        outer.addLayout(bottom)
+        self.area = _scroll_page(host)
+        self.area.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop)
+        # keyboard order across the stones; each stone orders its own controls
+        ed = self.pairs.editor
+        for first, second in (
+            (self.pairs.add_button, self.pairs.list),
+            (self.pairs.list, ed.character),
+            (ed.delete_button, self.copy_radio),
+            (self.esc_check, self.engine_primary),
+            (self.legacy_cancel, self.native_check),
+        ):
+            QWidget.setTabOrder(first, second)
+        return self.area
+
+    def resizeEvent(self, event: QResizeEvent) -> None:  # noqa: N802
+        super().resizeEvent(event)
+        left = max(412, min(480, self.width() - 700))
+        self.stones["card"].setFixedWidth(left)
+        self.pairs.set_left(left)
+
+    def open_section(self, key: str) -> None:
+        """Scroll a stone into view and put focus where a link to it expects it."""
+        if key == "pairs":
+            self.area.verticalScrollBar().setValue(0)
+            self.pairs.focus_home()
+            return
+        self.area.ensureWidgetVisible(self.stones[key], 0, 8)
+        if key == "engine":
+            self._focus_engine()
+
+    def _focus_engine(self) -> None:
+        """The Engine stone's first button that can be pressed."""
+        buttons = (
+            self.engine_primary,
+            self.engine_rollback,
+            self.engine_cancel,
+            self.legacy_install,
+            self.legacy_remove,
+            self.legacy_cancel,
+        )
+        for button in buttons:
+            if button.isVisibleTo(self) and button.isEnabled():
+                button.setFocus()
+                break
 
     def _build_card_trigger(self) -> QWidget:
         s = self._services
-        page = QWidget()
-        outer = QVBoxLayout(page)
-        outer.setContentsMargins(0, 0, 0, 0)
-        group = QGroupBox("Show the card")
-        g = QVBoxLayout(group)
-        g.setSpacing(6)
-        self.copy_radio = QRadioButton("When I copy an item")
-        self.hotkey_radio = QRadioButton("Only when I press my hotkey")
+        stone, g = _stone("Card")
+        self.copy_radio = Radio("On copy")
+        self.copy_radio.setAccessibleName("When I copy an item")
+        self.copy_radio.setToolTip(
+            "When I copy an item. Copy an item in Path of Exile 2 (Ctrl+C or Ctrl+Alt+C) and "
+            "the card appears beside your cursor."
+        )
+        self.hotkey_radio = Radio("On hotkey")
+        self.hotkey_radio.setAccessibleName("Only when I press my hotkey")
+        self.hotkey_radio.setToolTip(
+            "Only when I press my hotkey. Copy the item first, then press your hotkey. The card "
+            "shows the item you copied in the last 30 seconds."
+        )
+        for radio in (self.copy_radio, self.hotkey_radio):
+            radio.setFixedHeight(28)
         g.addWidget(self.copy_radio)
-        g.addWidget(
-            _label(
-                "Copy an item in Path of Exile 2 (Ctrl+C or Ctrl+Alt+C) and the card appears "
-                "beside your cursor.",
-                "help",
-                True,
-            )
-        )
+        g.addSpacing(4)
         g.addWidget(self.hotkey_radio)
-        g.addWidget(
-            _label(
-                "Copy the item first, then press your hotkey. The card shows the item you "
-                "copied in the last 30 seconds.",
-                "help",
-                True,
-            )
-        )
+        g.addSpacing(8)
         self.hotkey_row = QWidget()
         hr = QHBoxLayout(self.hotkey_row)
         hr.setContentsMargins(0, 0, 0, 0)
-        hr.addWidget(_label("Hotkey (click the box, then press a key)", "secondary"))
+        hr.setSpacing(8)
+        caption = v4_label("Hotkey", Role.BODY, "text2", height=32)
+        caption.setFixedWidth(100 - 8)
+        hr.addWidget(caption)
         self.key_edit = QKeySequenceEdit()
         self.key_edit.setMaximumSequenceLength(1)
         # Without this the QSS border of a QKeySequenceEdit never paints.
         self.key_edit.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         self.key_edit.setAccessibleName("Hotkey")
-        # QKeySequenceEdit has no placeholder API (its inner line edit resets it), so the hint
-        # lives in the label and tooltip.
+        # QKeySequenceEdit has no placeholder API (its inner line edit resets it).
         self.key_edit.setToolTip("Click here, then press a key")
-        self.clear_button = QPushButton("Clear")
+        self.key_edit.setFixedSize(200, HOTKEY_ROW_HEIGHT)
+        self.clear_button = ctl_button("Clear")
         self.clear_button.setAccessibleName("Clear hotkey")
-        self.clear_button.setProperty("compact", True)  # QSS: no min-height/padding growth
-        for control in (self.key_edit, self.clear_button):
-            control.setFixedHeight(HOTKEY_ROW_HEIGHT)  # same height as the radios (24 + 2×2)
         inner = self.key_edit.findChild(QLineEdit)
         if inner is not None:  # the focus ring is drawn on the whole field, not the inner edit
             inner.installEventFilter(self)
-        hr.addWidget(self.key_edit, 1)
+        hr.addWidget(self.key_edit)
         hr.addWidget(self.clear_button)
+        hr.addStretch(1)
         g.addWidget(self.hotkey_row)
-        self.status = _label("", "secondary", True)
+        g.addSpacing(4)
+        self.status = v4_label("", Role.SMALL, elide=True, height=18)
         g.addWidget(self.status)
-        self.esc_check = QCheckBox("Let Esc close the card")
-        g.addWidget(self.esc_check)
-        g.addWidget(
-            _label(
-                "While the card is showing, Esc closes it and the game doesn't get that key "
-                "press. Turn this off and the card closes when you move the mouse away or "
-                "after 10 seconds.",
-                "help",
-                True,
-            )
+        g.addSpacing(4)
+        self.esc_check = QCheckBox("Esc closes card")
+        self.esc_check.setAccessibleName("Let Esc close the card")
+        self.esc_check.setFixedHeight(28)
+        self.esc_check.setToolTip(
+            "Let Esc close the card. While the card is showing, Esc closes it and the game "
+            "doesn't get that key press. Turn this off and the card closes when you move the "
+            "mouse away or after 10 seconds."
         )
-        outer.addWidget(group)
-        outer.addStretch(1)
+        g.addWidget(self.esc_check)
 
         hotkey_mode = s.get_setting("card.trigger", "copy") == "hotkey"
         (self.hotkey_radio if hotkey_mode else self.copy_radio).setChecked(True)
+        self._tab_to_checked_radio()
+        self.copy_radio.toggled.connect(self._tab_to_checked_radio)
         saved = s.get_setting("card.hotkey", "") or ""
         self.key_edit.setKeySequence(QKeySequence(saved))
         self.esc_check.setChecked(bool(s.get_setting("card.esc_closes", True)))
@@ -245,49 +312,77 @@ class SettingsPanel(QWidget):
         QWidget.setTabOrder(self.hotkey_radio, self.key_edit)
         QWidget.setTabOrder(self.key_edit, self.clear_button)
         QWidget.setTabOrder(self.clear_button, self.esc_check)
-        return page
+        return stone
+
+    def _tab_to_checked_radio(self) -> None:
+        """Tab stops on the checked radio only, so Space there never changes the setting."""
+        for radio in (self.copy_radio, self.hotkey_radio):
+            policy = Qt.FocusPolicy.StrongFocus if radio.isChecked() else Qt.FocusPolicy.ClickFocus
+            radio.setFocusPolicy(policy)
+
+    def _build_window(self) -> QWidget:
+        stone, g = _stone("Window")
+        self.native_check = QCheckBox("Windows title bar")
+        self.native_check.setAccessibleName("Use the Windows title bar")
+        self.native_check.setFixedHeight(28)
+        self.native_check.setToolTip(f"Use the Windows title bar. {NATIVE_HELP}")
+        self.native_check.setChecked(bool(self._services.get_setting("ui.native_title_bar", True)))
+        g.addWidget(self.native_check)
+        self.native_check.toggled.connect(self._on_native)
+        return stone
+
+    def _on_native(self, checked: bool) -> None:
+        self._services.set_setting("ui.native_title_bar", checked)
+        self.native_title_bar_changed.emit(checked)
 
     # -- Engine -------------------------------------------------------------------------------
 
     def _build_engine(self) -> QWidget:
-        page = QWidget()
-        outer = QVBoxLayout(page)
-        outer.setContentsMargins(0, 0, 0, 0)
-        group = QGroupBox("Path of Building 2 engine")
-        g = QVBoxLayout(group)
-        g.setSpacing(6)
-        self.engine_name = _label("", "lg")
-        self.engine_state = _label("", "secondary", True)
-        self.engine_note = _label(ENGINE_NOTE, "help", True)
-        g.addWidget(self.engine_name)
-        g.addWidget(self.engine_state)
+        stone, g = _stone("Engine")
         row = QHBoxLayout()
-        self.engine_primary = QPushButton("Download")
-        self.engine_rollback = QPushButton("Roll back")
+        row.setSpacing(8)
+        self.engine_name = v4_label("", Role.BODY, elide=True, height=32)
+        self.engine_name.setToolTip(ENGINE_NOTE)
+        self.engine_primary = ctl_button("Download")
+        self.engine_primary.setToolTip(ENGINE_NOTE)
+        self.engine_rollback = ctl_button("Roll back")
+        row.addWidget(self.engine_name, 1)
+        self.engine_current = v4_label("Up to date", Role.SMALL, "text2", height=32)
         row.addWidget(self.engine_primary)
+        row.addWidget(self.engine_current)
         row.addWidget(self.engine_rollback)
-        row.addStretch(1)
         g.addLayout(row)
+        g.addSpacing(4)
+        # the note and the progress bar take turns in one slot, so no state moves the page
+        slot = QWidget()
+        slot.setFixedHeight(32)
+        sl = QVBoxLayout(slot)
+        sl.setContentsMargins(0, 0, 0, 0)
+        self.engine_state = v4_label("", Role.SMALL, "text2", elide=True, height=18)
+        sl.addWidget(self.engine_state)
         self.engine_progress_row = QWidget()
         pr = QHBoxLayout(self.engine_progress_row)
         pr.setContentsMargins(0, 0, 0, 0)
+        pr.setSpacing(8)
         self.engine_bar = QProgressBar()
         self.engine_bar.setAccessibleName("Engine download progress")
         self.engine_bar.setTextVisible(False)
-        self.engine_progress_text = _label("", "secondary")
-        self.engine_cancel = QPushButton("Cancel")
+        self.engine_bar.setFixedHeight(8)
+        self.engine_bar.setFocusPolicy(Qt.FocusPolicy.TabFocus)
+        self.engine_progress_text = v4_label("", Role.SMALL, "text2")
+        self.engine_cancel = ctl_button("Cancel")
         pr.addWidget(self.engine_bar, 1)
         pr.addWidget(self.engine_progress_text)
         pr.addWidget(self.engine_cancel)
         self.engine_progress_row.setVisible(False)
-        g.addWidget(self.engine_progress_row)
-        g.addWidget(self.engine_note)
-        outer.addWidget(group)
-        outer.addWidget(self._build_legacy())
-        outer.addStretch(1)
+        sl.addWidget(self.engine_progress_row)
+        g.addWidget(slot)
+        g.addSpacing(4)
+        self._build_legacy(g)
 
         self._engine_cancel = threading.Event()
         self._engine_busy = False
+        self._engine_before: str | None = None  # the version a rollback started from
         self._engine_primary_ok = False
         self._engine_signals = _EngineSignals()
         self._engine_signals.progress.connect(self._on_engine_progress)
@@ -296,11 +391,13 @@ class SettingsPanel(QWidget):
         self.engine_rollback.clicked.connect(self._on_engine_rollback)
         self.engine_cancel.clicked.connect(self._engine_cancel.set)
         QWidget.setTabOrder(self.engine_primary, self.engine_rollback)
-        QWidget.setTabOrder(self.engine_rollback, self.engine_cancel)
+        QWidget.setTabOrder(self.engine_rollback, self.engine_bar)
+        QWidget.setTabOrder(self.engine_bar, self.engine_cancel)
+        QWidget.setTabOrder(self.engine_cancel, self.legacy_install)
         self.refresh_engine()
-        return page
+        return stone
 
-    def refresh_engine(self, status: Any = None) -> None:
+    def refresh_engine(self, status: Any = None, failed: bool = False) -> None:
         """Re-render the Engine section from the facade (or from a status just returned)."""
         if status is None:
             status = self._services.engine_status()
@@ -311,42 +408,55 @@ class SettingsPanel(QWidget):
             if status.active_version
             else "Path of Building 2 · Not installed"
         )
-        self.engine_state.setText(status.message)
+        message = status.message
+        if state == "not_installed" and message.startswith("Engine not installed"):
+            message = NOT_INSTALLED  # the size is on the button; say what is missing
+        # an up-to-date engine says so beside its name: no second line
+        note = message if failed or state != "ready" else ""
+        self._show_engine_note(note, failed or state == "broken")
         label, enabled = {
-            "not_installed": (f"Download ({status.download_bytes / MIB:.0f} MiB)", True),
+            "not_installed": (f"Download · {status.download_bytes / MIB:.0f} MiB", True),
             "update_available": (f"Update to {status.pinned_version}", True),
             "broken": ("Re-download", True),
         }.get(state, ("Up to date", False))
         self.engine_primary.setText(label)
         self._engine_primary_ok = enabled
+        self.engine_primary.setVisible(enabled)
+        self.engine_current.setVisible(not enabled)
         self.engine_rollback.setText(f"Roll back to {status.previous_version}")
         self.engine_rollback.setVisible(bool(status.previous_version))
         self._sync_job_buttons()
         self.engine_changed.emit(status)
         self.refresh_legacy()
 
+    def _show_engine_note(self, note: str, error: bool) -> None:
+        # "✕ " so an error isn't signalled by colour alone
+        self.engine_state.setText(f"✕ {note}" if error else note)
+        set_props(self.engine_state, tone="bad" if error else "text2")
+        self.engine_state.setVisible(bool(note) and not self._engine_busy)
+
     # -- Legacy 0.5 passive tree add-on ---------------------------------------------------------
 
-    def _build_legacy(self) -> QWidget:
-        group = QGroupBox("Legacy passive tree (0.5)")
-        g = QVBoxLayout(group)
-        g.setSpacing(6)
-        self.legacy_state = _label("", "secondary", True)
-        g.addWidget(self.legacy_state)
+    def _build_legacy(self, g: QVBoxLayout) -> None:
         row = QHBoxLayout()
-        self.legacy_install = QPushButton("Install legacy 0.5 tree…")
-        self.legacy_remove = QPushButton("Remove")
+        row.setSpacing(8)
+        row.addWidget(v4_label("Legacy tree 0.5", Role.BODY, height=32))
+        self.legacy_state = v4_label("", Role.SMALL, elide=True, height=32)
+        self.legacy_install = ctl_button("Install…")
+        self.legacy_remove = ctl_button("Remove")
+        row.addWidget(self.legacy_state, 1)
         row.addWidget(self.legacy_install)
         row.addWidget(self.legacy_remove)
-        row.addStretch(1)
         g.addLayout(row)
         self.legacy_progress_row = QWidget()
         pr = QHBoxLayout(self.legacy_progress_row)
-        pr.setContentsMargins(0, 0, 0, 0)
+        pr.setContentsMargins(0, 8, 0, 0)
+        pr.setSpacing(8)
         self.legacy_bar = QProgressBar()
         self.legacy_bar.setAccessibleName("Legacy tree download progress")
         self.legacy_bar.setTextVisible(False)
-        self.legacy_cancel = QPushButton("Cancel")
+        self.legacy_bar.setFixedHeight(8)
+        self.legacy_cancel = ctl_button("Cancel")
         self.legacy_cancel.setAccessibleName("Cancel legacy tree download")
         self.legacy_install.setAccessibleName("Install legacy 0.5 passive tree")
         self.legacy_remove.setAccessibleName("Remove legacy 0.5 passive tree")
@@ -367,13 +477,15 @@ class SettingsPanel(QWidget):
         self.legacy_cancel.clicked.connect(self._legacy_cancel.set)
         QWidget.setTabOrder(self.legacy_install, self.legacy_remove)
         QWidget.setTabOrder(self.legacy_remove, self.legacy_cancel)
-        return group
 
     def refresh_legacy(self, status: str | None = None, message: str | None = None) -> None:
         if status is None:
             status = self._services.legacy_tree_status()
         self._legacy_status = status
         installed = status == "installed"
+        detail = LEGACY_FAILED_TIP if message == LEGACY_FAILED else ""
+        self.legacy_state.setToolTip(detail)  # before the text, so eliding can't replace it
+        self.legacy_state.setAccessibleDescription(detail)
         # "✕ " so an error isn't signalled by colour alone (same glyph as the hotkey status).
         self.legacy_state.setText(
             f"✕ {message}" if message else LEGACY_STATE.get(status, LEGACY_STATE["unavailable"])
@@ -452,17 +564,19 @@ class SettingsPanel(QWidget):
             ).setFocus()
 
     def _on_engine_install(self) -> None:
+        self._engine_before = None  # an install has worked when the engine ends up ready
         self._engine_cancel.clear()
         self._set_engine_busy(True)
         self.engine_bar.setRange(0, 0)  # busy until the first progress report
         self.engine_progress_text.setText("")
-        self.engine_cancel.setFocus()
+        self.engine_bar.setFocus()  # not Cancel: a second Space on Download must not cancel
         sig, cancel, s = self._engine_signals, self._engine_cancel, self._services
         self._start_engine_job(
             lambda: s.install_engine(lambda done, total: sig.progress.emit(done, total), cancel)
         )
 
     def _on_engine_rollback(self) -> None:
+        self._engine_before = self.engine_status.active_version
         self._set_engine_busy(True)
         self.engine_bar.setRange(0, 0)
         self.engine_progress_text.setText("")
@@ -478,6 +592,7 @@ class SettingsPanel(QWidget):
 
     def _set_engine_busy(self, busy: bool) -> None:
         self._engine_busy = busy
+        self.engine_state.setVisible(not busy and bool(self.engine_state.full_text()))
         self.engine_progress_row.setVisible(busy)
         self._sync_job_buttons()
 
@@ -488,30 +603,32 @@ class SettingsPanel(QWidget):
             self.engine_progress_text.setText(f"{done / MIB:.0f} / {total / MIB:.0f} MiB")
 
     def _on_engine_done(self, status: Any) -> None:
-        had_focus = self.engine_cancel.hasFocus()
+        had_focus = self.engine_cancel.hasFocus() or self.engine_bar.hasFocus()
         self._set_engine_busy(False)
         if status is None:
             self.refresh_engine()
-            self.engine_state.setText(ENGINE_FAILED)
+            self._show_engine_note(ENGINE_FAILED, True)
+        elif self._engine_before is None:
+            failed = status.state != "ready" and not self._engine_cancel.is_set()
+            self.refresh_engine(status, failed)
         else:
-            self.refresh_engine(status)
+            self.refresh_engine(status, status.active_version == self._engine_before)
         if had_focus:
-            self.engine_primary.setFocus()
+            self._focus_engine()
 
     def _show_status(self, saved: str, error: str | None) -> None:
         hotkey_mode = self.hotkey_radio.isChecked()
-        if error is None and hotkey_mode and not saved:
-            error = NO_KEY
         if error:
             self.status.setText(f"✕ {error}")
             self.status.setProperty("role", "error")
             self.key_edit.setAccessibleDescription(error)
         else:
-            self.status.setText(f"✓ Hotkey set: {saved}" if hotkey_mode and saved else "")
+            hint = f"✓ Hotkey set: {saved}" if saved else NO_KEY
+            self.status.setText(hint if hotkey_mode else "")
             self.status.setProperty("role", "secondary")
             self.key_edit.setAccessibleDescription("")
         _repolish(self.status)
-        self.key_edit.setProperty("invalid", bool(error) and error != NO_KEY)
+        self.key_edit.setProperty("invalid", bool(error))
         _repolish(self.key_edit)
 
     def eventFilter(self, obj: Any, event: Any) -> bool:
@@ -554,6 +671,7 @@ class SettingsPanel(QWidget):
 
 class MainWindow(QMainWindow):
     first_hidden_to_tray = Signal()
+    page_data_changed = Signal()  # the pages have re-read services.page_data()
 
     def __init__(
         self,
@@ -563,6 +681,13 @@ class MainWindow(QMainWindow):
     ) -> None:
         super().__init__()
         self._services = services
+        self._log_found = True
+        self._pages: list[QWidget] = []  # filled below; resizeEvent can run first
+        self._compact: bool | None = None
+        self._page_data: Any = None  # what the pages last showed
+        self._page_running = self._page_again = self._closed = False
+        self._page_signals = JobSignals()
+        self._page_signals.finished.connect(self._on_page_job)
         self.setWindowTitle("poe-coach")
         self.setMinimumSize(*MIN_SIZE)
         self.resize(*DEFAULT_SIZE)
@@ -571,45 +696,169 @@ class MainWindow(QMainWindow):
             self.restoreGeometry(QByteArray.fromBase64(saved.encode("ascii", "ignore")))
         self.setStyleSheet(QSS)
         self.tabs = QTabWidget()
-        self.tabs.setTabBar(OrnamentTabBar())
+        self.tabs.setFocusPolicy(Qt.FocusPolicy.NoFocus)  # hidden tab bar: a Tab trap
         self.character = CharacterView(services)
         self.settings = SettingsPanel(services, reload_settings, try_hotkey)
         self.tabs.addTab(self.character, "Character")
-        for name, text in PLACEHOLDERS.items():
-            page = QWidget()
-            label = _label(text, "muted")
-            label.setAccessibleName(f"{name} (coming soon)")
-            QVBoxLayout(page).addWidget(label, 0, Qt.AlignmentFlag.AlignCenter)
-            self.tabs.addTab(page, name)
-        self.tabs.addTab(self.settings, "Settings")
-        for i in range(self.tabs.count()):
-            self.tabs.tabBar().setAccessibleTabName(i, self.tabs.tabText(i))
+        pages: list[QWidget] = [self.character]
+        for title, module, page_class in PAGES:
+            if module.READY:
+                pages.append(page_class(services))
+                self.tabs.addTab(pages[-1], title)
+        self.tabs.addTab(self.settings, "Settings")  # last, and opened by the cog, not a tab
+        self.tabs.tabBar().hide()  # the strip's own tab list replaces it
+        self.strip = TitleStrip(self.tabs, self.settings)
+        self.strip.set_native(bool(services.get_setting("ui.native_title_bar", True)))
+        self.settings.native_title_bar_changed.connect(self.strip.set_native)
+        self.strip.settings_requested.connect(self.show_settings)
+        self.strip.hide_requested.connect(self.close)
+        self.strip.close_requested.connect(self.close)
+        self.strip.minimise_requested.connect(self.showMinimized)
+        self.strip.maximise_requested.connect(
+            lambda: self.showNormal() if self.isMaximized() else self.showMaximized()
+        )
+        self.setMenuWidget(self.strip)
         self.setCentralWidget(self.tabs)
-        self.character.open_engine_settings.connect(lambda: self.show_settings("Engine"))
-        self.character.open_my_build.connect(self.show_my_build)
+        self.character.open_engine_settings.connect(lambda: self.show_settings("engine"))
+        self.character.open_pairs.connect(self.show_pairs)
+        self.settings.pairs.changed.connect(self._on_pairs_changed)
+        self.character.pairs_changed_here.connect(self._on_pairs_changed)
+        self.character.pairs_changed_here.connect(self.settings.pairs.reload)
         self.settings.engine_changed.connect(self.character.set_engine)
         self.character.set_engine(services.engine_status())
+        self._pages = pages
+        for page in pages:
+            # a page that wrote something says so (CharacterView gains this signal in its step)
+            if stale := getattr(page, "data_stale", None):
+                stale.connect(self.request_page_refresh)
+            if page is not self.character:  # wired above
+                if opens := getattr(page, "open_pairs", None):
+                    opens.connect(self.show_pairs)
+                if engine := getattr(page, "open_engine_settings", None):
+                    engine.connect(lambda: self.show_settings("engine"))
+            if isinstance(page, tree.TreePage):
+                self.character.open_tree.connect(lambda page=page: self.tabs.setCurrentWidget(page))
+        for keys, step in (("Ctrl+Tab", 1), ("Ctrl+Shift+Tab", -1)):
+            QShortcut(QKeySequence(keys), self, lambda step=step: self._step_page(step))
+        self._fit_pages()
 
-    def show_my_build(self) -> None:
-        self.show_settings("My build")
+    def _on_pairs_changed(self) -> None:
+        """A pair was written here: re-read now instead of waiting for the tick."""
+        self.character.reload_pairs()
+        self.refresh(self._services.live_state(), self._log_found)
+        self.request_page_refresh()
 
-    def show_settings(self, section: str = "Card trigger") -> None:
+    def _step_page(self, step: int) -> None:
+        """Ctrl+Tab: the next page tab; from Settings, the first or last one."""
+        n, i = len(self._pages), self.tabs.currentIndex()
+        if i >= n:
+            i = -1 if step > 0 else n
+        self.tabs.setCurrentIndex((i + step) % n)
+
+    # -- page data ----------------------------------------------------------------------------
+
+    def request_page_refresh(self) -> None:
+        """Re-read the page data off the GUI thread. One job at a time; a request made during a
+        run gets exactly one more run after it."""
+        if self._closed:
+            return
+        self._show_page_data()  # a pair switch empties the cache: drop the old pair at once
+        if self._page_running:
+            self._page_again = True
+            return
+        self._page_running = True
+        QThreadPool.globalInstance().start(
+            Job("page", self._services.refresh_page_data, self._page_signals)
+        )
+
+    def refresh_gear(self) -> None:
+        """Worn gear was written elsewhere. Loot reads it itself, so equal page data must not
+        leave its button behind."""
+        for page in self._pages:
+            if isinstance(page, loot.LootPage):
+                page.refresh()
+        self.request_page_refresh()
+
+    def _on_page_job(self, _tag: str, _changed: Any, error: Exception | None) -> None:
+        self._page_running = False
+        if self._closed:
+            return
+        if error is not None:
+            log.error("page data refresh failed", exc_info=error)
+        self._show_page_data()
+        if self._page_again:
+            self._page_again = False
+            self.request_page_refresh()
+
+    def _show_page_data(self) -> None:
+        data = self._services.page_data()  # the cached value only
+        if data == self._page_data:
+            return
+        self._page_data = data
+        for page in self._pages:
+            if refresh := getattr(page, "refresh", None):
+                refresh()
+        self.page_data_changed.emit()
+
+    def _fit_pages(self) -> None:
+        compact = self.width() < COMPACT_BELOW[0] or self.height() < COMPACT_BELOW[1]
+        if compact == self._compact or not self._pages:
+            return
+        self._compact = compact
+        for page in self._pages:
+            if set_compact := getattr(page, "set_compact", None):
+                set_compact(compact)
+
+    def resizeEvent(self, event: QResizeEvent) -> None:  # noqa: N802
+        super().resizeEvent(event)
+        self._fit_pages()
+
+    def shutdown(self) -> None:
+        """App quit: late page results are dropped and running downloads stop."""
+        self._closed = True
+        self.settings.shutdown()
+
+    def show_pairs(self, target: Any = None) -> None:
+        """Settings → Pairs: a pair id edits it, a string adds a pair for that character."""
+        self.show_settings("pairs")
+        if isinstance(target, str):
+            self.settings.pairs.new_pair(target)
+        elif isinstance(target, int):
+            self.settings.pairs.edit(target)
+
+    def show_settings(self, section: str = "pairs") -> None:
         self.tabs.setCurrentWidget(self.settings)
-        self.settings.sections.setCurrentRow(SettingsPanel.SECTIONS.index(section))
+        self.settings.open_section(section)
         self.show()
         self.raise_()
         self.activateWindow()
 
     def refresh(self, live: Any, log_found: bool = True) -> None:
+        self._log_found = log_found
         self.character.update_state(live, log_found)
-        self.settings.my_build.refresh(live)
+        self.settings.pairs.refresh(live)
         self.character.set_engine(
             self._services.engine_status()
         )  # no network; picks up broken/rollback
+        for page in self._pages:
+            if update := getattr(page, "update_live", None):
+                update(live)
 
     def save_geometry(self) -> None:
         data = bytes(self.saveGeometry().toBase64().data()).decode("ascii")
-        self._services.set_setting("ui.main_geometry", data)
+        self._remember("ui.main_geometry", data)
+
+    def _remember(self, key: str, value: Any) -> None:
+        """A window setting: closing and quitting go on if another process holds the database."""
+        try:
+            self._services.set_setting(key, value)
+        except sqlite3.OperationalError:
+            log.warning("%s not saved", key, exc_info=True)
+
+    def changeEvent(self, event: QEvent) -> None:  # noqa: N802
+        if event.type() == QEvent.Type.WindowStateChange:
+            self.strip.set_maximised(self.isMaximized())
+        super().changeEvent(event)
 
     def hideEvent(self, event: QHideEvent) -> None:
         # Hidden to the tray (close/tray toggle) must not keep swallowing copies; a minimise
@@ -619,9 +868,13 @@ class MainWindow(QMainWindow):
         super().hideEvent(event)
 
     def closeEvent(self, event: QCloseEvent) -> None:
+        # Quitting: quit() saved the position and closed the services. Writing now would raise,
+        # and an ignored close vetoes the quit.
+        if self._closed:
+            return
         event.ignore()
         self.save_geometry()
         self.hide()
         if not self._services.get_setting("ui.tray_hint_shown", False):
-            self._services.set_setting("ui.tray_hint_shown", True)
+            self._remember("ui.tray_hint_shown", True)
             self.first_hidden_to_tray.emit()

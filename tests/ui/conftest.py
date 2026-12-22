@@ -5,7 +5,8 @@ from __future__ import annotations
 import os
 import threading
 import time
-from dataclasses import dataclass, field
+import warnings
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -23,6 +24,14 @@ from poecoach.core.models import (  # noqa: E402
     VerdictKind,
     WornConflict,
 )
+from poecoach.core.pairs import (  # noqa: E402
+    DetectedCharacter,
+    Pair,
+    PairSource,
+    PairState,
+    SourceInfo,
+)
+from poecoach.core.services import PageData, PairError  # noqa: E402
 from poecoach.ui.card import VerdictCard  # noqa: E402
 
 
@@ -37,6 +46,9 @@ class CardResult:
     worn_conflict: WornConflict | None = None
     candidate_slots: tuple[str, ...] = ()
     lines: tuple[str, ...] = ()
+    pair_gen: int = 0
+    item_text: str = ""
+    basis: tuple[Any, ...] = ()
 
 
 def verdict(kind: str = "upgrade", **kw: Any) -> Verdict:
@@ -49,6 +61,33 @@ def ok(kind: str = "upgrade", **kw: Any) -> CardResult:
     return CardResult("verdict", verdict(kind, **kw))
 
 
+def source(kind: str = "save", label: str = "Lich build", state: str = "ok", **kw: Any):
+    """A pair's build or guide as the service returns it."""
+    path = kw.pop("path", None if kind == "code" else Path(f"C:/pob/{label}.xml"))
+    return PairSource(
+        kind,
+        label,
+        path,
+        kw.pop("snapshot_id", 1 if kind == "code" else None),
+        kw.pop("level", None),
+        kw.pop("at", None),
+        state,
+    )
+
+
+def make_pair(
+    pair_id: int = 1,
+    character: str = "TestChar",
+    *,
+    active: bool = True,
+    build: Any = None,
+    guide: Any = None,
+    class_: str = "Lich",
+    level: int = 45,
+) -> Pair:
+    return Pair(pair_id, character, character, class_, level, active, build, guide)
+
+
 @dataclass(frozen=True)
 class FakeEngineStatus:
     state: str = "not_installed"
@@ -56,7 +95,7 @@ class FakeEngineStatus:
     pinned_version: str = "v0.15.0"
     download_bytes: int = 402 * 1024 * 1024
     previous_version: str | None = None
-    message: str = "Exact numbers are off."
+    message: str = "Engine not installed. Download is 402 MiB."
 
 
 class FakeServices:
@@ -92,11 +131,74 @@ class FakeServices:
         self.check_delay_s = 0.0
         self.checks: list[str] = []
         self.equipped: list[tuple[str, str]] = []
+        self.pair_gens: list[int | None] = []
         self.replaced: list[tuple[str, str]] = []
+        self.verdict_basis: tuple[Any, ...] = ()  # core: moves when a verdict's basis does
         self.sync_result = "unchanged"
         self.saves: list[Path] = []
         self.paste_error: Exception | None = None
         self.pasted: list[tuple[str, str]] = []
+        self.pairs: list[Pair] = [make_pair()]
+        self.state = PairState("ok", self.pairs[0], None, ())
+        self.detected: list[DetectedCharacter] = []
+        self.build_sources: list[SourceInfo] = []
+        self.guide_sources: list[SourceInfo] = []
+        self.calls: list[tuple] = []  # pair writes, in order
+        self.pair_error: Exception | None = None
+
+    # -- tracked pairs --------------------------------------------------------------------------
+    def pair_state(self) -> PairState:
+        return self.state
+
+    def list_pairs(self) -> list[Pair]:
+        return list(self.pairs)
+
+    def detected_characters(self) -> list[DetectedCharacter]:
+        return list(self.detected)
+
+    def list_build_sources(self) -> list[SourceInfo]:
+        return list(self.build_sources)
+
+    def list_guide_sources(self) -> list[SourceInfo]:
+        return list(self.guide_sources)
+
+    def _write(self, *call: Any) -> None:
+        self.calls.append(call)
+        if self.pair_error:
+            raise self.pair_error
+
+    def create_pair(self, character, build=None, guide=None, name=None, activate=False) -> Pair:
+        self._write("create_pair", character, build, guide, activate)
+        pair = make_pair(len(self.pairs) + 1, character, active=activate)
+        self.pairs.append(pair)
+        if activate:
+            self.state = PairState("ok", pair, None, ())
+        return pair
+
+    def set_pair_sources(self, pair_id, build, guide) -> Pair:
+        self._write("set_pair_sources", pair_id, build, guide)
+        return next(p for p in self.pairs if p.id == pair_id)
+
+    def activate_pair(self, pair_id) -> PairState:
+        self._write("activate_pair", pair_id)
+        self.pairs = [replace(p, active=p.id == pair_id) for p in self.pairs]
+        pair = next(p for p in self.pairs if p.active)
+        self.state = PairState("ok", pair, None, ())
+        return self.state
+
+    def confirm_playing(self) -> None:
+        self._write("confirm_playing")
+        self.state = PairState("ok", self.state.pair, self.state.pair.character, ())
+
+    def answer_remade(self, clear: bool, pair_gen: int | None = None) -> None:
+        self._write("answer_remade", clear, pair_gen)
+        if pair_gen is not None and pair_gen != getattr(self, "pair_gen", pair_gen):
+            raise PairError("stale_card", "Page was for another pair")
+        self.state = replace(self.state, remade=False)
+
+    def delete_pair(self, pair_id) -> None:
+        self._write("delete_pair", pair_id)
+        self.pairs = [p for p in self.pairs if p.id != pair_id]
 
     def check_item(self, text: str, result: CardResult) -> CardResult:
         self.checks.append(text)
@@ -104,12 +206,30 @@ class FakeServices:
             time.sleep(self.check_delay_s)
         return self.checked.get(id(result), result)
 
+    # -- page data: what refresh_page_data() finds (`fresh`) becomes the cached `page` --
+    page: PageData = PageData()
+    fresh: PageData | None = None
+    page_refreshes = 0
+
+    def page_data(self) -> PageData:
+        return self.page
+
+    def refresh_page_data(self) -> bool:
+        self.page_refreshes += 1
+        changed = self.fresh is not None and self.fresh != self.page
+        if changed:
+            self.page = self.fresh
+        return changed
+
     # -- Character tab reads: empty by default (test_character.py fills them in) --
     def character_slots(self) -> list[Any]:
         return []
 
     def guide_view(self) -> Any:
         return None
+
+    def pob_item_values(self, view: Any) -> dict | None:
+        return {}  # PoB has run and has no numbers: tests of stats set their own
 
     def build_stats(self) -> Any:
         return None
@@ -132,13 +252,32 @@ class FakeServices:
     def capture_end(self) -> None:
         self.settings["capture.active"] = False
 
-    def mark_equipped(self, slot: str, item_text: str) -> None:
+    def mark_equipped(self, slot: str, item_text: str, pair_gen: int | None = None) -> None:
+        self._refuse_empty(item_text)
         self.equipped.append((slot, item_text))
+        self.pair_gens.append(pair_gen)
 
-    def confirm_worn_replacement(self, slot: str, item_text: str) -> None:
+    def confirm_worn_replacement(
+        self,
+        slot: str,
+        item_text: str,
+        pair_gen: int | None = None,
+        basis: tuple[Any, ...] | None = None,
+    ) -> None:
+        self._refuse_empty(item_text)
+        if basis is not None and basis != self.verdict_basis:  # as the real service does
+            raise PairError("outdated_card", "Your build changed. Copy the item again.")
         self.replaced.append((slot, item_text))
+        self.pair_gens.append(pair_gen)
 
-    def sync_my_build(self) -> str:
+    @staticmethod
+    def _refuse_empty(item_text: str) -> None:  # as the real mark_equipped does
+        if not item_text.strip():
+            raise ValueError("No item text: copy the item again.")
+
+    def sync_my_build(self, pair_id: int | None = None) -> str:
+        if pair_id is not None:
+            self.calls.append(("sync_my_build", pair_id))
         return self.sync_result
 
     def list_my_build_saves(self) -> list[Path]:
@@ -168,7 +307,11 @@ class FakeServices:
             self.hang.wait(10)
         elif self.delay_s:
             time.sleep(self.delay_s)
-        result = self.results.get(text, self.default)
+        found = self.results.get(text, self.default)
+        result = replace(found, item_text=text, basis=self.verdict_basis)
+        if id(found) in self.checked:  # keyed by the card as the test made it
+            checked = self.checked[id(found)]
+            self.checked[id(result)] = replace(checked, item_text=text, basis=result.basis)
         self.last = result
         return result
 
@@ -294,6 +437,51 @@ def engine(status: str = "ready", version: str | None = "0.9") -> EngineState:
 @pytest.fixture(autouse=True)
 def _bundled_fonts(qapp):
     """Load the bundled fonts so layout tests measure the faces the app really uses."""
-    from poecoach.ui.theme import load_fonts
+    from poecoach.ui.theme import Role, font, load_fonts
 
     assert load_fonts() == []
+    qapp.setFont(font(Role.BODY))  # as app.main() does; QSS no longer sets a font
+
+
+@pytest.fixture(autouse=True)
+def _unhook_clipboard(qapp):
+    """A PoeCoachApp stays connected to the process-wide clipboard after its test's widgets are
+    deleted, so a later copy would reach every earlier app. The real app has one per process."""
+    yield
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", RuntimeWarning)  # nothing was connected
+        qapp.clipboard().dataChanged.disconnect()
+
+
+@pytest.fixture(scope="session")
+def titan_slots() -> list:
+    """The ten main slots of tests/fixtures/pob/titan_2h.xml as `SlotView`s (source "pob")."""
+    import xml.etree.ElementTree as ET
+
+    from poecoach.core.models import SlotView
+    from poecoach.ingest.itemtext import parse_item
+    from poecoach.ingest.pobitem import normalise_pob_item
+    from poecoach.ui.character import MAIN_SLOTS
+
+    root = ET.parse(Path(__file__).parents[1] / "fixtures" / "pob" / "titan_2h.xml").getroot()
+    items = {i.get("id"): i.text for i in root.iter("Item")}
+    slots = []
+    for s in root.iter("Slot"):
+        name, item_id = s.get("name"), s.get("itemId")
+        if item_id == "0" or name not in MAIN_SLOTS:
+            continue
+        # as Services.character_slots: PoB's own text, parsed from the rewritten one
+        raw = items[item_id].strip()
+        parsed = parse_item(normalise_pob_item(raw))
+        slots.append(
+            SlotView(
+                slot=name,
+                label=name,
+                name=parsed.name or parsed.base,
+                base=parsed.base,
+                rarity=parsed.rarity,
+                item_text=raw,
+                source="pob",
+            )
+        )
+    return slots

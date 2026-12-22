@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 
 from poecoach.calc.compose import ComposeError
-from poecoach.core.services import CardStatus, Services
+from poecoach.core.services import CardStatus, Services, SourceChoice
 from poecoach.ingest.pobcode import encode_pob_code
 from poecoach.ingest.pobxml import read_pob_xml
 
@@ -30,7 +30,15 @@ GEM = (FIX / "items" / "gem_essence_drain.txt").read_text(encoding="utf-8")
 
 @pytest.fixture
 def svc(tmp_path):
-    s = Services(db_path=tmp_path / "coach.db", engine_root=tmp_path / "engine")
+    s = Services(
+        db_path=tmp_path / "coach.db",
+        engine_root=tmp_path / "engine",
+        client_log=tmp_path / "Client.txt",
+        config_ini=tmp_path / "Config.ini",
+        buildplanner=tmp_path / "bp",
+        pob_builds=tmp_path / "pob",
+    )
+    s.create_pair("TestLich", activate=True)
     yield s
     s.close()
 
@@ -149,10 +157,9 @@ def test_a_newer_import_replaces_the_slots_it_supplies_but_keeps_the_rest(svc):
     svc.capture_item(_item("05"), slot="Weapon 1 Swap")  # and no swap weapon
     svc.capture_item(JEWEL)
     svc.paste_pob_code(encode_pob_code(JANE))
-    assert _rows(svc, "SELECT slot FROM captured_gear ORDER BY slot") == [
-        ("Jewel:1",),
-        ("Weapon 1 Swap",),
-    ]
+    # hidden, never deleted: the captured helmet is still stored
+    assert len(_rows(svc, "SELECT slot FROM captured_gear")) == 3
+    assert sorted(svc._captured(all_slots=True)) == ["Jewel:1", "Weapon 1 Swap"]
 
 
 def _own_log(tmp_path, roster):
@@ -179,69 +186,66 @@ def _level(log, name):
         f.write(f"{stamp}: {name} (Lich) is now level 22\n")
 
 
-def test_gear_captured_before_the_log_names_the_character_moves_to_it(tmp_path):
+def _old_data(s, slot, raw):
+    """A row the old app kept under 'My character', before any character was chosen."""
+    s._db.execute("INSERT OR IGNORE INTO characters (name, own) VALUES ('My character', 0)")
+    s._db.execute(
+        "INSERT INTO captured_gear (character_id, slot, raw, item_hash, ts) "
+        "SELECT id, ?, ?, 'h', 't' FROM characters WHERE name = 'My character'",
+        (slot, raw),
+    )
+
+
+def test_old_gear_moves_to_the_first_chosen_pair_not_to_a_level_line(tmp_path):
     s, log = _own_log(tmp_path, ["TestLich"])
     try:
-        s.capture_item(_item("13"), slot="Helmet")
-        assert _rows(s, "SELECT name FROM characters") == [("My character",)]
+        _old_data(s, "Helmet", _item("13"))
         _level(log, "TestLich")
         s.tick()
-        s.tick()
-        assert s.live_state().character == "TestLich"
-        assert _rows(
-            s,
-            "SELECT c.name, g.slot FROM captured_gear g JOIN characters c ON c.id = g.character_id",
-        ) == [("TestLich", "Helmet")]
+        assert s.live_state().character is None
+        assert _gear_owners(s) == [("My character", "Helmet")]
+        s.create_pair("TestLich", activate=True)
+        assert _gear_owners(s) == [("TestLich", "Helmet")]
         assert _rows(s, "SELECT name FROM characters") == [("TestLich",)]
-        plan = {p.slot: p.state for p in s.capture_plan()}
-        assert plan["Helmet"] == "captured"
+        assert {p.slot: p.state for p in s.capture_plan()}["Helmet"] == "captured"
     finally:
         s.close()
 
 
-def test_rekey_keeps_the_real_characters_own_slot_and_a_used_placeholder(tmp_path):
-    s, log = _own_log(tmp_path, ["TestLich"])
+def test_the_claim_keeps_the_characters_own_slot_and_the_loser_stays(tmp_path):
+    s, _ = _own_log(tmp_path, ["TestLich"])
     try:
-        s.capture_item(_item("13"), slot="Helmet")
-        s.capture_item(_item("01"), slot="Ring 1")
+        _old_data(s, "Helmet", "OLD")
+        _old_data(s, "Ring 1", "ring")
         s._db.execute("INSERT INTO characters (name) VALUES ('TestLich')")
-        real = s._db.execute("SELECT id FROM characters WHERE name = 'TestLich'").fetchone()[0]
         s._db.execute(
             "INSERT INTO captured_gear (character_id, slot, raw, item_hash, ts) "
-            "VALUES (?, 'Helmet', 'REAL', 'h', 't')",
-            (real,),
+            "SELECT id, 'Helmet', 'REAL', 'h', 't' FROM characters WHERE name = 'TestLich'"
         )
-        mine = s._db.execute("SELECT id FROM characters WHERE name = 'My character'").fetchone()[0]
-        s._db.execute(
-            "INSERT INTO log_events (ts, character_id, kind, payload, source, file_gen, "
-            "file_offset) VALUES ('t', ?, 'x', '{}', 'test', 0, 0)",
-            (mine,),
-        )
-        _level(log, "TestLich")
-        s.tick()
-        s.tick()
-        assert _rows(
-            s, f"SELECT slot, raw FROM captured_gear WHERE character_id = {real} ORDER BY slot"
+        s.create_pair("TestLich", activate=True)
+        assert sorted(
+            _rows(
+                s,
+                "SELECT c.name, g.slot, g.raw FROM captured_gear g "
+                "JOIN characters c ON c.id = g.character_id",
+            )
         ) == [
-            ("Helmet", "REAL"),
-            ("Ring 1", _item("01").strip()),
+            ("My character", "Helmet", "OLD"),
+            ("TestLich", "Helmet", "REAL"),
+            ("TestLich", "Ring 1", "ring"),
         ]
-        assert _rows(s, f"SELECT COUNT(*) FROM captured_gear WHERE character_id = {mine}") == [(0,)]
-        assert _rows(s, "SELECT COUNT(*) FROM characters WHERE name = 'My character'") == [(1,)]
     finally:
         s.close()
 
 
-def test_a_party_member_never_takes_the_captured_gear(tmp_path):
-    s, log = _own_log(tmp_path, [])  # no roster: a level line may be anyone's
+def test_the_claim_happens_once_the_second_pair_takes_nothing(tmp_path):
+    s, _ = _own_log(tmp_path, ["Alpha", "Beta"])
     try:
-        s.capture_item(_item("13"), slot="Helmet")
-        _level(log, "Stranger")
-        s.tick()
-        s.tick()
-        assert _rows(
-            s, "SELECT c.name FROM captured_gear g JOIN characters c ON c.id = g.character_id"
-        ) == [("My character",)]
+        _old_data(s, "Helmet", "h")
+        s.create_pair("Alpha", activate=True)
+        _old_data(s, "Ring 1", "r")
+        s.create_pair("Beta", activate=True)
+        assert sorted(_gear_owners(s)) == [("Alpha", "Helmet"), ("My character", "Ring 1")]
     finally:
         s.close()
 
@@ -256,7 +260,7 @@ def test_no_build_and_nothing_captured_is_none_with_a_code(svc):
     assert svc.current_build_xml() is None
     assert svc._build_for_engine()[1:] == (
         "no gear synced yet. Import your character in Path of Building 2, "
-        "or paste a PoB code (Settings → My build).",
+        "or paste a PoB code (Settings → Pairs).",
         "no_build",
     )
 
@@ -306,7 +310,7 @@ def _gear_owners(s):
     )
 
 
-def test_migrated_overrides_belong_to_the_active_roster_character_at_startup(tmp_path, monkeypatch):
+def test_migrated_overrides_wait_for_a_chosen_pair(tmp_path, monkeypatch):
     from poecoach.storage import db
 
     migrations = db._migrations()
@@ -324,82 +328,26 @@ def test_migrated_overrides_belong_to_the_active_roster_character_at_startup(tmp
     )
     conn.close()
 
-    s, _ = _own_log_with(tmp_path, ["TestLich"], ["TestLich"])  # no new level line afterwards
+    s, _ = _own_log_with(tmp_path, ["TestLich"], ["TestLich"])
     try:
-        assert s.live_state().character == "TestLich"
+        assert s.pair_state().status == "none_saved"
+        assert _gear_owners(s) == [("My character", "Helmet")]
+        s.create_pair("TestLich", activate=True)
         assert _gear_owners(s) == [("TestLich", "Helmet")]
         assert set(s._worn_items()) == {"Helmet"}
-        assert _rows(s, "SELECT name FROM characters") == [("TestLich",)]
     finally:
         s.close()
 
 
-def test_with_no_roster_a_party_members_level_line_does_not_hide_the_gear(tmp_path):
+def test_with_no_roster_a_party_members_level_line_chooses_nothing(tmp_path):
     s, log = _own_log(tmp_path, [])
     try:
-        s.capture_item(_item("13"), slot="Helmet")
+        _old_data(s, "Helmet", _item("13"))
         _level(log, "Stranger")
         s.tick()
-        s.tick()
-        assert s.live_state().character == "Stranger"
-        assert set(s._captured()) == {"Helmet"}
-        assert {p.slot: p.state for p in s.capture_plan()}["Helmet"] == "captured"
-    finally:
-        s.close()
-
-
-def test_with_a_roster_a_stranger_in_the_stored_level_line_does_not_hide_the_gear(tmp_path):
-    # The stored line names a party member that is not in the roster (e.g. written before the
-    # roster existed); the gear must stay with 'My character'.
-    first, _ = _own_log_with(tmp_path, [], ["Stranger"])  # no roster yet: the line is stored
-    first.tick()
-    first.tick()
-    first.close()
-    builds = '{"character":"Alpha","path":"file:C:/x/a.build"}'
-    (tmp_path / "Config.ini").write_text(f"[UI]\nactive_builds=[{builds}]\n", encoding="utf-8")
-    s = Services(
-        db_path=tmp_path / "coach.db",
-        engine_root=tmp_path / "engine",
-        client_log=tmp_path / "Client.txt",
-        config_ini=tmp_path / "Config.ini",
-        buildplanner=tmp_path / "bp",
-        pob_builds=tmp_path / "pob",
-    )
-    try:
-        assert s.live_state().character is None  # the stranger's stored line is not folded
-        s.capture_item(_item("13"), slot="Helmet")
+        assert s.live_state().character is None
+        assert s.capture_item(_item("13"), slot="Helmet").reason_code == "no_pair"
         assert _gear_owners(s) == [("My character", "Helmet")]
-        assert set(s._captured()) == {"Helmet"}
-    finally:
-        s.close()
-
-
-def test_the_rekey_happens_once_a_session_the_second_character_does_not_take_it(tmp_path):
-    s, log = _own_log(tmp_path, ["Alpha", "Beta"])
-    try:
-        s.capture_item(_item("13"), slot="Helmet")
-        mine = s._db.execute("SELECT id FROM characters WHERE name = 'My character'").fetchone()[0]
-        s._db.execute(
-            "INSERT INTO log_events (ts, character_id, kind, payload, source, file_gen, "
-            "file_offset) VALUES ('t', ?, 'x', '{}', 'test', 0, 0)",
-            (mine,),
-        )
-        _level(log, "Alpha")
-        s.tick()
-        s.tick()
-        assert _gear_owners(s) == [("Alpha", "Helmet")]
-        # A kept placeholder (still referenced) that gets new gear must not be drained by Beta.
-        mine = s._db.execute("SELECT id FROM characters WHERE name = 'My character'").fetchone()[0]
-        s._db.execute(
-            "INSERT INTO captured_gear (character_id, slot, raw, item_hash, ts) "
-            "VALUES (?, 'Ring 1', 'r', 'h', 't')",
-            (mine,),
-        )
-        _level(log, "Beta")
-        s.tick()
-        s.tick()
-        assert s.live_state().character == "Beta"
-        assert sorted(_gear_owners(s)) == [("Alpha", "Helmet"), ("My character", "Ring 1")]
     finally:
         s.close()
 
@@ -410,15 +358,26 @@ def test_an_import_counts_as_newest_by_import_time_even_if_its_file_is_older(tmp
     builds = tmp_path / "pob"
     builds.mkdir()
     save = builds / "old.xml"
-    save.write_text(JANE, encoding="utf-8")
-    os.utime(save, (1_000_000_000, 1_000_000_000))  # 2001: older than any capture
-    s = Services(db_path=tmp_path / "coach.db", engine_root=tmp_path / "engine", pob_builds=builds)
+    save.write_text(JANE.replace('level="50"', 'level="49"'), encoding="utf-8")
+    s = Services(
+        db_path=tmp_path / "coach.db",
+        engine_root=tmp_path / "engine",
+        client_log=tmp_path / "Client.txt",
+        config_ini=tmp_path / "Config.ini",
+        buildplanner=tmp_path / "bp",
+        pob_builds=builds,
+    )
     try:
+        pair = s.create_pair("TestLich", activate=True)
+        if via == "save":
+            s.set_pair_build(pair.id, SourceChoice("save", path=save))
         s.capture_item(_item("13"), slot="Helmet")
         assert {v.slot: v.source for v in s.character_slots()}["Helmet"] == "captured"
         if via == "code":
             s.paste_pob_code(encode_pob_code(JANE))
         else:
+            save.write_text(JANE, encoding="utf-8")
+            os.utime(save, (1_000_000_000, 1_000_000_000))  # 2001: older than any capture
             assert s.sync_my_build() == "updated"
         view = {v.slot: v for v in s.character_slots()}["Helmet"]
         assert view.source == "pob"

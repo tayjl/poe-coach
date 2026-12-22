@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 192" width="96" height="192">
+<!-- idea: a crossbow seen from above and tilted, the stock on a diagonal with a widened butt, the prod crossing near the front with its tips bent back, a stirrup loop at the front, strings drawn back to the latch, a trigger lever hanging off below -->
+<!-- accident: the left string end is frayed past the prod tip -->
+<title>crossbow</title>
+<path fill="#FFFFFF" fill-rule="evenodd" d="M54 42.5 L52.5 39.5 L54 29 L60.5 24 L68 26 L71 37 L66 45.5 L64.5 50.5 L82 54.5 L89.5 61.5 L88.5 67.5 L80.5 60.5 L63 56 L40 152.5 L40.5 162.5 L34.5 188 L17.5 184 L23.5 158.5 L28.5 149.5 L51.5 53.5 L34 49 L24.5 52 L25.5 46 L35.5 43.5 L53 47.5 Z M58 33 L60 31 L64.5 38.5 Z M45 94 L44.5 96.5 L50.5 95.5 Z M49.5 82.5 L52 83 L57 59 Z M26 170 L28.5 170.5 L32 182 Z"/>
+<path fill="#FFFFFF" d="M24.5 49 L21 44 L24 46.5 L22.5 42 L27 47.5 L49.5 87 L47 88.5 Z M88 64 L89 66.5 L51.5 90 L50.5 87.5 Z"/>
+<path fill="#FFFFFF" d="M42.5 108 L46.5 107 L54 150 L50 151.5 Z"/>
+<path fill="#FFFFFF" d="M80 120 L83.5 117.5 L83 122 Z"/>
+</svg>

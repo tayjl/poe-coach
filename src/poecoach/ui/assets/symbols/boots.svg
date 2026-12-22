@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96" width="96" height="96">
+<!-- idea: a pair from the side facing right, the far boot higher and behind in shade, the near boot solid with a folded cuff and an ankle strap -->
+<!-- accident: the near heel is worn down at the back -->
+<title>boots</title>
+<path fill="#FFFFFF" fill-opacity="0.5" d="M31 18 L38 16 L51.5 17 L53.5 22.5 L51 24 L51 41.5 L57.5 53.5 L69 60.5 L78.5 64 L84 67.5 L85 71.5 L82.5 73.5 L50 74 L31 60 Z"/>
+<path fill="#FFFFFF" fill-rule="evenodd" d="M18.5 23 L27 20.5 L44.5 22 L47.5 30.5 L44 32 L45.5 50 L52 60 L63.5 66 L74 70 L80.5 75 L81 80.5 L77.5 83.5 L39.5 84 L38 87 L25.5 87 L21.5 83 L21 72 L22.5 56 L21 40 L22.5 31.5 L17.5 30.5 Z M22 25.5 L22.5 28 L43 26.5 Z M25 55 L25.5 57.5 L48 58 Z M27 61.5 L27 64 L53 64 Z M60 72.5 L62 71 L77 79.5 Z"/>
+<path fill="#FFFFFF" d="M8.5 48 L12 46 L11.5 50.5 Z M88 86 L91.5 84 L90.5 88.5 Z"/>
+</svg>

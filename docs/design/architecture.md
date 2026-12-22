@@ -16,6 +16,7 @@ Local checks: the user's own PoB2 is 0.26.0. Client.txt lines confirmed: `: Jane
 | D3 | Card trigger | The card pops up on every item Ctrl+C while PoE2 is focused. A setting switches to a dedicated hotkey. Ctrl+D is blocked because Exiled Exchange 2 uses it. |
 | D4 | AI | Both directions. **First:** Hermes calls the app's CLI through a skill shipped in the repo. **Later:** the in-app Ask tab runs Hermes. |
 | D5 | Repo | This repo, fresh history, MIT. Learn from Path of Assistant; never copy its code. |
+| D6 | Scope (2026-12-22) | A public Mobalytics replacement and competitor for PoE2, polished to that level. The in-game guide overlay is core, not a Phase 6 extra. Roadmap order is to be reworked from the overlay research and design. |
 
 ## Project rules
 
@@ -97,7 +98,7 @@ src/poecoach/
   ai/         profile.py, registry.py, resolve.py, brief.py, adapters/{hermes_cli,anthropic_sdk,openai_compat,agent_cli}.py
   tools.py    one table of tool functions → CLI subcommands AND MCP tools
   cli/        main.py (`poecoach …`), mcp.py (`poecoach mcp`, stdio)
-  ui/         app.py, tray.py, card.py, main_window.py (Now · Guide · Items · Prices · Ask · Settings)
+  ui/         app.py, tray.py, card.py, main_window.py (Character · Progress · Loot, Settings as a cog; Skills · Tree planned)
 data/mods.json   mod templates generated from the pinned PoB2 data by scripts/gen_mods.py (committed, version-stamped)
 integrations/hermes/skills/poe-coach/SKILL.md   (shipped in the repo; the user installs it)
 tests/fixtures/  trimmed Client.txt, the 7 .build files, item copies, PoB XML
@@ -203,6 +204,8 @@ Build order (D4):
 
 Owner profiles: **database**, **backend**, **frontend**. **Parallel** = can run at the same time as the other "yes" steps in its group once its needs are met. Pinning call: the engine manager is **Phase 2.1 but may start during Phase 1** (right after spike 0.2), so Phase 1 stays a small slice with heuristic verdicts only.
 
+**State (2026-12-22):** Tracked pairs Steps 1 to 4 (`docs/design/tracked-pairs.md` §8) are built, not committed or pushed. They add database schema 8 (migrations 0007 and 0008), Settings and the pair picker, and a window shell with the Character, Progress and Loot tabs. Their step numbers are not the roadmap step numbers above. Nothing else in this table is marked done here.
+
 | Step | Owner | Files | Acceptance checks | Verify command | Parallel |
 |---|---|---|---|---|---|
 | **0.1** Scaffold | backend | `pyproject.toml`, `src/poecoach/__init__.py`, `tests/`, `.github/workflows/ci.yml` (windows-latest), `.hermes.md` (the project rules), LICENSE, NOTICE | CI green on a placeholder test; `--version` prints | `uv run pytest -q && uv run poecoach --version` | yes, with 0.2 |
@@ -241,6 +244,8 @@ Owner profiles: **database**, **backend**, **frontend**. **Parallel** = can run 
 | 5.4 SDK chat (Anthropic + OpenAI-compatible) | backend + frontend | `ai/adapters/anthropic_sdk.py`, `openai_compat.py` | Mocked HTTP; `sk-ant-oat` rejected; key sent only to its base URL | `uv run pytest -q tests/ai/test_sdk.py` | yes, with 5.3 |
 | **R.1** Contributor files (after the first proper release) | docs | `CONTRIBUTING.md`, `CODE_OF_CONDUCT.md`, `SECURITY.md`, `.github/ISSUE_TEMPLATE/`, `.github/PULL_REQUEST_TEMPLATE.md` | Setup, test and safety rules match `.hermes.md`; templates ask for PoE2 version and PoB pin | manual review | after first release |
 | **6** Installer, start with Windows, docked overlay, `oauth_ggg` stub (for when GGG reopens registration) | backend + frontend | `packaging/poecoach.spec`, `packaging/installer.iss`, `ui/overlay.py`, `ingest/oauth_ggg.py` | Clean-VM install → first run downloads and verifies the engine; overlay is click-through | `uv run pyinstaller packaging/poecoach.spec` + VM checklist | yes, within the phase |
+
+**After the in-game guide overlay (owner, 2026-12-22), in order:** (1) own tips on a stage, slot, skill or tree step; (2) shareable guide files with a documented format; (3) a guide website, as a separate later project.
 
 ## 7. Risks
 

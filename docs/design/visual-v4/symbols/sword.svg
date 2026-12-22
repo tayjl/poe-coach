@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 192" width="96" height="192">
+<!-- idea: a long sword point up, leaning about six degrees right; the far bevel of the blade in shade, one long fuller cut off-centre, a tilted crossguard with a longer left arm, bound grip, faceted pommel -->
+<!-- accident: a nick knocked out of the right edge -->
+<title>sword</title>
+<path fill="#FFFFFF" fill-opacity="0.5" d="M59 8 L60.5 30.5 L56 78 L54 81 L56 84 L50 136.5 L48 137 Z"/>
+<path fill="#FFFFFF" fill-rule="evenodd" d="M59 8 L48 137 L64 133 L67 135.5 L63.5 139.5 L48 143.5 L45.5 172 L47.5 174 L46.5 182 L41 186 L36 182.5 L35.5 175.5 L37.5 172 L40 144.5 L24 150.5 L19.5 148 L23 144 L38.5 139.5 L52 29.5 Z M43 132 L45.5 132.5 L54 44 Z M42 151 L42.5 153.5 L45 152 Z M41 161 L41.5 163.5 L44 162 Z"/>
+</svg>

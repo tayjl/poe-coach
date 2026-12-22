@@ -33,6 +33,12 @@ def env(tmp_path):
     }
 
 
+def _follow(env) -> Services:
+    s = Services(**env)
+    s.create_pair("TestLich", activate=True)
+    return s
+
+
 def _tree(s: Services, name="TestLich"):
     return s._replay.resolve(name, LAYOUT)
 
@@ -92,7 +98,7 @@ def test_stored_characters_stay_own_when_the_roster_lacks_them(env):
 
 
 def test_free_jewel_sockets_are_the_allocated_ones_without_a_jewel(env, monkeypatch):
-    s = Services(**env)
+    s = _follow(env)
     try:
         monkeypatch.setattr(s, "tree_layout", lambda: LAYOUT)
         assert s._free_jewel_sockets() == []  # nothing allocated yet
@@ -106,7 +112,7 @@ def test_free_jewel_sockets_are_the_allocated_ones_without_a_jewel(env, monkeypa
 
 
 def test_tree_context_counts_attribute_nodes_and_log_budget(env, monkeypatch):
-    s = Services(**env)
+    s = _follow(env)
     try:
         monkeypatch.setattr(s, "tree_layout", lambda: LAYOUT)
         for sid in ("reg1", "reg2", "attr1"):
@@ -144,13 +150,13 @@ def test_a_party_member_stays_out_of_the_own_names_once_a_roster_exists(env):
     try:
         assert "PartyPal" not in s._own_names()
         assert s._replay.current == "TestLich"  # the stored party line is not folded
-        assert s._char["character"] == "TestLich"
+        assert s._playing.current == "TestLich"
     finally:
         s.close()
 
 
 def test_log_only_attribute_nodes_do_not_count_against_a_pob_spec(env, monkeypatch):
-    s = Services(**env)
+    s = _follow(env)
     try:
         monkeypatch.setattr(s, "tree_layout", lambda: LAYOUT)
         monkeypatch.setattr(s, "_mine_xml", lambda: "<xml/>")

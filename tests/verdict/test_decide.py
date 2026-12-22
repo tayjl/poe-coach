@@ -235,3 +235,15 @@ def test_chips_priority_and_limit():
     v = run(RARE, delta=delta(dps=5), level=30, snapshot=snap)
     assert v.chips == ("Gear from level 10",)
     assert v.snapshot == snap
+
+
+def test_res_gaps_before_comes_from_pob_not_a_75_cap():
+    # max res 80: real before-gap is 12 even though the swap closes 7 of a 75-cap gap
+    d = delta(dps=3, gap={"Fire": 5}, before={"Fire": 12, "Cold": 0})
+    v = run(delta=d)
+    assert v.res_gaps_before == {"fire": 12, "cold": 0, "lightning": 0, "chaos": 0}
+    assert set(v.res_gaps_before) == set(v.res_deltas)
+
+
+def test_res_gaps_before_empty_without_pob_numbers():
+    assert run(delta=None, unavailable="no gear synced yet.").res_gaps_before == {}

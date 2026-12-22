@@ -8,14 +8,14 @@ from collections.abc import Callable, Sequence
 from typing import Any
 
 from poecoach import __version__, tools
-from poecoach.core.services import Services
+from poecoach.core.services import NO_STAGE, BackupError, Services
 
-EXIT_OK, EXIT_NO_DATA, EXIT_USAGE, EXIT_DB_BUSY = 0, 1, 2, 3
+EXIT_OK, EXIT_NO_DATA, EXIT_USAGE, EXIT_DB_BUSY, EXIT_DB_BACKUP, EXIT_DB_OPEN = range(6)
 
 
 def _common() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(add_help=False)
-    p.add_argument("--json", action="store_true", help="print one poecoach/2 JSON object")
+    p.add_argument("--json", action="store_true", help="print one poecoach/4 JSON object")
     p.add_argument("--db", help="SQLite database (default: the app's)")
     p.add_argument("--client-log", help="Client.txt path (default: auto-detect)")
     p.add_argument("--config-ini", help="PoE2 Config.ini path (default: auto-detect)")
@@ -27,7 +27,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="poecoach",
         description="Path of Exile 2 build coach (early development).",
-        epilog="exit codes: 0 ok, 1 no data, 2 usage error, 3 database busy (try again)",
+        epilog="exit codes: 0 ok, 1 no data, 2 usage error, 3 database busy (try again), "
+        "4 database not backed up, so not updated, 5 database could not be opened",
     )
     parser.add_argument("--version", action="version", version=f"poecoach {__version__}")
     sub = parser.add_subparsers(dest="command")
@@ -70,11 +71,16 @@ def _emit(args: argparse.Namespace, data: dict[str, Any], human: list[str]) -> N
 def _status(args: argparse.Namespace, svc: Services) -> int:
     d = tools.status(svc)
     if d["character"] is None:
-        _emit(args, d, ["No character found yet (is Client.txt readable?)."])
+        _emit(args, d, ["No character chosen yet. Pick one in the poe-coach app."])
         return EXIT_NO_DATA
-    lines = [f"Character: {d['character']} ({d['class']}) level {d['level']}"]
-    lines.append(f"Zone: {d['zone']}" + (f" (act {d['act']})" if d["act"] else ""))
-    lines.append(f"Guide stage: {d['stage_label'] or 'none'}")
+    who = f"Character: {d['character']}"
+    if d["class"]:
+        who += f" ({d['class']})"
+    if d["level"] is not None:
+        who += f" level {d['level']}"
+    lines = [who]
+    lines.append(f"Zone: {d['zone'] or 'unknown'}" + (f" (act {d['act']})" if d["act"] else ""))
+    lines.append(f"Guide stage: {d['stage_label'] or (NO_STAGE if svc.no_stage() else 'none')}")
     _emit(args, d, lines)
     return EXIT_OK
 
@@ -97,7 +103,8 @@ def _item(args: argparse.Namespace, svc: Services) -> int:
         lines = [f"{name}: {v['kind']}" + (f" ({v['slot']})" if v["slot"] else ""), v["reason"]]
         lines += [f"Warning: {w}" for w in v["warnings"]]
     else:
-        lines = [f"{name}: no verdict ({d['status']})"]
+        why = d["lines"][0] if d["status"] == "no_guide" and d["lines"] else d["status"]
+        lines = [f"{name}: no verdict ({why})"]
     _emit(args, d, lines)
     return EXIT_OK if tools.has_verdict(d) else EXIT_NO_DATA
 
@@ -105,7 +112,8 @@ def _item(args: argparse.Namespace, svc: Services) -> int:
 def _guide_next(args: argparse.Namespace, svc: Services) -> int:
     d = tools.guide_next(svc)
     if d["stage"] is None:
-        _emit(args, d, ["No guide for the current character."])
+        why = NO_STAGE if svc.no_stage() else "No guide for the current character."
+        _emit(args, d, [why])
         return EXIT_NO_DATA
     lines = [f"Stage: {d['stage']}", f"Next: {d['next_stage'] or 'none (last stage)'}"]
     lines += [f"- {a['text']}" for a in d["actions"]]
@@ -120,6 +128,12 @@ _HANDLERS: dict[str, Callable[[argparse.Namespace, Services], int]] = {
 }
 
 
+def _in_use(e: Exception) -> bool:
+    # The primary result code is the low byte; OSError has none.
+    code = getattr(e, "sqlite_errorcode", 0) & 0xFF
+    return code in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED)
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
@@ -129,12 +143,23 @@ def main(argv: Sequence[str] | None = None) -> int:
     # tick() once so the log is caught up without the app. The DB is shared (WAL) with the
     # app: writes here are short autocommit statements or one small guide-table transaction.
     try:
-        svc = Services(args.db, args.client_log, args.config_ini, args.buildplanner)
+        try:
+            svc = Services(args.db, args.client_log, args.config_ini, args.buildplanner)
+        except (sqlite3.DatabaseError, OSError) as e:
+            if _in_use(e):
+                raise
+            print(f"poecoach: could not open the database: {e}", file=sys.stderr)
+            return EXIT_DB_OPEN
         try:
             svc.tick()
             return _HANDLERS[args.command](args, svc)
         finally:
             svc.close()
+    except BackupError as e:  # nothing was opened or migrated
+        print(f"poecoach: {e}", file=sys.stderr)
+        return EXIT_DB_BACKUP
     except sqlite3.OperationalError as e:
+        if not _in_use(e):
+            raise
         print(f"poecoach: database is busy, try again ({e})", file=sys.stderr)
         return EXIT_DB_BUSY

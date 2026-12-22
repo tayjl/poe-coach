@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>poe-coach v4: icon sheet</title>
+<!-- Source of icon-sheet.html. build_pages_v4b.py inlines fonts, tokens, PNGs and check text. -->
+<!-- inline:css -->
+<style>
+  html { background: var(--PIT); color: var(--BONE); }
+  body { margin: 0; padding: 16px 24px 40px; font: 400 14px/20px "Vollkorn", serif;
+         font-feature-settings: "lnum", "tnum", "kern"; }
+  h1 { font: 600 28px/32px "Vollkorn", serif; margin: 0 0 4px; }
+  h2 { font: 600 19px/24px "Vollkorn", serif; font-feature-settings: "smcp";
+       letter-spacing: 0.05em; margin: 28px 0 8px; }
+  p { margin: 0 0 8px; color: var(--BONE_2); max-width: 70ch; }
+  .note { color: var(--BONE_3); font-size: 12.5px; line-height: 16px; }
+  .scroll { overflow: auto; max-width: 100%; border: 1px solid var(--IRON_DIM); background: var(--GROUND); }
+  .scroll img { display: block; }
+  img.px { image-rendering: pixelated; }
+  pre { font: 12.5px/16px Consolas, "Courier New", monospace; color: var(--BONE_2); background: var(--GROUND);
+        border: 1px solid var(--IRON_DIM); padding: 8px 12px; overflow: auto; margin: 0 0 8px; }
+  :focus-visible { outline: 2px solid var(--MOLTEN); outline-offset: 2px; }
+</style>
+</head>
+<body>
+<h1>poe-coach v4: icon sheet</h1>
+<p class="note">Rendered by Qt (QSvgRenderer). Drawings: 16 px for 16 and 20, 24 px for 24, 32 px for 32 and up.</p>
+
+<h2 id="chosen">The star: rowel of six</h2>
+<p class="note">Rows: chosen, pierced centre; paused; alternate with an ember core. Panels: dark, light and accent taskbar. Sizes 16, 20, 24, 32, 48, 64 and 256 px.</p>
+<div class="scroll" tabindex="0"><img data-src="icon/star.png" width="1724" height="896" alt="The chosen star, its paused version and the ember-core alternate at seven sizes on three taskbar colours"></div>
+
+<h2 id="real">Real size, without smoothing at 4 times</h2>
+<p class="note">Each strip: 16, 24 and 32 px drawings on the dark, light and accent taskbar.</p>
+<div class="scroll" tabindex="0"><img data-src="icon/star-real.png" width="344" height="64" alt="Chosen star at 16, 24 and 32 px"></div>
+<div class="scroll" tabindex="0" style="margin-top: 8px"><img data-src="icon/star-paused-real.png" width="344" height="64" alt="Paused star at 16, 24 and 32 px"></div>
+<div class="scroll" tabindex="0" style="margin-top: 8px"><img data-src="icon/star-core-real.png" width="344" height="64" alt="Ember-core alternate at 16, 24 and 32 px"></div>
+<div class="scroll" tabindex="0" style="margin-top: 8px"><img class="px" data-src="icon/star-real.png" width="1376" height="256" alt="Chosen star enlarged 4 times"></div>
+<div class="scroll" tabindex="0" style="margin-top: 8px"><img class="px" data-src="icon/star-core-real.png" width="1376" height="256" alt="Ember-core alternate enlarged 4 times"></div>
+
+<h2 id="checks">Measurements</h2>
+<pre tabindex="0"><!-- text:sheets-qt-report.txt --></pre>
+</body>
+</html>

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from typing import Any
 
 from PySide6.QtCore import QRegularExpression, QThreadPool, Signal
@@ -55,9 +56,15 @@ def diff_text(ok: bool, diff: float) -> str:
 class CalibrateDialog(QDialog):
     action = Signal(str)  # a cause's action: open_quests | open_tree | capture:<slot>
 
-    def __init__(self, services: Any, parent: QWidget | None = None) -> None:
+    def __init__(
+        self,
+        services: Any,
+        parent: QWidget | None = None,
+        can_act: Callable[[str], bool] = lambda _action: True,
+    ) -> None:
         super().__init__(parent)
         self._services = services
+        self._can_act = can_act
         self.setWindowTitle("Compare with game")
         self.setMinimumWidth(560)
         outer = QVBoxLayout(self)
@@ -160,7 +167,7 @@ class CalibrateDialog(QDialog):
             h = QHBoxLayout(row_widget)
             h.setContentsMargins(0, 0, 0, 0)
             h.addWidget(make_label(f"◆ {cause.text}", wrap=True), 1)
-            if cause.action:
+            if cause.action and self._can_act(cause.action):
                 button = QPushButton(_action_label(cause.action))
                 button.clicked.connect(lambda _=False, a=cause.action: self.action.emit(a))
                 h.addWidget(button)

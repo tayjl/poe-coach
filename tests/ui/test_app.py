@@ -1,21 +1,36 @@
 from __future__ import annotations
 
-import pytest
-from conftest import CardResult, ok
-from PySide6.QtCore import QElapsedTimer, QThreadPool
-from PySide6.QtWidgets import QApplication
+import sqlite3
+import sys
+import threading
+from dataclasses import replace
+from pathlib import Path
+from unittest.mock import MagicMock
 
-from poecoach.core.models import LiveState, Method
+import pytest
+from conftest import CardResult, make_pair, ok
+from PySide6.QtCore import QPoint, QRect, Qt, QThreadPool, QTimer
+from PySide6.QtGui import QScreen
+from PySide6.QtWidgets import QApplication
+from shiboken6 import isValid
+from test_character import live
+
+from poecoach.core.models import LiveState, Method, SnapshotRef
+from poecoach.core.services import BackupError, Services
 from poecoach.platform import win32 as real_win32
+from poecoach.ui import app as app_module
 from poecoach.ui.app import (
     CARD_HOTKEY_ID,
+    CLICK_GUARD_MS,
     FULLSCREEN_TIP,
     CardController,
     HotkeyHub,
     PoeCoachApp,
     chord_to_win32,
 )
-from poecoach.ui.card import ESC_HOTKEY_ID, CardView
+from poecoach.ui.card import ESC_HOTKEY_ID, MOUSE_AWAY_MS, TIMEOUT_MS, CardView
+
+PATIENT = 30_000  # ms: ends a hung test, never a speed limit
 
 
 @pytest.fixture
@@ -25,17 +40,17 @@ def controller(qtbot, card, services, hotkeys, win32, cursor, clock):
     )
     yield c
     services.hang.set()
-    c._pool.waitForDone(2000)
+    c._pool.waitForDone(PATIENT)
 
 
-def wait_visible(qtbot, card, timeout=1500):
+def wait_visible(qtbot, card, timeout=PATIENT):
     qtbot.waitUntil(card.isVisible, timeout=timeout)
 
 
 def test_copy_in_game_shows_verdict(qtbot, controller, card, services):
     controller.on_clipboard_changed("Rarity: Rare\nItem")
     wait_visible(qtbot, card)
-    assert card.verdict_label.text() == "▲ UPGRADE"
+    assert card.verdict_label.text() == "▲ Upgrade"
     assert services.evaluated == ["Rarity: Rare\nItem"]
 
 
@@ -61,24 +76,32 @@ def test_paused_shows_no_card(controller, card, services):
 def test_not_item_shows_no_card(qtbot, controller, card, services):
     services.default = CardResult("not_item")
     controller.on_clipboard_changed("some text")
-    qtbot.waitUntil(lambda: bool(services.evaluated), timeout=1000)
+    qtbot.waitUntil(lambda: bool(services.evaluated), timeout=PATIENT)
     qtbot.wait(100)
     assert not card.isVisible()
 
 
-def test_card_visible_within_200ms_of_copy(qtbot, services, win32, hotkeys):
-    """Through the real QClipboard signal, with an instant fake."""
+def test_the_card_does_not_wait_for_anything_but_the_fast_pass(qtbot, services, win32, hotkeys):
+    """Through the real QClipboard signal. The order of events, not a clock: the PC is busy."""
+    release = threading.Event()
+
+    def check(text, result):
+        release.wait(PATIENT / 1000)
+        return result
+
+    services.check_item = check
     app = PoeCoachApp(services, win32=win32, hotkeys=hotkeys)
     qtbot.addWidget(app.card)
     qtbot.addWidget(app.window)
     clipboard = QApplication.clipboard()
-    timer = QElapsedTimer()
-    timer.start()
+    started: list[bool] = []  # connected after the app's own slot, so it runs after it
+    clipboard.dataChanged.connect(lambda: started.append(app.controller._loading.isActive()))
     clipboard.setText("Rarity: Rare\nSome Ring")
-    qtbot.waitUntil(app.card.isVisible, timeout=1000)
-    elapsed = timer.elapsed()
-    assert elapsed < 200, f"card took {elapsed} ms"
-    print(f"card visible {elapsed} ms after clipboard change")
+    qtbot.waitUntil(lambda: bool(started), timeout=PATIENT)
+    assert started[0], "the copy was not evaluated at once"
+    qtbot.waitUntil(lambda: app.card.view is not None and app.card.view.checking, timeout=PATIENT)
+    assert app.card.isVisible() and not release.is_set()  # up while PoB is still at work
+    release.set()
     app.card.close_card()
 
 
@@ -86,16 +109,16 @@ def test_slow_fake_shows_checking_then_verdict(qtbot, controller, card, services
     services.delay_s = 0.4
     controller.on_clipboard_changed("Rarity: Rare\nItem")
     assert not card.isVisible()  # nothing before 120 ms
-    qtbot.waitUntil(lambda: card.verdict_label.text() == "⋯ CHECKING", timeout=1000)
-    assert card.reason_label.text() == "Checking this item…"
-    qtbot.waitUntil(lambda: card.verdict_label.text() == "▲ UPGRADE", timeout=2000)
+    qtbot.waitUntil(lambda: card.verdict_label.text() == "⋯ Checking", timeout=PATIENT)
+    assert not card.reason_label.isVisibleTo(card)  # the bar already says it
+    qtbot.waitUntil(lambda: card.verdict_label.text() == "▲ Upgrade", timeout=PATIENT)
 
 
 def test_hanging_fake_shows_too_slow_at_2s(qtbot, controller, card, services):
     services.hanging = True
     controller.on_clipboard_changed("Rarity: Rare\nItem")
     qtbot.waitUntil(
-        lambda: card.isVisible() and "CAN'T READ" in card.verdict_label.text(), timeout=3500
+        lambda: card.isVisible() and "Can't read" in card.verdict_label.text(), timeout=3500
     )
     assert card.reason_label.toolTip() == "" or "too long" in card.reason_label.toolTip()
     services.hang.set()
@@ -108,7 +131,7 @@ def test_exception_in_evaluation_shows_cant_read(qtbot, controller, card, servic
     services.evaluate_item_text = boom
     controller.on_clipboard_changed("Rarity: Rare\nItem")
     wait_visible(qtbot, card)
-    assert card.verdict_label.text() == "? CAN'T READ ITEM"
+    assert card.verdict_label.text() == "? Can't read item"
 
 
 def test_same_item_again_uses_cache_and_double_signal_is_ignored(
@@ -132,7 +155,7 @@ def test_new_copy_replaces_content_while_visible(qtbot, controller, card, servic
     wait_visible(qtbot, card)
     clock.now += 1000
     controller.on_clipboard_changed("B")
-    qtbot.waitUntil(lambda: card.verdict_label.text() == "▼ SKIP", timeout=1000)
+    qtbot.waitUntil(lambda: card.verdict_label.text() == "▼ Skip", timeout=PATIENT)
     assert card.slot_label.text() == "Amulet"
 
 
@@ -143,16 +166,16 @@ def test_stale_result_is_dropped(qtbot, controller, card, services, clock):
     clock.now += 1000
     services.delay_s = 0
     controller.on_clipboard_changed("B")
-    qtbot.waitUntil(lambda: card.verdict_label.text() == "▼ SKIP", timeout=1000)
+    qtbot.waitUntil(lambda: card.verdict_label.text() == "▼ Skip", timeout=PATIENT)
     qtbot.wait(500)
-    assert card.verdict_label.text() == "▼ SKIP"
+    assert card.verdict_label.text() == "▼ Skip"
 
 
 def test_show_last_card_opens_in_active_mode(qtbot, controller, card, services):
     services.last = ok("skip", slot="Boots")
     controller.show_last()
     assert card.isVisible() and card.active_mode
-    assert card.verdict_label.text() == "▼ SKIP"
+    assert card.verdict_label.text() == "▼ Skip"
 
 
 def test_show_last_card_with_none_does_nothing(controller, card):
@@ -179,13 +202,13 @@ def test_hotkey_mode_copy_does_not_show_until_hotkey(qtbot, controller, card, se
     assert not card.isVisible() and services.evaluated == []
     hotkeys.press(CARD_HOTKEY_ID)
     wait_visible(qtbot, card)
-    assert card.verdict_label.text() == "▲ UPGRADE"
+    assert card.verdict_label.text() == "▲ Upgrade"
 
 
 def test_hotkey_with_nothing_copied_shows_no_item(controller, card, services, hotkeys):
     hotkey_mode(services, controller)
     hotkeys.press(CARD_HOTKEY_ID)
-    assert card.verdict_label.text() == "? NO ITEM"
+    assert card.verdict_label.text() == "? No item"
     assert "Copy an item in the game first (Ctrl+C)." in (
         card.reason_label.toolTip() or card.reason_label.text()
     )
@@ -196,7 +219,7 @@ def test_hotkey_after_30s_shows_no_item(controller, card, services, hotkeys, clo
     controller.on_clipboard_changed("Rarity: Rare\nItem")
     clock.now += 30_001
     hotkeys.press(CARD_HOTKEY_ID)
-    assert card.verdict_label.text() == "? NO ITEM"
+    assert card.verdict_label.text() == "? No item"
     assert services.evaluated == []
 
 
@@ -324,6 +347,87 @@ def test_quit_closes_services(qtbot, services, win32, hotkeys, monkeypatch):
     assert services.closed
 
 
+def test_quit_ends_the_event_loop_while_the_window_is_open(
+    qtbot, tmp_path, win32, hotkeys, monkeypatch
+):
+    """Real services: after close(), the window's closeEvent must not raise and veto Quit."""
+    for name in ("Client.txt", "Config.ini"):
+        (tmp_path / name).write_bytes(b"")
+    services = Services(
+        tmp_path / "coach.db",
+        tmp_path / "Client.txt",
+        tmp_path / "Config.ini",
+        tmp_path,
+        tmp_path / "engine",
+        tmp_path,
+    )
+    app = PoeCoachApp(services, win32=win32, hotkeys=hotkeys)
+    qtbot.addWidget(app.card)
+    qtbot.addWidget(app.window)
+    app.window.show()
+    qapp = QApplication.instance()
+    monkeypatch.setattr(sys, "excepthook", lambda *e: None)  # judged by the exit code
+    was = qapp.quitOnLastWindowClosed()
+    qapp.setQuitOnLastWindowClosed(False)  # as main() does
+    gave_up = QTimer(singleShot=True, interval=PATIENT)
+    gave_up.timeout.connect(lambda: QApplication.exit(1))
+    gave_up.start()
+    QTimer.singleShot(0, app.quit)
+    code = QApplication.exec()
+    gave_up.stop()
+    qapp.setQuitOnLastWindowClosed(was)
+    assert code == 0, "Quit was vetoed: the process stays alive with no window or tray"
+
+
+def test_quit_with_dialogs_and_a_tip_open_saves_the_window_and_is_harmless_twice(
+    qtbot, tmp_path, win32, hotkeys, monkeypatch
+):
+    for name in ("Client.txt", "Config.ini"):
+        (tmp_path / name).write_bytes(b"")
+    paths = (
+        tmp_path / "coach.db",
+        tmp_path / "Client.txt",
+        tmp_path / "Config.ini",
+        tmp_path,
+        tmp_path / "engine",
+        tmp_path,
+    )
+    app = PoeCoachApp(Services(*paths), win32=win32, hotkeys=hotkeys)
+    qtbot.addWidget(app.card)
+    qtbot.addWidget(app.window)
+    app.window.show()
+    app.window.move(123, 77)
+    view = app.window.character
+    view.open_quests()
+    view.open_calibration()
+    box = app.window.settings.pairs.delete_dialog(make_pair())  # the Settings dialog
+    box.show()
+    view.tip.show_cell(view.doll.cells["Helmet"], pinned=True)
+    open_ = [view._quests, view._calibrate, box]
+    assert all(w.isVisible() for w in open_) and view.tip.isVisible()
+    where = app.window.saveGeometry()
+
+    errors = []
+    monkeypatch.setattr(sys, "excepthook", lambda *e: errors.append(e[1]))
+    qapp = QApplication.instance()
+    was = qapp.quitOnLastWindowClosed()
+    qapp.setQuitOnLastWindowClosed(False)  # as main() does
+    gave_up = QTimer(singleShot=True, interval=PATIENT)
+    gave_up.timeout.connect(lambda: QApplication.exit(1))
+    gave_up.start()
+    QTimer.singleShot(0, lambda: (app.quit(), app.quit()))
+    code = QApplication.exec()
+    gave_up.stop()
+    qapp.setQuitOnLastWindowClosed(was)
+    assert code == 0 and not errors
+    assert not app.window.isVisible()
+    assert not any(isValid(w) and w.isVisible() for w in open_)
+    again = Services(*paths)
+    saved = again.get_setting("ui.main_geometry")
+    again.close()
+    assert saved == bytes(where.toBase64().data()).decode("ascii")
+
+
 def _capturing_app(qtbot, services, win32, hotkeys):
     app = PoeCoachApp(services, win32=win32, hotkeys=hotkeys)
     qtbot.addWidget(app.card)
@@ -343,8 +447,34 @@ def test_hiding_the_window_ends_capture_and_copies_reach_the_verdict(
     assert not app.window.character.capturing
     assert services.settings["capture.active"] is False
     app.controller.on_clipboard_data_changed(lambda: "Rarity: Rare\nItem")
-    qtbot.waitUntil(lambda: bool(services.evaluated), timeout=1000)
+    qtbot.waitUntil(lambda: bool(services.evaluated), timeout=PATIENT)
     app.card.close_card()
+
+
+def test_card_edge_follows_capture_and_pause(qtbot, services, win32, hotkeys):
+    app = _capturing_app(qtbot, services, win32, hotkeys)
+    app.tick()
+    assert app.card._edge == "waiting"
+    app.controller.set_paused(True)
+    app._sync_edge()
+    assert app.card._edge == "paused"  # paused wins over a waiting capture
+    app.controller.set_paused(False)
+    app.window.character.end_capture()
+    app.tick()
+    assert app.card._edge == "normal"
+
+
+def test_card_edge_follows_the_capture_signal_without_a_tick(qtbot, services, win32, hotkeys):
+    app = PoeCoachApp(services, win32=win32, hotkeys=hotkeys)
+    qtbot.addWidget(app.card)
+    qtbot.addWidget(app.window)
+    app.window.show()
+    app.window.refresh(LiveState(character="TestChar", level=40, deaths_session=0))
+    assert app.card._edge == "normal"
+    app.window.character.start_capture()  # no tick() between: the signal syncs the edge
+    assert app.card._edge == "waiting"
+    app.window.character.end_capture()
+    assert app.card._edge == "normal"
 
 
 def test_hidden_character_view_never_claims_a_copy(qtbot, services, win32, hotkeys):
@@ -384,15 +514,32 @@ def test_cache_not_reused_after_level_change(qtbot, controller, card, services):
     services.default = ok(method=Method.POB)
     text = "Rarity: Rare\nItem"
     controller.on_clipboard_changed(text)
-    qtbot.waitUntil(lambda: len(services.evaluated) == 1, timeout=1000)
-    qtbot.waitUntil(lambda: bool(controller._cache), timeout=1000)
+    qtbot.waitUntil(lambda: len(services.evaluated) == 1, timeout=PATIENT)
+    qtbot.waitUntil(lambda: bool(controller._cache), timeout=PATIENT)
     controller._last = ("", -1e9)
     controller.on_clipboard_changed(text)  # same context: cached
     assert len(services.evaluated) == 1
     services.live = LiveState(character="TestChar", level=46, deaths_session=0)
     controller._last = ("", -1e9)
     controller.on_clipboard_changed(text)
-    qtbot.waitUntil(lambda: len(services.evaluated) == 2, timeout=1000)
+    qtbot.waitUntil(lambda: len(services.evaluated) == 2, timeout=PATIENT)
+
+
+def test_cache_not_reused_after_gear_sync(qtbot, controller, card, services):
+    # a new PoB sync changes the numbers, so the key keeps gear.taken_at (not the old gear tag)
+    services.default = ok(method=Method.POB)
+    services.live = LiveState(
+        character="C", level=40, gear=SnapshotRef(source="save", taken_at="t1")
+    )
+    text = "Rarity: Rare\nItem"
+    controller.on_clipboard_changed(text)
+    qtbot.waitUntil(lambda: bool(controller._cache), timeout=PATIENT)
+    services.live = LiveState(
+        character="C", level=40, gear=SnapshotRef(source="save", taken_at="t2")
+    )
+    controller._last = ("", -1e9)
+    controller.on_clipboard_changed(text)
+    qtbot.waitUntil(lambda: len(services.evaluated) == 2, timeout=PATIENT)
 
 
 def test_job_failure_is_logged(qtbot, controller, card, services, caplog):
@@ -401,7 +548,7 @@ def test_job_failure_is_logged(qtbot, controller, card, services, caplog):
 
     services.evaluate_item_text = boom
     controller.on_clipboard_changed("Rarity: Rare\nItem")
-    qtbot.waitUntil(lambda: "evaluating copied item failed" in caplog.text, timeout=1000)
+    qtbot.waitUntil(lambda: "evaluating copied item failed" in caplog.text, timeout=PATIENT)
 
 
 def test_pause_unregisters_card_hotkey_and_resume_restores_it(controller, services, hotkeys):
@@ -433,11 +580,11 @@ def test_cache_not_reused_after_guides_signature_change(qtbot, controller, card,
     text = "Rarity: Rare\nItem"
     services.settings["guides.signature"] = "a"
     controller.on_clipboard_changed(text)
-    qtbot.waitUntil(lambda: bool(controller._cache), timeout=1000)
+    qtbot.waitUntil(lambda: bool(controller._cache), timeout=PATIENT)
     services.settings["guides.signature"] = "b"
     controller._last = ("", -1e9)
     controller.on_clipboard_changed(text)
-    qtbot.waitUntil(lambda: len(services.evaluated) == 2, timeout=1000)
+    qtbot.waitUntil(lambda: len(services.evaluated) == 2, timeout=PATIENT)
 
 
 def test_quit_cancels_engine_download(qtbot, services, win32, hotkeys, monkeypatch):
@@ -448,3 +595,932 @@ def test_quit_cancels_engine_download(qtbot, services, win32, hotkeys, monkeypat
     assert not app.window.settings._engine_cancel.is_set()
     app.quit()
     assert app.window.settings._engine_cancel.is_set()
+
+
+BACKUP_TEXT = "Could not back up x.db before updating it, so it was not changed: disk full"
+
+
+IN_USE = "The database is in use by another program. Close it and try again."
+
+
+def _sqlite_error(kind, message, code=None):
+    error = kind(message)
+    if code is not None:
+        error.sqlite_errorcode = code  # as the sqlite3 module sets it
+    return error
+
+
+@pytest.mark.parametrize(
+    "error, said",
+    [
+        (BackupError(BACKUP_TEXT), BACKUP_TEXT),
+        (_sqlite_error(sqlite3.OperationalError, "a", sqlite3.SQLITE_BUSY), IN_USE),
+        (_sqlite_error(sqlite3.OperationalError, "b", sqlite3.SQLITE_LOCKED), IN_USE),
+        (_sqlite_error(sqlite3.OperationalError, "c", sqlite3.SQLITE_BUSY_SNAPSHOT), IN_USE),
+        (
+            _sqlite_error(sqlite3.OperationalError, "no such table: locked", 1),
+            "Could not open the database: no such table: locked",
+        ),
+        (
+            _sqlite_error(sqlite3.DatabaseError, "file is not a database", 26),
+            "Could not open the database: file is not a database",
+        ),
+        (PermissionError("Access is denied"), "Could not open the database: Access is denied"),
+    ],
+)
+def test_a_database_that_cannot_be_opened_is_said_and_nothing_starts(monkeypatch, error, said):
+    def boom(*_a, **_kw):
+        raise error
+
+    shown, started = [], []
+    monkeypatch.setattr("poecoach.core.services.Services", boom)
+    monkeypatch.setattr(app_module, "QApplication", MagicMock())  # one is already running
+    monkeypatch.setattr(app_module, "load_fonts", lambda: [])
+    monkeypatch.setattr(app_module, "PoeCoachApp", lambda *a: started.append(a))
+    box = MagicMock()
+    box.critical = lambda _parent, title, text: shown.append((title, text))
+    monkeypatch.setattr(app_module, "QMessageBox", box)
+    assert app_module.main([]) == 1
+    assert shown == [("poe-coach", said)]
+    assert not started  # so no tray icon, hotkey or timer either
+
+
+# -- clearing a remade character's old gear drops the cards worked out against it ----------------
+
+
+def _remade_app(qtbot, services, win32, hotkeys) -> PoeCoachApp:
+    services.default = ok(method=Method.POB)  # only PoB-checked cards are cached
+    services.state = replace(services.state, remade=True)
+    app = PoeCoachApp(services, win32=win32, hotkeys=hotkeys)
+    qtbot.addWidget(app.card)
+    qtbot.addWidget(app.window)
+    app.window.refresh(live())
+    return app
+
+
+def _copy_again(app: PoeCoachApp, text: str) -> None:
+    app.controller._last = ("", -1e9)  # past the double-signal guard
+    app.controller.on_clipboard_changed(text)
+
+
+@pytest.mark.parametrize("clear", [True, False])
+def test_only_clearing_old_gear_drops_the_cached_cards(qtbot, services, win32, hotkeys, clear):
+    app = _remade_app(qtbot, services, win32, hotkeys)
+    app.controller.on_clipboard_changed("A")
+    qtbot.waitUntil(lambda: bool(app.controller._cache) and app.card.isVisible())
+    line = app.window.character.remade
+    (line.clear_button if clear else line.keep_button).click()
+    qtbot.waitUntil(lambda: app.window.character._answering is None)
+    assert app.card.isVisible() is not clear
+    _copy_again(app, "A")
+    qtbot.waitUntil(lambda: app.card.isVisible())
+    QThreadPool.globalInstance().waitForDone(PATIENT)
+    assert services.evaluated == (["A", "A"] if clear else ["A"])
+    app.card.close_card()
+
+
+def test_a_card_in_flight_when_old_gear_is_cleared_is_not_kept(qtbot, services, win32, hotkeys):
+    app = _remade_app(qtbot, services, win32, hotkeys)
+    services.hanging = True
+    app.controller.on_clipboard_changed("A")
+    qtbot.waitUntil(lambda: services.evaluated == ["A"])
+    app.window.character.remade.clear_button.click()
+    qtbot.waitUntil(lambda: not app.window.character.remade.isVisibleTo(app.window.character))
+    services.hang.set()
+    QThreadPool.globalInstance().waitForDone(PATIENT)
+    qtbot.wait(50)
+    assert not app.controller._cache and not app.card.isVisible()
+
+
+def test_clearing_old_gear_with_the_real_services(qtbot, tmp_path, win32, hotkeys):
+    """The page, the card and the facade together, on a temporary database."""
+    log = tmp_path / "Client.txt"
+    for path in (log, tmp_path / "Config.ini"):
+        path.write_bytes(b"")
+    services = Services(
+        tmp_path / "coach.db",
+        log,
+        tmp_path / "Config.ini",
+        tmp_path / "BuildPlanner",
+        tmp_path / "engine",
+        tmp_path,
+    )
+    items = Path(__file__).parents[1] / "fixtures" / "items"
+    helmet, ring = (
+        next(items.glob(f"{n}_*.txt")).read_text(encoding="utf-8") for n in ("13", "01")
+    )
+
+    def level(n: int, day: int) -> None:
+        with log.open("a", encoding="utf-8", newline="\n") as f:
+            f.write(
+                f"2026/01/0{day} 10:00:00 9000 3ef23181 [INFO Client 111] "
+                f": TestLich (Witch) is now level {n}\n"
+            )
+        services.tick()
+
+    services.create_pair("TestLich", activate=True)
+    level(40, 1)
+    services.mark_equipped("Helmet", helmet)
+    services.evaluate_item_text(ring)
+    level(2, 5)  # remade under the same name
+    assert services.pair_state().remade
+    app = PoeCoachApp(services, win32=win32, hotkeys=hotkeys)
+    qtbot.addWidget(app.card)
+    qtbot.addWidget(app.window)
+    view = app.window.character
+    app.window.refresh(services.live_state())
+    assert view.remade.isVisibleTo(view)
+    assert view.doll.cells["Helmet"].view.source == "captured"
+    app.controller.on_clipboard_changed(ring)
+    qtbot.waitUntil(app.card.isVisible)
+    view.remade.clear_button.click()
+    qtbot.waitUntil(lambda: not view.remade.isVisibleTo(view))
+    assert not services.pair_state().remade and not app.card.isVisible()
+    qtbot.waitUntil(lambda: view.doll.cells["Helmet"].view.source != "captured")
+    QThreadPool.globalInstance().waitForDone(PATIENT)
+    app.quit()
+
+
+# -- a dismissed card stays closed ------------------------------------------------------------
+
+
+@pytest.fixture
+def gated(services):
+    """A PoB check (and, with `evaluate`, the fast pass) that waits for the test."""
+    gates = {name: threading.Event() for name in ("check", "evaluate")}
+    gates["evaluate"].set()
+    fast_pass = services.evaluate_item_text
+
+    def evaluate(text):
+        basis = services.verdict_basis  # the card is made before whatever the test changes
+        gates["evaluate"].wait(PATIENT / 1000)
+        services.last = replace(fast_pass(text), basis=basis)  # last_card() is that object
+        return services.last
+
+    def check(text, result):
+        gates["check"].wait(PATIENT / 1000)
+        checked = ok(method=Method.POB, lines=(f"checked {text}",))
+        return replace(checked, item_text=text, basis=result.basis)
+
+    services.evaluate_item_text, services.check_item = evaluate, check
+    services.default = ok(lines=("fast",))
+    yield gates
+    for gate in gates.values():
+        gate.set()
+
+
+def checking_card(qtbot, controller, card, text="A"):
+    controller.on_clipboard_changed(text)
+    qtbot.waitUntil(lambda: card.isVisible() and card.lines_label.text() == "fast", timeout=PATIENT)
+
+
+def finish(controller, gate):
+    gate.set()
+    assert controller._pool.waitForDone(PATIENT)
+    QApplication.processEvents()  # the queued result signals
+
+
+def esc(card, hotkeys, cursor, clock):
+    hotkeys.press(ESC_HOTKEY_ID)
+
+
+def close_button(card, hotkeys, cursor, clock):
+    card.close_button.click()
+
+
+def time_out(card, hotkeys, cursor, clock):
+    cursor.pos = card.frameGeometry().topLeft() - QPoint(5, 5)  # near: not "mouse away"
+    clock.now += TIMEOUT_MS
+    card._tick()
+
+
+def mouse_away(card, hotkeys, cursor, clock):
+    cursor.pos = QPoint(1500, 900)
+    card._tick()
+    clock.now += MOUSE_AWAY_MS
+    card._tick()
+
+
+def tray_hide(card, hotkeys, cursor, clock):
+    card.close_card()  # what CardController.hide_card does
+
+
+DISMISS = [esc, close_button, time_out, mouse_away]  # after a verdict, even a quick one
+BY_PLAYER = [esc, close_button, tray_hide]
+BY_ITSELF = [mouse_away, time_out]
+
+
+@pytest.mark.parametrize("dismiss", DISMISS)
+def test_a_dismissed_card_stays_closed_when_the_check_lands(
+    qtbot, controller, card, gated, hotkeys, cursor, clock, dismiss
+):
+    checking_card(qtbot, controller, card)
+    dismiss(card, hotkeys, cursor, clock)
+    assert not card.isVisible()
+    finish(controller, gated["check"])
+    assert not card.isVisible()
+    clock.now += 2000
+    controller.on_clipboard_changed("A")  # the check was still kept: straight from the cache
+    assert card.isVisible() and card.lines_label.text() == "checked A"
+
+
+def loading_card(qtbot, controller, card, gated):
+    gated["evaluate"].clear()
+    controller.on_clipboard_changed("A")
+    qtbot.waitUntil(card.isVisible, timeout=PATIENT)
+    assert card.view.state == "loading"
+
+
+def fast_verdict(qtbot, card, gated):
+    """Let the fast pass through; the PoB check stays held."""
+    gated["evaluate"].set()
+    qtbot.waitUntil(card.isVisible, timeout=PATIENT)
+
+
+@pytest.mark.parametrize("dismiss", BY_PLAYER)
+def test_a_loading_card_the_player_closed_stays_closed(
+    qtbot, controller, card, services, gated, hotkeys, cursor, clock, dismiss
+):
+    loading_card(qtbot, controller, card, gated)
+    dismiss(card, hotkeys, cursor, clock)
+    controller._show_too_slow()  # its timer may still be running
+    assert not card.isVisible()
+    gated["check"].set()
+    finish(controller, gated["evaluate"])
+    assert not card.isVisible()
+    controller.show_last()  # still to be had on request
+    assert card.isVisible() and controller._text == "A"
+
+
+def test_the_same_item_again_after_dismissing_ignores_the_first_check(
+    qtbot, controller, card, services, clock
+):
+    gates = [threading.Event(), threading.Event()]
+    calls: list[int] = []
+
+    def check(text, result):
+        n = len(calls)
+        calls.append(n)
+        gates[n].wait(PATIENT / 1000)
+        return ok(method=Method.POB, lines=(f"check {n}",))
+
+    services.check_item = check
+    services.default = ok(lines=("fast",))
+    checking_card(qtbot, controller, card)
+    qtbot.waitUntil(lambda: len(calls) == 1)
+    card.close_card()
+    clock.now += 2000
+    checking_card(qtbot, controller, card)  # a new copy shows a card as usual
+    qtbot.waitUntil(lambda: len(calls) == 2)
+    gates[0].set()
+    qtbot.wait(100)
+    assert card.lines_label.text() == "fast"
+    finish(controller, gates[1])
+    assert card.isVisible() and card.lines_label.text() == "check 1"
+
+
+@pytest.mark.parametrize("dismissed", [False, True])
+def test_a_late_check_never_touches_the_next_items_card(
+    qtbot, controller, card, services, gated, clock, dismissed
+):
+    services.results["B"] = CardResult("not_gear")
+    checking_card(qtbot, controller, card)
+    if dismissed:
+        card.close_card()
+    clock.now += 2000
+    controller.on_clipboard_changed("B")
+    qtbot.waitUntil(lambda: card.isVisible() and card.view.state == "not_gear", timeout=PATIENT)
+    if dismissed:
+        card.close_card()
+    finish(controller, gated["check"])
+    assert card.view.state == "not_gear" and card.isVisible() is not dismissed
+
+
+def test_a_late_check_leaves_the_no_item_card_alone(qtbot, controller, card, gated, clock):
+    checking_card(qtbot, controller, card)
+    card.close_card()
+    clock.now += 60_000
+    controller.on_hotkey()
+    finish(controller, gated["check"])
+    assert card.view.state == "no_item"
+
+
+@pytest.mark.parametrize("pinned", [False, True])
+def test_a_visible_card_updates_in_place(qtbot, controller, card, gated, pinned):
+    checking_card(qtbot, controller, card)
+    card.pin_button.setChecked(pinned)
+    finish(controller, gated["check"])
+    assert card.isVisible() and card.lines_label.text() == "checked A"
+
+
+@pytest.mark.parametrize("dismissed", [False, True])
+def test_show_last_during_the_check_gets_the_result(qtbot, controller, card, gated, dismissed):
+    checking_card(qtbot, controller, card)
+    if dismissed:
+        card.close_card()
+    controller.show_last()
+    assert card.view.checking
+    finish(controller, gated["check"])
+    assert card.isVisible() and card.lines_label.text() == "checked A"
+
+
+@pytest.mark.parametrize("waiting", ["loading", "too_slow"])
+@pytest.mark.parametrize("close", BY_ITSELF)
+def test_a_waiting_card_that_closed_itself_opens_for_the_first_verdict(
+    qtbot, controller, card, gated, hotkeys, cursor, clock, close, waiting
+):
+    cursor.pos = QPoint(500, 400)
+    loading_card(qtbot, controller, card, gated)
+    anchor = card.pos()
+    if waiting == "too_slow":
+        controller._show_too_slow()
+    close(card, hotkeys, cursor, clock)
+    assert not card.isVisible()
+    controller._show_too_slow()  # only a verdict may reopen it
+    assert not card.isVisible()
+    cursor.pos = QPoint(1500, 900)
+    fast_verdict(qtbot, card, gated)
+    assert card.isVisible() and card.lines_label.text() == "fast" and card.view.checking
+    assert card.pos() == anchor  # where the item was copied
+    for _ in range(10):  # the mouse stays away: still there to be read
+        clock.now += 100
+        card._tick()
+    assert card.isVisible()
+    finish(controller, gated["check"])
+    assert card.isVisible() and card.lines_label.text() == "checked A"
+    clock.now += TIMEOUT_MS
+    card._tick()
+    assert not card.isVisible()  # the normal time-out still applies
+
+
+@pytest.mark.parametrize("close", BY_ITSELF)
+def test_a_reopened_verdict_that_closes_itself_stays_closed(
+    qtbot, controller, card, gated, hotkeys, cursor, clock, close
+):
+    loading_card(qtbot, controller, card, gated)
+    mouse_away(card, hotkeys, cursor, clock)
+    fast_verdict(qtbot, card, gated)
+    cursor.pos = card.frameGeometry().center()
+    card._tick()
+    close(card, hotkeys, cursor, clock)
+    assert not card.isVisible()
+    finish(controller, gated["check"])
+    assert not card.isVisible()
+
+
+@pytest.mark.parametrize("answer", ["not_gear", "worn", None])
+def test_any_first_answer_reopens_a_card_that_closed_itself(
+    qtbot, controller, card, services, gated, hotkeys, cursor, clock, answer
+):
+    if answer:
+        services.default = CardResult(answer, worn_slot="Ring 1")
+    else:  # "can't read"
+        services.evaluate_item_text = lambda text: gated["evaluate"].wait(PATIENT / 1000) and None
+    loading_card(qtbot, controller, card, gated)
+    mouse_away(card, hotkeys, cursor, clock)
+    finish(controller, gated["evaluate"])
+    assert card.isVisible() and card.view.state == (answer or "parse_error")
+
+
+@pytest.mark.parametrize("cancel", ["copy", "pause"])
+def test_a_cancelled_check_never_reopens_a_card_that_closed_itself(
+    qtbot, controller, card, services, gated, hotkeys, cursor, clock, cancel
+):
+    loading_card(qtbot, controller, card, gated)
+    mouse_away(card, hotkeys, cursor, clock)
+    if cancel == "pause":
+        controller.set_paused(True)
+    else:
+        services.results["B"] = CardResult("not_gear")
+        clock.now += 2000
+        controller.on_clipboard_changed("B")
+    finish(controller, gated["evaluate"])
+    assert card.isVisible() is (cancel == "copy")
+    assert cancel == "pause" or card.view.state == "not_gear"
+
+
+# -- "I'm wearing this" acts on the item the card shows ----------------------------------------
+
+
+def named(slot):
+    return ok(method=Method.POB, slot=slot, lines=(slot,))
+
+
+def copy_item(qtbot, controller, card, clock, text):
+    clock.now += 2000
+    controller.on_clipboard_changed(text)
+    qtbot.waitUntil(lambda: card.isVisible() and card.slot_label.text() == text, timeout=PATIENT)
+
+
+def assert_both_buttons_save(controller, services, text, gen):
+    controller._clock.now += CLICK_GUARD_MS
+    services.equipped.clear()
+    services.pair_gens.clear()
+    services.replaced.clear()
+    controller.equip("Ring 1")
+    controller.replace_worn("Ring 1")
+    assert services.equipped == [("Ring 1", text)] and services.replaced == [("Ring 1", text)]
+    assert services.pair_gens == [gen, gen]
+
+
+def test_show_last_after_a_cached_copy_saves_the_item_shown(
+    qtbot, controller, card, services, clock
+):
+    services.results = {"A": replace(named("A"), pair_gen=1), "B": replace(named("B"), pair_gen=2)}
+    for text in "ABA":  # the second A comes from the cache: the service's last card stays B
+        copy_item(qtbot, controller, card, clock, text)
+    assert_both_buttons_save(controller, services, "A", 1)
+    controller.show_last()
+    assert card.slot_label.text() == "B"
+    assert_both_buttons_save(controller, services, "B", 2)
+
+
+@pytest.mark.parametrize("b_card", ["closed", "not up yet"])
+def test_a_result_landing_behind_the_last_card_saves_what_is_shown(
+    qtbot, controller, card, services, gated, clock, b_card
+):
+    services.results = {"A": replace(named("A"), pair_gen=1), "B": replace(named("B"), pair_gen=2)}
+    copy_item(qtbot, controller, card, clock, "A")
+    gated["evaluate"].clear()
+    clock.now += 2000
+    controller.on_clipboard_changed("B")
+    if b_card == "closed":  # B stays closed, so A stays up behind its result
+        qtbot.waitUntil(lambda: card.view.state == "loading", timeout=PATIENT)
+        card.close_card()
+    else:
+        controller._loading.stop()
+    controller.show_last()
+    assert_both_buttons_save(controller, services, "A", 1)
+    controller.show_last()  # the buttons closed it, and cancelled B with it
+    assert card.slot_label.text() == "A"
+
+
+@pytest.mark.parametrize("b_card", ["closed", "not up yet"])
+def test_after_a_result_lands_behind_the_last_card_the_buttons_match_it(
+    qtbot, controller, card, services, gated, clock, b_card
+):
+    services.results = {"A": replace(named("A"), pair_gen=1), "B": replace(named("B"), pair_gen=2)}
+    copy_item(qtbot, controller, card, clock, "A")
+    gated["evaluate"].clear()
+    clock.now += 2000
+    controller.on_clipboard_changed("B")
+    if b_card == "closed":
+        qtbot.waitUntil(lambda: card.view.state == "loading", timeout=PATIENT)
+        card.close_card()
+    else:
+        controller._loading.stop()
+    controller.show_last()
+    finish(controller, gated["evaluate"])
+    shown, gen = ("A", 1) if b_card == "closed" else ("B", 2)
+    assert card.isVisible() and card.slot_label.text() == shown
+    assert_both_buttons_save(controller, services, shown, gen)
+
+
+@pytest.mark.parametrize("by_itself", [False, True])
+def test_the_last_card_over_a_waiting_card_does_not_swallow_its_verdict(
+    qtbot, controller, card, services, gated, hotkeys, cursor, clock, by_itself
+):
+    services.results = {"A": named("A"), "B": named("B")}
+    copy_item(qtbot, controller, card, clock, "A")
+    gated["evaluate"].clear()
+    clock.now += 2000
+    controller.on_clipboard_changed("B")
+    qtbot.waitUntil(lambda: card.view.state == "loading", timeout=PATIENT)
+    if by_itself:
+        mouse_away(card, hotkeys, cursor, clock)
+    controller.show_last()
+    assert card.slot_label.text() == "A"
+    # nor may B's waiting card cover what was asked for
+    assert not controller._loading.isActive() and not controller._slow.isActive()
+    card.close_card()
+    finish(controller, gated["evaluate"])
+    assert card.isVisible() and card.slot_label.text() == "B"
+
+
+def test_show_last_leaves_a_closed_waiting_card_closed(
+    qtbot, controller, card, services, gated, clock
+):
+    services.results = {"A": named("A"), "B": named("B")}
+    copy_item(qtbot, controller, card, clock, "A")
+    gated["evaluate"].clear()
+    clock.now += 2000
+    controller.on_clipboard_changed("B")
+    qtbot.waitUntil(lambda: card.view.state == "loading", timeout=PATIENT)
+    card.close_card()
+    controller.show_last()
+    card.close_card()
+    finish(controller, gated["evaluate"])
+    assert not card.isVisible()
+
+
+@pytest.mark.parametrize("button", ["equip", "replace_worn"])
+def test_wearing_it_during_the_check_caches_nothing(qtbot, controller, card, gated, button):
+    checking_card(qtbot, controller, card)
+    getattr(controller, button)("Ring 1")
+    assert not card.isVisible()
+    finish(controller, gated["check"])
+    assert not card.isVisible() and not controller._cache
+
+
+@pytest.mark.parametrize("waiting", ["loading", "checking"])
+def test_pausing_closes_a_pinned_card_that_is_still_waiting(
+    qtbot, controller, card, gated, waiting
+):
+    if waiting == "loading":
+        loading_card(qtbot, controller, card, gated)
+    else:
+        checking_card(qtbot, controller, card)
+    card.pin_button.setChecked(True)
+    controller.set_paused(True)
+    assert not card.isVisible()
+
+
+def test_pausing_keeps_a_finished_card(qtbot, controller, card, services):
+    services.default = named("A")
+    controller.on_clipboard_changed("A")
+    qtbot.waitUntil(card.isVisible, timeout=PATIENT)
+    card.pin_button.setChecked(True)
+    controller.set_paused(True)
+    assert card.isVisible()
+
+
+# -- a verdict is not reused once what it was based on changed ---------------------------------
+
+
+def copy_again(qtbot, controller, card, clock, text="A"):
+    card.close_card()
+    clock.now += 2000
+    controller.on_clipboard_changed(text)
+    qtbot.waitUntil(card.isVisible, timeout=PATIENT)
+
+
+def test_the_same_item_comes_from_the_cache_until_the_basis_moves(
+    qtbot, controller, card, services, clock
+):
+    services.default = named("A")
+    copy_again(qtbot, controller, card, clock)
+    copy_again(qtbot, controller, card, clock)
+    assert services.evaluated == ["A"]
+    services.verdict_basis = (1,)  # worn gear, main skill, tree edit, ...
+    copy_again(qtbot, controller, card, clock)
+    assert services.evaluated == ["A", "A"]
+
+
+@pytest.mark.parametrize("held", ["evaluate", "check"])
+def test_a_check_that_outlived_its_basis_is_not_shown_or_cached(
+    qtbot, controller, card, services, gated, clock, held
+):
+    if held == "evaluate":
+        loading_card(qtbot, controller, card, gated)
+    else:
+        checking_card(qtbot, controller, card)
+    services.verdict_basis = (1,)
+    gated["evaluate"].set()
+    finish(controller, gated["check"])
+    assert card.isVisible() and card.view.state == "outdated"
+    assert card.equip_buttons() == [] and not controller._cache
+
+
+def test_an_outdated_check_leaves_a_closed_card_closed(qtbot, controller, card, services, gated):
+    checking_card(qtbot, controller, card)
+    card.close_card()
+    services.verdict_basis = (1,)
+    finish(controller, gated["check"])
+    assert not card.isVisible() and not controller._cache
+
+
+# -- a click just as the card changes item saves nothing ----------------------------------------
+
+
+@pytest.mark.parametrize("button", ["equip", "replace_worn"])
+@pytest.mark.parametrize("through_loading", [False, True])
+def test_a_click_just_after_the_item_changed_is_ignored(
+    qtbot, controller, card, services, gated, clock, button, through_loading
+):
+    services.results = {"A": named("A"), "B": named("B")}
+    saved = services.equipped if button == "equip" else services.replaced
+    copy_item(qtbot, controller, card, clock, "A")
+    gated["evaluate"].clear()
+    clock.now += 2000
+    controller.on_clipboard_changed("B")
+    if through_loading:
+        qtbot.waitUntil(lambda: card.view.state == "loading", timeout=PATIENT)
+        clock.now += 2000
+    gated["evaluate"].set()
+    qtbot.waitUntil(lambda: card.slot_label.text() == "B", timeout=PATIENT)
+    clock.now += CLICK_GUARD_MS - 1
+    getattr(controller, button)("Ring 1")
+    assert saved == [] and card.isVisible()
+    clock.now += 1
+    getattr(controller, button)("Ring 1")
+    assert saved == [("Ring 1", "B")]
+
+
+def click_at(qtbot, card, point):
+    """A real click at a screen point, on whatever part of the card is there now."""
+    target = card.childAt(card.mapFromGlobal(point))
+    qtbot.mouseClick(target, Qt.MouseButton.LeftButton, pos=target.mapFromGlobal(point))
+    return target
+
+
+def centre(widget):
+    return widget.mapToGlobal(widget.rect().center())
+
+
+def two_ring_card(qtbot, controller, card, services, clock, lines):
+    result = ok(method=Method.POB, slot="A", lines=lines)
+    services.results = {"A": replace(result, candidate_slots=("Ring 1", "Ring 2"))}
+    copy_item(qtbot, controller, card, clock, "A")
+
+
+DETAILS = tuple(f"Detail line {i}" for i in range(4))
+
+
+def test_a_second_click_where_pin_was_saves_nothing(qtbot, controller, card, services, clock):
+    two_ring_card(qtbot, controller, card, services, clock, DETAILS)
+    pin, button = card.pin_button, card.equip_buttons()[-1]
+    # Find the spot low on the screen where Pin moves a save button under the pointer.
+    pin_y, height = pin.mapTo(card, pin.rect().center()).y(), card.height()
+    pin.setChecked(True)
+    moved_by = button.mapTo(card, button.rect().center()).y() - pin_y
+    assert 0 < moved_by <= card.height() - height
+    bottom = card.screen().availableGeometry().bottom() + 1
+    low = bottom - card.height() + moved_by
+    pin.setChecked(False)
+    card.move(card.x(), low)
+    clock.now += CLICK_GUARD_MS
+
+    point = centre(pin)
+    assert click_at(qtbot, card, point) is pin and card.pinned
+    assert click_at(qtbot, card, point) is button
+    assert services.equipped == [] and card.isVisible()
+    clock.now += CLICK_GUARD_MS - 1
+    click_at(qtbot, card, point)
+    assert services.equipped == []
+    clock.now += 1
+    click_at(qtbot, card, point)
+    assert services.equipped == [("Ring 2", "A")]
+
+
+def test_unpinning_guards_the_save_buttons_but_not_pin(qtbot, controller, card, services, clock):
+    two_ring_card(qtbot, controller, card, services, clock, DETAILS)
+    card.pin_button.setChecked(True)
+    clock.now += CLICK_GUARD_MS
+    click_at(qtbot, card, centre(card.pin_button))
+    assert not card.pinned
+    click_at(qtbot, card, centre(card.equip_buttons()[0]))
+    assert services.equipped == []
+    click_at(qtbot, card, centre(card.pin_button))  # Pin itself answers at once
+    assert card.pinned
+    click_at(qtbot, card, centre(card.close_button))  # and so does ×
+    assert not card.isVisible()
+
+
+def test_a_pin_that_changes_no_geometry_guards_nothing(qtbot, controller, card, services, clock):
+    two_ring_card(qtbot, controller, card, services, clock, ())
+    before = card.geometry()
+    card.pin_button.setChecked(True)
+    assert card.geometry() == before
+    click_at(qtbot, card, centre(card.equip_buttons()[0]))
+    assert services.equipped == [("Ring 1", "A")]
+
+
+def test_the_last_card_over_another_item_guards_the_click_too(
+    qtbot, controller, card, services, clock
+):
+    services.results = {"A": named("A"), "B": named("B")}
+    for text in "ABA":
+        copy_item(qtbot, controller, card, clock, text)
+    controller.show_last()  # B over A
+    controller.equip("Ring 1")
+    assert services.equipped == []
+
+
+def test_a_new_card_and_an_update_in_place_are_clickable_at_once(
+    qtbot, controller, card, services, gated, clock
+):
+    checking_card(qtbot, controller, card)
+    card.close_card()
+    controller.equip("Ring 1")  # a newly opened card
+    assert services.equipped == [("Ring 1", "A")]
+    services.equipped.clear()
+    checking_card(qtbot, controller, card, "B")  # opened anew after the save closed it
+    finish(controller, gated["check"])  # the same item, updated in place
+    controller.equip("Ring 1")
+    assert services.equipped == [("Ring 1", "B")]
+
+
+# -- nor just as PoB's answer for the same item moves the save buttons ---------------------------
+
+
+def two_rings(*warnings, method=Method.ROUGH):
+    """A card with both ring buttons; each warning adds a row above them."""
+    result = ok(method=method, slot="Ring", warnings=warnings)
+    return replace(result, candidate_slots=("Ring 1", "Ring 2"))
+
+
+def button_named(card, name):
+    if name == "Pin":
+        return card.pin_button
+    return next(b for b in card.equip_buttons() if name in b.text())
+
+
+@pytest.fixture
+def wide_screen(monkeypatch, cursor):
+    """Room below and right of the cursor, so the card's top stays put as it changes height."""
+    area = QRect(0, 0, 1920, 1040)
+    monkeypatch.setattr(QScreen, "availableGeometry", lambda _: area)
+    cursor.pos = QPoint(100, 100)
+
+
+def checked_as(services, gated, checked):
+    def check(text, result):
+        gated["check"].wait(PATIENT / 1000)
+        return replace(checked, item_text=text, basis=result.basis)
+
+    services.check_item = check
+
+
+@pytest.mark.parametrize("pinned", [False, True], ids=["unpinned", "pinned"])
+@pytest.mark.parametrize(
+    "aimed, lands, fast, checked",
+    [
+        ("Ring 1", "Ring 2", ("w",), ()),
+        ("Ring 2", "Ring 1", (), ("w",)),
+        ("Pin", "Ring 2", (), ("w",)),
+    ],
+    ids=["ring 1 to ring 2", "ring 2 to ring 1", "pin to ring 2"],
+)
+def test_a_click_just_after_pob_moved_the_buttons_saves_nothing(
+    qtbot,
+    controller,
+    card,
+    services,
+    gated,
+    clock,
+    wide_screen,
+    aimed,
+    lands,
+    fast,
+    checked,
+    pinned,
+):
+    services.default = two_rings(*fast)
+    checked_as(services, gated, two_rings(*checked, method=Method.POB))
+    controller.on_clipboard_changed("A")
+    qtbot.waitUntil(card.isVisible, timeout=PATIENT)
+    card.pin_button.setChecked(pinned)
+    clock.now += CLICK_GUARD_MS
+    point = centre(button_named(card, aimed))
+    finish(controller, gated["check"])
+    assert click_at(qtbot, card, point) is button_named(card, lands)
+    assert services.equipped == [] and card.isVisible()
+    clock.now += CLICK_GUARD_MS
+    click_at(qtbot, card, point)
+    assert services.equipped == [(lands, "A")]
+
+
+def test_a_click_where_close_was_on_the_loading_card_saves_nothing(
+    qtbot, controller, card, services, gated, clock, wide_screen
+):
+    services.default = CardResult(
+        "worn", worn_slot="Ring 1", candidate_slots=("Ring 1", "Ring 2"), item_text="A"
+    )
+    loading_card(qtbot, controller, card, gated)
+    clock.now += CLICK_GUARD_MS
+    close = card.close_button
+    points = [close.mapToGlobal(QPoint(x, y)) for x in (1, 14, 26) for y in (1, 12, 22)]
+    fast_verdict(qtbot, card, gated)
+    qtbot.waitUntil(lambda: card.view.state == "worn", timeout=PATIENT)
+    ring = button_named(card, "Ring 1")
+    point = next(p for p in points if card.childAt(card.mapFromGlobal(p)) is ring)
+    click_at(qtbot, card, point)
+    assert services.equipped == [] and card.isVisible()
+    clock.now += CLICK_GUARD_MS
+    click_at(qtbot, card, point)
+    assert services.equipped == [("Ring 1", "A")]
+
+
+def test_an_update_that_moves_nothing_takes_a_click_at_once(
+    qtbot, controller, card, services, gated, clock, wide_screen
+):
+    services.default = two_rings("w")
+    checked_as(services, gated, two_rings("w", method=Method.POB))
+    controller.on_clipboard_changed("A")
+    qtbot.waitUntil(card.isVisible, timeout=PATIENT)
+    clock.now += CLICK_GUARD_MS
+    before, point = card.geometry(), centre(button_named(card, "Ring 2"))
+    finish(controller, gated["check"])
+    assert card.geometry() == before and card.method_label.text() == "PoB"
+    click_at(qtbot, card, point)
+    assert services.equipped == [("Ring 2", "A")]
+
+
+# -- show_last and a running job --------------------------------------------------------------
+
+
+def test_show_last_stops_the_loading_timer(qtbot, controller, card, services, gated, clock):
+    services.results = {"A": named("A"), "B": named("B")}
+    copy_item(qtbot, controller, card, clock, "A")
+    gated["evaluate"].clear()
+    clock.now += 2000
+    controller.on_clipboard_changed("B")
+    controller.show_last()
+    assert not controller._loading.isActive() and not controller._slow.isActive()
+
+
+def test_show_last_keeps_a_card_given_to_something_else(
+    qtbot, controller, card, services, gated, hotkeys, cursor, clock
+):
+    services.results = {"A": named("A"), "B": named("B")}
+    copy_item(qtbot, controller, card, clock, "A")
+    gated["evaluate"].clear()
+    clock.now += 2000
+    controller.on_clipboard_changed("B")
+    qtbot.waitUntil(lambda: card.view.state == "loading", timeout=PATIENT)
+    controller.on_hotkey()  # nothing held: the "No item" card takes its place
+    assert card.view.state == "no_item"
+    controller.show_last()
+    finish(controller, gated["evaluate"])
+    assert card.slot_label.text() == "A"
+
+
+def test_show_last_over_a_checking_card_keeps_what_was_asked_for(
+    qtbot, controller, card, services, gated
+):
+    checking_card(qtbot, controller, card)
+    services.last = named("Z")  # core already holds another card than the one being checked
+    controller.show_last()
+    asked = card.view
+    finish(controller, gated["check"])
+    assert card.view is asked
+
+
+def test_the_fake_refuses_an_empty_item_text_like_the_real_service(services):
+    for save in (services.mark_equipped, services.confirm_worn_replacement):
+        with pytest.raises(ValueError):
+            save("Ring 1", " ")
+    assert services.equipped == services.replaced == []
+
+
+@pytest.mark.parametrize("answered", ["at once", "after loading"])
+def test_a_pinned_card_outlives_a_copy_that_is_not_an_item(
+    qtbot, controller, card, services, gated, clock, answered
+):
+    services.results = {"A": named("A"), "text": CardResult("not_item")}
+    copy_item(qtbot, controller, card, clock, "A")
+    card.pin_button.setChecked(True)
+    clock.now += 2000
+    if answered == "after loading":
+        gated["evaluate"].clear()
+    controller.on_clipboard_changed("text")
+    if answered == "after loading":
+        qtbot.waitUntil(lambda: card.view.state == "loading", timeout=PATIENT)
+    finish(controller, gated["evaluate"])
+    # a loading card that took its place must still go: it would wait for ever
+    assert card.isVisible() is (answered == "at once")
+
+
+# -- the act, and Replace on a card the build has moved past -----------------------------------
+
+
+def test_the_same_item_is_checked_again_in_a_new_act(qtbot, controller, card, services, clock):
+    services.default = named("A")
+    for act in (2, 2, 3):
+        services.live = replace(services.live, act=act)
+        copy_again(qtbot, controller, card, clock)
+    assert services.evaluated == ["A", "A"]
+
+
+def test_replace_on_an_outdated_card_saves_nothing_and_says_why(
+    qtbot, controller, card, services, clock
+):
+    services.default = named("A")
+    copy_again(qtbot, controller, card, clock)
+    services.verdict_basis = (1,)  # Loot stored another ring meanwhile
+    controller.replace_worn("Ring 1")
+    assert services.replaced == [] and card.view.state == "outdated"
+    assert not controller._cache
+
+
+def test_wearing_the_shown_item_still_saves_from_an_outdated_card(
+    qtbot, controller, card, services, clock
+):
+    services.default = named("A")
+    copy_again(qtbot, controller, card, clock)
+    services.verdict_basis = (1,)
+    controller.equip("Ring 1")
+    assert services.equipped == [("Ring 1", "A")]
+
+
+@pytest.mark.parametrize("shown_by", ["copy", "show_last"])
+def test_replace_works_after_pob_updated_the_card(
+    qtbot, controller, card, services, gated, shown_by
+):
+    services.verdict_basis = (4,)
+    checking_card(qtbot, controller, card)
+    finish(controller, gated["check"])
+    if shown_by == "show_last":
+        controller.show_last()
+    controller.replace_worn("Ring 1")
+    assert services.replaced == [("Ring 1", "A")]

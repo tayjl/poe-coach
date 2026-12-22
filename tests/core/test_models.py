@@ -8,11 +8,13 @@ from poecoach.core.models import (
     ActionSource,
     AttributeDelta,
     BuildState,
+    BuildStats,
     CalCause,
     CalibrationResult,
     CalRow,
     CaptureResult,
     CaptureSlot,
+    CardHistoryRow,
     Confidence,
     EngineState,
     EngineStatus,
@@ -148,6 +150,7 @@ MODELS = [
     Verdict(
         kind=VerdictKind.GUIDE_PICK, method=Method.POB, life=900, es=0,
         res_after={"fire": 75.0, "chaos": -20.0}, res_gaps={"chaos": 95.0},
+        res_gaps_before={"fire": 12, "chaos": 0},
         compared_to=WornRef(slot="Ring 1", name="Gold Ring", rarity="Rare"),
         guide=GuideRef(
             status="later", slot="Amulet", unique_name="Stellar Amulet", stage_label="ACT 3",
@@ -199,16 +202,74 @@ def test_live_state_ascendancy_round_trips_and_defaults_to_none():
 
 def test_wrong_schema_rejected():
     data = json.loads(TIER.to_json())
-    data["schema"] = "poecoach/3"
+    data["schema"] = "poecoach/5"
     with pytest.raises(ValueError):
         RareTier.from_json(json.dumps(data))
 
 
-def test_schema_is_v2_and_v1_dicts_load():
-    assert SCHEMA == "poecoach/2"
+@pytest.mark.parametrize("old", ["poecoach/1", "poecoach/2", "poecoach/3"])
+def test_schema_is_v4_and_older_dicts_load(old):
+    assert SCHEMA == "poecoach/4"
     data = json.loads(TIER.to_json())
-    data["schema"] = "poecoach/1"
+    data["schema"] = old
     assert RareTier.from_dict(data) == TIER
+    stats = BuildStats.from_dict({"schema": old, "life": 5})
+    assert (stats.armour, stats.avg_hit, stats.max_hit, stats.req) == (None, None, {}, {})
+    row = CardHistoryRow.from_dict(
+        {"schema": old, "id": 1, "at": "t", "item_name": "x", "kind": "skip", "method": "rough"}
+    )
+    assert row.verdict is None
+    verdict = Verdict.from_dict({"schema": old, "kind": "skip", "method": "pob"})
+    assert (verdict.main_skill, verdict.extra_dps) == (None, ())
+    assert BuildStats.from_dict({"schema": old, "dps": 12.5}).dps == 12.5
+
+
+def test_unknown_dps_is_null_never_zero():
+    assert BuildStats().dps is None
+    assert BuildStats.from_dict({"schema": SCHEMA}).dps is None
+    text = BuildStats(dps=None, dps_label="Per use").to_json()
+    assert json.loads(text)["dps"] is None
+    back = BuildStats.from_json(text)
+    assert (back.dps, back.dps_label) == (None, "Per use")
+
+
+def test_main_skill_and_extra_dps_round_trip():
+    verdict = Verdict(
+        kind=VerdictKind.SKIP,
+        method=Method.POB,
+        main_skill="Ice Shot",
+        extra_dps=(("Snipe", -3.0), ("Spark", None), ("Arc", 0.0)),
+    )
+    data = json.loads(verdict.to_json())
+    assert data["main_skill"] == "Ice Shot"
+    assert data["extra_dps"] == [["Snipe", -3.0], ["Spark", None], ["Arc", 0.0]]
+    assert Verdict.from_json(verdict.to_json()) == verdict
+
+
+def test_extra_stats_and_the_stored_verdict_round_trip():
+    stats = BuildStats(
+        max_hit={"fire": 100.0},
+        max_hit_unlimited=("chaos",),
+        armour=0,
+        evasion=12,
+        block=27.5,
+        phys_reduction=65.0,
+        avg_hit=10.5,
+        hits_per_s=1.2,
+        hit_chance=86.0,
+        req={"dex": 35},
+    )
+    row = CardHistoryRow(
+        id=1,
+        at="t",
+        item_name="x",
+        kind=VerdictKind.SKIP,
+        method=Method.ROUGH,
+        verdict=Verdict(kind=VerdictKind.SKIP, method=Method.ROUGH, chips=("a",)),
+    )
+    for model in (stats, row):
+        assert json.loads(model.to_json())["schema"] == SCHEMA
+        assert type(model).from_json(model.to_json()) == model
 
 
 def test_stored_v1_verdict_loads_with_new_fields_defaulted():
@@ -216,7 +277,7 @@ def test_stored_v1_verdict_loads_with_new_fields_defaulted():
     v = Verdict.from_json(text)
     assert (v.kind, v.slot, v.dps_pct, v.worth) == (VerdictKind.UPGRADE, "Helmet", 4.5, BAND_V1)
     assert v.lines == () and v.guide is None and v.snapshot is None and v.reason_code == ""
-    assert json.loads(v.to_json())["schema"] == "poecoach/2"
+    assert json.loads(v.to_json())["schema"] == SCHEMA
 
 
 def test_new_kinds_values():

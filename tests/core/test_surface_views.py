@@ -9,7 +9,7 @@ import pytest
 
 from poecoach import tools
 from poecoach.core.models import SCHEMA, BuildStats, GuideView, OverlayDigest
-from poecoach.core.services import Services
+from poecoach.core.services import NO_STAGE, Services
 from poecoach.ingest.pobcode import encode_pob_code
 
 FIX = Path(__file__).parents[1] / "fixtures"
@@ -52,6 +52,7 @@ def env(tmp_path):
 @pytest.fixture
 def svc(env):
     s = Services(**env)
+    s.create_pair("TestLich", activate=True)
     line = "2026/01/02 11:00:00 9000 3ef23181 [INFO Client 111] "
     with Path(env["client_log"]).open("a", encoding="utf-8", newline="\n") as f:
         f.write(f"{line}: TestLich has been slain.\n")
@@ -172,11 +173,11 @@ def test_guide_view_carries_the_stages_targets_and_skills(svc):
 
 
 def test_a_pinned_stage_is_the_current_one(svc):
-    svc.set_setting("guide.stage_pin", "ACT 1")
+    svc.set_stage_pin("ACT 1")
     view = svc.guide_view()
     assert (view.current, view.pinned) == (0, "ACT 1")
     assert svc.live_state().stage_label == "ACT 1"
-    svc.set_setting("guide.stage_pin", None)
+    svc.set_stage_pin(None)
     assert svc.guide_view().pinned is None
 
 
@@ -292,3 +293,33 @@ def test_a_refresh_is_cheap(svc):
     for _ in range(100):
         svc.overlay_digest()
     assert (time.perf_counter() - t) / 100 < 0.01
+
+
+# -- a guide with no stage for the character --------------------------------------------
+
+
+@pytest.mark.parametrize("guide", ["endgame_only", "none"])
+def test_no_stage_is_told_apart_from_no_guide(env, guide):
+    for path in env["buildplanner"].glob("*.build"):
+        if guide == "none" or path.name != EARLY:
+            path.unlink()
+    env["config_ini"].write_text(
+        '[UI]\nactive_builds=[{"character":"TestLich","path":"file:C:/x/BuildPlanner/'
+        + EARLY
+        + '"}]\n',
+        encoding="utf-8",
+    )
+    s = Services(**env)
+    try:
+        s.create_pair("TestLich", activate=True)
+        s.tick()
+        chosen = guide == "endgame_only"
+        assert s.live_state().stage_label is None
+        assert s.no_stage() is chosen
+        card = s.evaluate_item_text(_item("01"))
+        assert card.status.value == "no_guide"
+        assert card.lines == ((NO_STAGE,) if chosen else ())
+        s.refresh_page_data()
+        assert s.page_data().no_stage is chosen
+    finally:
+        s.close()

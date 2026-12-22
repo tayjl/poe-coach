@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24">
+<!-- rowel of five, hand-fitted for 24 px: same pose as the 32 drawing, snapped to half pixels -->
+<title>poe-coach star: rowel of five</title>
+<path fill="#060708" d="M14 1 L15.5 9.5 L22.5 11.5 L16 15.5 L16 23 L10.5 17.5 L3.5 20 L6.5 13 L2 7 L9.5 8 Z"/>
+<path fill="#4E1018" d="M14 2.5 L14.5 10 L13.5 13 L12 11 Z M21 11.5 L15.5 14.5 L12.5 14.5 L13.5 13 Z M15.5 14.5 L15.5 21.5 L12.5 14.5 Z M11 17 L4.5 19 L10 14 Z M7.5 13 L3.5 8 L10 12 Z"/>
+<path fill="#E8742C" d="M14.5 10 L21 11.5 L13.5 13 Z M3.5 8 L10 9 L12 11 L10 12 Z M10 9 L14 2.5 L12 11 Z"/>
+<path fill="#C9353F" d="M15.5 21.5 L11 17 L10 14 L12.5 14.5 Z M4.5 19 L7.5 13 L10 12 L10 14 Z"/>
+<path fill="#060708" d="M12 11 L13.5 13 L12.5 14.5 L10 14 L10 12 Z"/>
+</svg>

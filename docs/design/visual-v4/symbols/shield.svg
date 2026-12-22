@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 192" width="96" height="192">
+<!-- idea: a tall heater shield in three-quarter view, the near (left) edge long, the far side a foreshortened strip in shade; an off-centre boss ringed by two crescent cuts; broken rim cuts inside the edges -->
+<!-- accident: the top right corner is split -->
+<title>shield</title>
+<path fill="#FFFFFF" fill-opacity="0.5" d="M68 15 L70 14.5 L73.5 20 L76 14 L81 13 L83 40 L81.5 72 L75 104 L63 138 L49 168 L41 183 L54 145 L65 110 L71 72 L72 40 Z"/>
+<path fill="#FFFFFF" fill-rule="evenodd" d="M13 25 L46 18.5 L68 15 L72 40 L71 72 L65 110 L54 145 L41 183 L33 170 L22 140 L14 104 L10 66 L10.5 40 Z M27.5 69 L28 60.5 L34.5 55 L42 55 L34.5 57.5 L29.5 62.5 Z M44 60 L45.5 70 L40 77 L31 79 L39.5 75 L43 69 Z M15 36 L17.5 36.5 L16 96 Z M20 27 L20.5 29.5 L60 21.5 Z M26 142 L28.5 141 L39 170 Z"/>
+</svg>

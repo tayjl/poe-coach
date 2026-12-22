@@ -1,4 +1,5 @@
 {
+ "arcs": [],
  "bounds": [
   -24085.719868954,
   -24497.57674312,
@@ -67,6 +68,10 @@
    1274.68,
    735.85
   ],
+  "1147": [
+   6321.7237015483,
+   14803.592013282
+  ],
   "154": [
    -10375,
    -5445.09
@@ -75,6 +80,10 @@
    -8618.25,
    6301.67
   ],
+  "441": [
+   -6036.75,
+   -1514.07
+  ],
   "76": [
    -11922.674871629,
    10214.351151413
@@ -82,6 +91,55 @@
  },
  "image_opens": 0,
  "nodes": [
+  {
+   "asc": "Master at Arms",
+   "ascStart": 0,
+   "attr": 0,
+   "c": [
+    34566
+   ],
+   "choice": 1,
+   "g": 1147,
+   "id": 37,
+   "keystone": 0,
+   "name": "Maraketh Artefacts",
+   "notable": 0,
+   "o": 0,
+   "oi": 0,
+   "sid": "AscendancyDuelist1Style3Choice2Notable1",
+   "socket": 0,
+   "stats": [
+    "Cold Damage from Hits also Contributes to Flammability and Ignite Magnitudes",
+    "Hits from your Sand Disks inflict 1 Wind Blade",
+    "15% increased Strength"
+   ],
+   "type": "Normal",
+   "x": 6321.7237015483,
+   "y": 14803.592013282
+  },
+  {
+   "ascStart": 0,
+   "attr": 0,
+   "c": [
+    29126
+   ],
+   "g": 441,
+   "id": 479,
+   "keystone": 0,
+   "locked": 1,
+   "name": "Hidden Forms",
+   "notable": 1,
+   "o": 0,
+   "oi": 0,
+   "sid": "oracle_shapeshifting_path3",
+   "socket": 0,
+   "stats": [
+    "Gain 8% of Damage as Extra Damage of a random Element while Shapeshifted"
+   ],
+   "type": "Notable",
+   "x": -6036.75,
+   "y": -1514.07
+  },
   {
    "ascStart": 0,
    "attr": 0,
@@ -98,6 +156,10 @@
    "oi": 4,
    "sid": "energy_shield_and_armour11",
    "socket": 0,
+   "stats": [
+    "60% increased Armour from Equipped Body Armour",
+    "60% increased Energy Shield from Equipped Body Armour"
+   ],
    "type": "Notable",
    "x": -10157.62762365,
    "y": -5570.59
@@ -117,6 +179,10 @@
    "oi": 48,
    "sid": "shield14_",
    "socket": 0,
+   "stats": [
+    "20% reduced maximum Energy Shield",
+    "30% increased Block chance"
+   ],
    "type": "Notable",
    "x": -10801.950524066,
    "y": -5198.59
@@ -137,6 +203,7 @@
    "oi": 0,
    "sid": "jewel_slot1969",
    "socket": 1,
+   "stats": [],
    "type": "Socket",
    "x": -10375,
    "y": -5696.09
@@ -156,6 +223,9 @@
    "oi": 0,
    "sid": "shield18_",
    "socket": 0,
+   "stats": [
+    "+4% to maximum Block chance"
+   ],
    "type": "Notable",
    "x": -10375,
    "y": -5938.09
@@ -175,6 +245,10 @@
    "oi": 16,
    "sid": "energy_shield_and_armour5",
    "socket": 0,
+   "stats": [
+    "12% increased Armour",
+    "12% increased maximum Energy Shield"
+   ],
    "type": "Normal",
    "x": -10592.37237635,
    "y": -5319.59
@@ -194,6 +268,10 @@
    "oi": 8,
    "sid": "energy_shield_and_armour7",
    "socket": 0,
+   "stats": [
+    "12% increased Armour",
+    "12% increased maximum Energy Shield"
+   ],
    "type": "Normal",
    "x": -10157.62762365,
    "y": -5319.59
@@ -214,6 +292,9 @@
    "oi": 20,
    "sid": "energy_shield_and_armour12",
    "socket": 0,
+   "stats": [
+    "100% increased Armour, Evasion and Energy Shield from Equipped Shield"
+   ],
    "type": "Notable",
    "x": -10592.37237635,
    "y": -5570.59
@@ -231,6 +312,9 @@
    "oi": 0,
    "sid": "strength69",
    "socket": 0,
+   "stats": [
+    "+5 to any Attribute"
+   ],
    "type": "Normal",
    "x": -8618.25,
    "y": 6301.67
@@ -249,6 +333,9 @@
    "oi": 0,
    "sid": "AscendancyWarrior1Notable1",
    "socket": 0,
+   "stats": [
+    "35% Surpassing chance for Slam Skills you use yourself to cause an Aftershock"
+   ],
    "type": "Notable",
    "x": -11922.674871629,
    "y": 10214.351151413
@@ -268,6 +355,10 @@
    "oi": 12,
    "sid": "energy_shield_and_armour6_",
    "socket": 0,
+   "stats": [
+    "12% increased Armour",
+    "12% increased maximum Energy Shield"
+   ],
    "type": "Normal",
    "x": -10375,
    "y": -5110.09
@@ -289,6 +380,7 @@
    "oi": 0,
    "sid": "ranger596",
    "socket": 0,
+   "stats": [],
    "type": "ClassStart",
    "x": 1274.68,
    "y": 735.85
@@ -306,6 +398,7 @@
    "oi": 6,
    "sid": "mastery_armour_and_energy_shield_6274",
    "socket": 0,
+   "stats": [],
    "type": "OnlyImage",
    "x": -10375,
    "y": -5363.09

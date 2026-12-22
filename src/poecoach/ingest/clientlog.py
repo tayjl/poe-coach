@@ -130,9 +130,13 @@ class Tailer:
     for these. If empty, level-ups (any character) and zones are still emitted, but NO deaths:
     a "has been slain" line carries no class, so a party member's death cannot be told from ours.
 
+    any_level: also emit level-ups of other names, so a new character can be offered. Deaths and
+    chat still need an own name. None: only while own_characters is empty.
+
     file_gen identifies the current incarnation of the file (hash of its first line plus the
-    creation time on Windows). It changes when the log is truncated or replaced, so
-    (file_gen, offset) stays unique across rotations. Pass the stored value to resume.
+    creation time on Windows), plus "#n" once that same file has been cleared n-1 times. It
+    changes when the log is truncated or replaced, so (file_gen, offset) stays unique across
+    rotations. Pass the stored value to resume.
     """
 
     def __init__(
@@ -141,10 +145,12 @@ class Tailer:
         offset: int = 0,
         own_characters: Iterable[str] = (),
         file_gen: str | None = None,
+        any_level: bool | None = None,
     ) -> None:
         self.path = Path(path)
         self.offset = offset
         self.own_characters = set(own_characters)
+        self.any_level = any_level
         self.active_character: str | None = None
         self.file_gen = file_gen
         # Byte offset of the line that produced each event of the last poll(), parallel to its
@@ -163,7 +169,11 @@ class Tailer:
         try:
             st = self.path.stat()
             size = st.st_size
-            gen = self._current_gen(st) if size else self.file_gen
+            old, _, count = (self.file_gen or "").partition("#")
+            base = self._current_gen(st) if size else old or None
+            gen = self.file_gen if base == old else base
+            if old and base == old and size < self.offset:  # cleared in place: offsets repeat
+                gen = f"{old}#{int(count or 1) + 1}"
             if size < self.offset or (self.file_gen and gen != self.file_gen):  # rotated
                 self.offset = 0
                 self._pending_zone = None
@@ -228,9 +238,12 @@ class Tailer:
             return [] if name in _NO_SCENE else self._flush_zone(name)
         if lv := _LEVEL.match(msg):
             name = lv["name"]
-            if self.own_characters and name not in self.own_characters:
+            own = not self.own_characters or name in self.own_characters
+            any_level = not self.own_characters if self.any_level is None else self.any_level
+            if name not in self.own_characters and not any_level:
                 return []
-            self.active_character = name
+            if own:  # a stranger let through by any_level is not who is playing
+                self.active_character = name
             cls, asc = resolve_class(lv["cls"])
             return [LevelEvent(ts, name, cls, int(lv["level"]), asc)]
         if d := _DEATH.match(msg):

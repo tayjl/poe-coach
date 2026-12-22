@@ -136,6 +136,126 @@ def test_pick_empty_family():
     assert pick_stage(Family("k", "", ()), 1, 1) is None
 
 
+@pytest.fixture
+def level_guide():
+    """A guide named by level ranges; its intervals are gem unlock levels, not stage floors."""
+    empty = replace(_bf("My link - x"), skills=())
+    builds = [
+        _bf("Early Endgame - x", 58),
+        _bf("Endgame - x", 58),
+        _bf("Late Endgame (Full screen) - x", 58),
+        _bf("Lvl 1-23 - x", 10),
+        _bf("Lvl 23-46 - x", 10),
+        _bf("Lvl 46-65 - x", 31),
+        empty,
+    ]
+    return group_families(builds)[0]
+
+
+def test_level_range_names_are_stages(level_guide):
+    assert [s.label for s in level_guide.stages][:6] == [
+        "Lvl 1-23",
+        "Lvl 23-46",
+        "Lvl 46-65",
+        "Early Endgame",
+        "Endgame",
+        "Late Endgame (Full screen)",
+    ]
+    assert [s.lvl_min for s in level_guide.stages][:4] == [1, 23, 46, 58]
+
+
+@pytest.mark.parametrize(
+    ("act", "level", "label"),
+    [
+        (1, 11, "Lvl 1-23"),
+        (None, 13, "Lvl 1-23"),
+        (2, 30, "Lvl 23-46"),
+        (4, 60, "Lvl 46-65"),  # in the acts: neither endgame nor the empty file
+        (None, 50, "Lvl 46-65"),  # below the endgame files' floor
+        (None, 60, "Early Endgame"),  # three endgame files share a floor: the earliest
+        (None, 90, "Early Endgame"),
+    ],
+)
+def test_pick_by_level_range(level_guide, act, level, label):
+    assert pick_stage(level_guide, act, level).label == label
+
+
+def _pasted(*titles):
+    """A pasted guide: no level intervals, so every stage floor is 1."""
+    builds = [
+        replace(_bf(t), path=Path(f"pob:abc/{i}"), skills=(), slots=())
+        for i, t in enumerate(titles)
+    ]
+    return group_families(builds)[0]
+
+
+@pytest.mark.parametrize(
+    ("act", "level", "label"),
+    [
+        (None, 1, "Act 1-3"),
+        (None, 39, "Act 1-3"),
+        (None, 40, "Early Endgame"),
+        (None, 100, "Early Endgame"),
+        (2, 20, "Act 1-3"),
+        (5, 45, "Act 4-6"),
+    ],
+)
+def test_shared_floor_picks_the_earliest(act, level, label):
+    f = _pasted("Act 1-3", "Act 4-6", "Early Endgame", "Endgame")
+    assert pick_stage(f, act, level).label == label
+
+
+@pytest.mark.parametrize(
+    ("act", "level", "label"),
+    [(1, 1, "Leveling"), (None, 39, "Leveling"), (None, 90, "Mapping")],
+)
+def test_pasted_guide_with_unranked_titles(act, level, label):
+    assert pick_stage(_pasted("Leveling", "Mapping", "Final"), act, level).label == label
+
+
+@pytest.mark.parametrize("name", ["Level 1 to 23", "Lvl 1 to 23", "levels 1to23"])
+def test_level_range_written_with_to(name):
+    (f,) = group_families([_bf(f"{name} - x", 10), _bf("Level 23 to 46 - x", 10)])
+    assert [(s.lvl_min, s.label) for s in f.stages] == [(1, name), (23, "Level 23 to 46")]
+
+
+@pytest.mark.parametrize("dash", ["-", " - ", "\u2013", " \u2013 ", "\u2014", " \u2014 "])
+def test_dashes_in_stage_names(dash):
+    (f,) = group_families(
+        [
+            _bf(f"Lvl 1{dash}23 - x", 10),
+            _bf(f"Lvl 23{dash}46 - x", 10),
+            _bf(f"ACT 4{dash}Endgame - x", 10),
+            _bf("Endgame - x", 58),
+        ]
+    )
+    assert [(s.lvl_min, s.act_from) for s in f.stages] == [
+        (1, None),
+        (23, None),
+        (23, 4),
+        (58, None),
+    ]
+    assert f.stages[2].label == f"ACT 4{dash}Endgame"
+    assert pick_stage(f, None, 30).label == f"Lvl 23{dash}46"
+
+
+@pytest.mark.parametrize("title", ["x", "[1.0] x", "Zed"])
+def test_act_endgame_file_follows_its_act(title):
+    (f,) = group_families(
+        [_bf(f"ACT 4 - {title}", 31), _bf("ACT 4 - Endgame - x", 31), _bf("ACT 6 - x", 50)]
+    )
+    assert [s.label for s in f.stages] == ["ACT 4", "ACT 4 - Endgame", "ACT 6"]
+    assert pick_stage(f, 4, 40).label == "ACT 4"
+    assert pick_stage(f, 5, 45).label == "ACT 4 - Endgame"
+
+
+@pytest.mark.parametrize(("act", "level"), [(1, 11), (None, 11), (4, 60)])
+def test_endgame_only_guide_has_no_stage_in_the_acts(act, level):
+    (f,) = group_families([_bf("Early Endgame - x"), _bf("Endgame - x")])
+    assert pick_stage(f, act, level) is None
+    assert pick_stage(f, act, level, pin="Endgame").label == "Endgame"
+
+
 @pytest.mark.skipif(not REAL.is_dir(), reason="no local BuildPlanner folder")
 def test_real_buildplanner_folder():
     builds, _ = scan_folder(REAL)

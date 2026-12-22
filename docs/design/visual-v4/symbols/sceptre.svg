@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 192" width="96" height="192">
+<!-- idea: a three-quarter-height sceptre leaning left; a heavy head with three uneven flanges (a broad one left, a spike up, one right) over a collar, a short haft and a faceted pommel knob -->
+<!-- accident: the right flange is bent down at its tip -->
+<title>sceptre</title>
+<path fill="#FFFFFF" fill-rule="evenodd" d="M55 188 L51 182 L52 176 L51.5 172 L44.5 130 L40.5 104 L38 99.5 L34 93 L21 83 L17.5 74 L25 70.5 L33 66 L34 60 L38 51 L40.5 38 L45 50 L49 53 L52 60 L63 58 L68.5 64 L66.5 70 L60 69 L52 73 L52 86 L50 94 L50.5 99.5 L48.5 103.5 L52.5 130 L59.5 172 L61 175.5 L63.5 181 L61 187.5 Z M33 72 L33.5 74.5 L22 77 Z M37 88 L37.5 90.5 L49 88.5 Z M54 181 L54.5 183.5 L60 182 Z"/>
+<path fill="#FFFFFF" d="M70 140 L73.5 137 L74 141.5 Z"/>
+<path fill="#FFFFFF" d="M22 120 L25 117.5 L25.5 121.5 Z"/>
+</svg>

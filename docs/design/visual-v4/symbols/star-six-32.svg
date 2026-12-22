@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" width="32" height="32">
+<!-- rowel of six, drawing for 32 px and up: six uneven upright points, pierced centre; light from top left -->
+<title>poe-coach star: rowel of six</title>
+<path fill="#060708" d="M15 1 L19.5 10 L28 9 L22.5 16.5 L28.5 24 L20 23 L16 30.5 L12.5 23 L3 25 L9 16.5 L4.5 8 L12.5 10.5 Z"/>
+<path fill="#4E1018" d="M15.5 3 L19 11 L18 15.5 L16 14 Z M26.5 10 L21.5 16.5 L18 17.5 L18 15.5 Z M27 23 L19 22 L16 19 L18 17.5 Z M19 22 L16 28.5 L16 19 Z M13 22 L4.5 24 L14 17.5 Z M10 16.5 L6 9.5 L14 15 Z"/>
+<path fill="#E8742C" d="M19 11 L26.5 10 L18 15.5 Z M6 9.5 L13.5 11.5 L16 14 L14 15 Z M13.5 11.5 L15.5 3 L16 14 Z"/>
+<path fill="#C9353F" d="M21.5 16.5 L27 23 L18 17.5 Z M16 28.5 L13 22 L14 17.5 L16 19 Z M4.5 24 L10 16.5 L14 15 L14 17.5 Z"/>
+<path fill="#060708" d="M16 14 L18 15.5 L18 17.5 L16 19 L14 17.5 L14 15 Z"/>
+</svg>

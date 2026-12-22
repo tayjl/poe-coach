@@ -22,7 +22,7 @@ from typing import Any
 from poecoach.core.models import Method, Verdict
 from poecoach.engine.manager import EngineManager
 from poecoach.ingest.pobcode import PobCodeError
-from poecoach.ingest.pobxml import parse_root
+from poecoach.ingest.pobxml import active_spec, parse_root
 
 BOOT_TIMEOUT = 60.0
 OP_TIMEOUT = 10.0
@@ -30,6 +30,7 @@ LOAD_TIMEOUT = 60.0  # a cold build load (and its replay after a restart) is far
 MAX_LOG_BYTES = 1_000_000
 BACKOFF = (1.0, 2.0, 4.0, 8.0, 16.0, 30.0)  # seconds before the 1st, 2nd, ... restart attempt
 IDLE_TIMEOUT = 600.0  # the worker exits this long after the later of the last op and `touch()`
+NO_DPS = "PoB has no DPS number"  # how headless.lua starts that refusal
 
 
 class EngineError(Exception):
@@ -92,13 +93,19 @@ class EngineClient:
         with self._lock:
             self._xml = None  # a failed load must not be replayed after a restart
             self._ensure_running()
-            res = self._exchange(
-                {"op": "load", "xml": xml, "nodes": _expected(xml).get("nodes", [])},
-                self._load_timeout,
-            )
-            self._failures = 0
-            if (why := load_mismatch(xml, res)) is not None:
-                raise EngineError(f"load_mismatch: {why}")  # worker is fine; don't replay this xml
+            try:
+                res = self._exchange(
+                    {"op": "load", "xml": xml, "nodes": _expected(xml).get("nodes", [])},
+                    self._load_timeout,
+                )
+                self._failures = 0
+                if (why := load_mismatch(xml, res)) is not None:
+                    raise EngineError(f"load_mismatch: {why}")
+            except EngineError:
+                # A build that failed to load can break every later load in the same worker.
+                # No backoff: the next call gets a fresh one at once.
+                self._kill()
+                raise
             self._xml = xml
             self._last_activity = self._clock()
             return res
@@ -106,9 +113,31 @@ class EngineClient:
     def stats(self) -> dict[str, Any]:
         return self._op({"op": "stats"})
 
-    def eval_item(self, slot: str, text: str, full_dps: bool = False) -> dict[str, Any]:
-        """Swap `text` into `slot` of the loaded build: {before, after, delta, full_dps_enabled}."""
-        return self._op({"op": "eval_item", "slot": slot, "text": text, "full_dps": full_dps})
+    def skills(self) -> dict[str, Any]:
+        """Every active skill of the loaded build's own socket groups, each as if it were the main
+        one: {skills: [{group, index, id, name, part, value, unit, granted, triggered}], enemy}.
+        `group` and `index` are 1-based; `value` and `unit` are None when PoB has no number."""
+        res = self._op({"op": "skills"})
+        unknown = {"part": None, "value": None, "unit": None}
+        return {"skills": [unknown | s for s in res["skills"]], "enemy": res.get("enemy")}
+
+    def eval_item(
+        self,
+        slot: str,
+        text: str,
+        full_dps: bool = False,
+        extras: Sequence[tuple[int, int]] = (),
+    ) -> dict[str, Any]:
+        """Swap `text` into `slot` of the loaded build: {before, after, delta, full_dps_enabled}.
+        With `extras` ((group, index) pairs) also `extras: [{group, index, dps_pct}]`, dps_pct
+        None when that skill has no number. EngineError when the main skill has none."""
+        req: dict[str, Any] = {"op": "eval_item", "slot": slot, "text": text, "full_dps": full_dps}
+        if extras:
+            req["extras"] = [list(pair) for pair in extras]
+        res = self._op(req)
+        if extras:
+            res["extras"] = [{"dps_pct": None} | e for e in res["extras"]]
+        return res
 
     def eval_nodes(
         self,
@@ -170,7 +199,8 @@ class EngineClient:
             try:
                 self._exchange({"op": "load", "xml": self._xml}, self._load_timeout)
             except EngineError:
-                self._xml = None  # the worker is alive but empty; don't pretend it has a build
+                self._xml = None  # don't pretend the next worker has a build
+                self._kill()
                 raise
 
     def _spawn(self) -> None:
@@ -332,11 +362,7 @@ def _expected(xml: str) -> dict[str, Any]:
             out["no_target_version"] = True
         if build.get("level") is not None:
             out["level"] = build.get("level")
-    specs = root.findall("Tree/Spec")
-    tree = root.find("Tree")
-    pick = (tree.get("activeSpec") or "1") if tree is not None else "1"
-    active = int(pick) if pick.isdigit() else 1
-    spec = specs[active - 1] if 0 < active <= len(specs) else (specs[0] if specs else None)
+    spec = active_spec(root.find("Tree"))
     if spec is not None:
         for key, attr in (("class", "classInternalId"), ("ascendancy", "ascendancyInternalId")):
             if spec.get(attr) is not None:

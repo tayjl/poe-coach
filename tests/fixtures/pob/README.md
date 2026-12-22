@@ -25,7 +25,19 @@ Build XMLs (PoB2 `<PathOfBuilding2>`) for `tests/calc`. The worker needs the man
   TotalEHP 1306.9, TotalDotDPS 1846.1, Str/Dex/Int 19/24/165). Soul Extraction has `showAverage`, so
   CombinedDPS is 0 by design; the worker's `dps` is TotalDotDPS for it.
 
+## minion_skeletons.xml
+- Source: public build https://pobb.in/8tsRgnF1 (Witch / Infernalist, level 100, Skeletal Arsonist main skill).
+- Edits: only the active passive spec, item set (and the items it uses), skill set and config set
+  kept; saved `PlayerStat`/`MinionStat`/`FullDPSSkill` and the other sections removed; `treeVersion` set
+  to 1_0; `lastCharacterHash` blanked; `characterLevelAutoMode` set to false (auto mode loads as level 9).
+- This trimmed fixture was relabelled to tree 1_0, so PoB keeps 17 of its 132 nodes; don't use it to compare the page with the engine.
+
 ## guide_two_sets.xml
 - DERIVED, replace with a real guide export. No real multi-ItemSet PoB2 guide was available (checked the
   fixtures above and the user's PoB2 Builds folder). It is jane_lich.xml with its ItemSet duplicated as
   "Act 1-3" (id 1, Weapon 1 emptied) and "Endgame" (id 2, full). Used by `tests/guide/test_pobguide.py`.
+
+## timeless_kalguur.xml
+- Source: public build https://pobb.in/NZ4FKFV7OcJo (Witch / Infernalist, level 95).
+- Edits: only the `Build` tag, the active passive spec and its socketed Heroic Tragedy (Kalguur timeless
+  jewel) kept. Drawing PoB 0.26.0's tree view with this jewel errors (`PassiveTreeView.lua:1305`).

@@ -4,39 +4,18 @@ from __future__ import annotations
 
 from typing import Any
 
-from PySide6.QtCore import QPointF, QRectF, Qt, Signal
-from PySide6.QtGui import QColor, QFont, QIcon, QPainter, QPixmap
+from PySide6.QtCore import Signal
+from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import QMenu, QSystemTrayIcon
 
-from poecoach.ui import theme
+from poecoach.ui import art
 
 STILL_RUNNING = "poe-coach is still running. Right-click the tray icon to quit."
 
 
 def make_icon(paused: bool = False, problem: bool = False) -> QIcon:
-    """A bg rounded square with a ▲ (good, or neutral when paused), plus a warn dot on problems."""
-    icon = QIcon()
-    for size in (16, 32):
-        pm = QPixmap(size, size)
-        pm.fill(Qt.GlobalColor.transparent)
-        p = QPainter(pm)
-        p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(QColor(theme.BG))
-        p.drawRoundedRect(QRectF(0, 0, size, size), size * 0.2, size * 0.2)
-        font = QFont()
-        font.setPixelSize(int(size * 0.75))
-        p.setFont(font)
-        p.setPen(QColor(theme.NEUTRAL if paused else theme.GOOD))
-        p.drawText(QRectF(0, 0, size, size), Qt.AlignmentFlag.AlignCenter, "▲")
-        if problem:
-            r = size * 0.22
-            p.setPen(Qt.PenStyle.NoPen)
-            p.setBrush(QColor(theme.WARN))
-            p.drawEllipse(QPointF(size - r - 1, size - r - 1), r, r)
-        p.end()
-        icon.addPixmap(pm)
-    return icon
+    """The v4 star (iron when paused), with a WARN square badge on problems."""
+    return art.app_icon("paused" if paused else "live", problem)
 
 
 def tooltip_for(live: Any, paused: bool, problem: bool) -> str:

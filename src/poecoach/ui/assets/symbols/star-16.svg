@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16">
+<!-- chosen star, drawing for 16 and 20 px: every vertex on the whole-pixel grid (v4c, owner: thin points), tips r 8.00-8.06, rim valleys r 2.0 (sides) and 2.24 (diagonals), inner/outer 0.268, tip angles 0/60.3/119.7 -->
+<!-- facets merge at this size: upper three points ember, lower three crimson, no shade facet; facet corners sit on the rim valleys; PIT rim shows at the tips; 2 px pierced centre -->
+<title>poe-coach star</title>
+<path fill="#060708" d="M8 0 L9 6 L15 4 L10 8 L15 12 L9 10 L8 16 L7 10 L1 12 L6 8 L1 4 L7 6 Z"/>
+<path fill="#E8742C" d="M3 5 L7 6 L8 2 L9 6 L13 5 L10 8 L6 8 Z"/>
+<path fill="#C9353F" d="M6 8 L10 8 L13 11 L9 10 L8 14 L7 10 L3 11 Z"/>
+<path fill="#060708" d="M7 7 L9 7 L9 9 L7 9 Z"/>
+</svg>

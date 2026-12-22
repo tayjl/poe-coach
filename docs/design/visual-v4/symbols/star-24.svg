@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24">
+<!-- chosen star, drawing for 24 px: uniform rowel of six, one point straight up, every vertex on the whole-pixel grid (v4c); tips r 11.66-12, rim valleys r 4.0 (sides) and 4.47 (diagonals), r/R 0.366 -->
+<!-- two facets per point lit from the top left; PIT rim; pierced PIT centre (4 px hexagon) -->
+<title>poe-coach star</title>
+<path fill="#060708" d="M12 0 L14 8 L22 6 L16 12 L22 18 L14 16 L12 24 L10 16 L2 18 L8 12 L2 6 L10 8 Z"/>
+<path fill="#E8742C" d="M12 4 L10 9 L12 12 Z M5 8 L10 9 L12 12 Z M19 8 L14 9 L12 12 Z"/>
+<path fill="#C9353F" d="M19 16 L15 12 L12 12 Z M12 20 L10 15 L12 12 Z M5 16 L9 12 L12 12 Z"/>
+<path fill="#4E1018" d="M12 4 L14 9 L12 12 Z M19 8 L15 12 L12 12 Z M19 16 L14 15 L12 12 Z M12 20 L14 15 L12 12 Z M5 16 L10 15 L12 12 Z M5 8 L9 12 L12 12 Z"/>
+<path fill="#060708" d="M13 10 L14 12 L13 14 L11 14 L10 12 L11 10 Z"/>
+</svg>

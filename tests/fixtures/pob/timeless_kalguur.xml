@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<PathOfBuilding2>
+	<Build ascendClassName="Infernalist" characterLevelAutoMode="false" className="Witch" level="95" mainSocketGroup="1" targetVersion="0_1" viewMode="IMPORT">
+	</Build>
+	<Items activeItemSet="1">
+		<Item id="2">
+			Rarity: UNIQUE
+Heroic Tragedy
+Timeless Jewel
+Unique ID: 3905f747578ef6cb54698a285847e6b229a048031edd01ac153183a9fd3c1c4d
+Item Level: 81
+LevelReq: 0
+Radius: Very Large
+Implicits: 0
+Remembrancing 1626 songworthy deeds by the line of Vorana
+Passives in radius are Conquered by the Kalguur
+Historic
+			</Item>
+		<ItemSet id="1"/>
+	</Items>
+	<Tree activeSpec="1">
+		<Spec ascendClassId="1" ascendancyInternalId="Witch1" classId="1" classInternalId="1" masteryEffects="" nodes="95,116,229,517,752,1433,1755,1823,1928,2254,3215,3443,3823,4140,4725,4739,6715,7424,7793,8737,8854,8957,8983,9065,9642,10192,10320,11672,11679,13174,13537,14033,14548,14666,15358,15782,15885,17229,17394,17501,18348,18845,19006,22314,22783,22821,23078,23382,23880,24039,25970,28544,29123,29148,30720,30979,31238,32699,33240,33612,34058,34493,34553,34840,36286,36507,37594,37974,38300,39037,39461,39716,40200,40783,41130,41372,41965,44299,44495,44733,45343,45885,46016,46358,46554,46644,47155,47168,47420,48030,48552,48565,49088,49455,49593,50104,50483,50816,51184,53675,54036,54447,54453,54521,54632,54814,54911,54964,55180,56284,56935,56956,57021,57373,57710,59093,59362,59376,59498,59541,60230,61042,61842,62230,62436,62677,63545,64653,65328" secondaryAscendClassId="nil" treeVersion="1_0">
+			<Sockets>
+				<Socket itemId="2" nodeId="25970"/>
+			</Sockets>
+		</Spec>
+	</Tree>
+</PathOfBuilding2>

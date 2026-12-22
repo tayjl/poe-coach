@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import pytest
 from conftest import engine
+from PySide6.QtGui import QColor
 from PySide6.QtWidgets import QSystemTrayIcon
 
 from poecoach.core.models import LiveState
@@ -92,12 +93,44 @@ def test_tooltip_strings():
     assert tooltip_for(live(level=None, act=None), False, False) == "poe-coach · TestChar"
 
 
-def test_icons_are_drawn_at_both_sizes():
+def test_icons_have_every_size():
     for paused in (False, True):
         for problem in (False, True):
             icon = make_icon(paused, problem)
-            assert {s.width() for s in icon.availableSizes()} == {16, 32}
+            assert {s.width() for s in icon.availableSizes()} == {16, 20, 24, 32, 48, 64, 256}
             assert not icon.pixmap(32).isNull()
+
+
+def _hsv_pixels(img, pred):
+    return [
+        (x, y)
+        for y in range(img.height())
+        for x in range(img.width())
+        if img.pixelColor(x, y).alpha() > 200 and pred(img.pixelColor(x, y))
+    ]
+
+
+def _is_ember(c):
+    return 20 <= c.hsvHue() <= 30 and c.hsvSaturationF() > 0.6
+
+
+def test_paused_icon_has_no_ember_pixels_at_16():
+    paused = make_icon(paused=True).pixmap(16).toImage()
+    live = make_icon().pixmap(16).toImage()
+    assert not _hsv_pixels(paused, _is_ember)
+    assert _hsv_pixels(live, _is_ember)  # the check can see ember when it is there
+
+
+def test_problem_icon_has_warn_pixels_bottom_right():
+    from poecoach.ui.theme import WARN
+
+    warn = QColor(WARN)
+    for size in (16, 32):
+        img = make_icon(problem=True).pixmap(size).toImage()
+        hits = _hsv_pixels(img, lambda c: c.rgb() == warn.rgb())
+        assert hits
+        assert all(x >= size // 2 and y >= size // 2 for x, y in hits)
+        assert not _hsv_pixels(make_icon().pixmap(size).toImage(), lambda c: c.rgb() == warn.rgb())
 
 
 def test_problem_icon_differs_from_normal():

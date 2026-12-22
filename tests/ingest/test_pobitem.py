@@ -1,5 +1,7 @@
 from pathlib import Path
 
+import pytest
+
 from poecoach.ingest.pobitem import item_signature, normalise_pob_item
 from poecoach.ingest.pobxml import read_pob_xml
 from poecoach.verdict.worn import match_worn
@@ -53,3 +55,8 @@ def test_unchanged_worn_item_is_exact_and_one_changed_mod_is_changed():
     assert (m.kind, m.slot) == ("exact", "Ring 1")
     m = match_worn(GAME_RING.replace("+16 to Intelligence", "+17 to Intelligence"), worn)
     assert (m.kind, m.slot) == ("changed", "Ring 1")
+
+
+@pytest.mark.parametrize("count", ["\u00b2", "9" * 5000])
+def test_an_unreadable_implicit_count_does_not_raise(count):
+    normalise_pob_item(f"Rarity: NORMAL\nIron Ring\nImplicits: {count}\n+1 to maximum Life")

@@ -1,0 +1,29 @@
+# probe_qt_v4 (platform offscreen), label font families: ['Vollkorn']
+proof/symbols-1x.png: 1120x1012
+proof/symbols-3x.png: 3360x3036
+proof/squint.png: 352x168
+proof/star.png: 1400x1772 (rows: five, five paused, six, six paused, struck, struck paused; panels: dark, light, accent taskbar; sizes 16 24 32 48 256)
+
+## star pixel census (own size, alpha >= 50%): pixels nearest to each fill colour
+five 16px: covered 95/256 px; PIT 32, EMBER 23, CRIMSON 21, OXBLOOD 19
+five 24px: covered 172/576 px; PIT 56, EMBER 21, CRIMSON 28, OXBLOOD 67
+five 32px: covered 309/1024 px; PIT 103, EMBER 38, CRIMSON 49, OXBLOOD 119
+six 16px: covered 104/256 px; PIT 25, EMBER 22, CRIMSON 33, OXBLOOD 24
+six 24px: covered 173/576 px; PIT 40, EMBER 14, CRIMSON 31, OXBLOOD 88
+six 32px: covered 314/1024 px; PIT 87, EMBER 29, CRIMSON 68, OXBLOOD 130
+struck 16px: covered 84/256 px; PIT 23, EMBER 16, CRIMSON 9, OXBLOOD 36
+struck 24px: covered 155/576 px; PIT 50, EMBER 13, CRIMSON 14, OXBLOOD 78
+struck 32px: covered 268/1024 px; PIT 88, EMBER 32, CRIMSON 20, OXBLOOD 128
+
+## star colour pairs (WCAG ratio)
+EMBER on #1C1C1C: 5.65
+CRIMSON on #1C1C1C: 3.30
+PIT on #EEEEEE: 17.38
+PIT on #2D4A6B: 2.21
+EMBER on #2D4A6B: 3.02
+IRON on #1C1C1C: 3.83
+IRON on #2D4A6B: 2.05
+PIT on #1C1C1C: 1.18
+EMBER on OXBLOOD: 4.94
+CRIMSON on OXBLOOD: 2.88
+IRON on IRON_DIM: 2.62

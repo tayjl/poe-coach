@@ -27,9 +27,12 @@ Third-party software and data
   src/poecoach/data/quests.json is derived from the PoB2 v0.26.0 Data/QuestRewards.lua (quest
   reward facts and the config key format) by scripts/gen_quests.py, and is distributed under
   PoB's MIT licence and copyright above.
+  src/poecoach/data/gems.json is derived from the PoB2 v0.26.0 Data/Gems.lua (gem names,
+  types and families) by scripts/gen_gems.py, and is distributed under PoB's MIT licence and
+  copyright above.
   The tree layout (tree-<version>.json, written into the app data folder at engine install) and
-  tests/fixtures/tree/ hold passive-tree positions, ids, names and links read from the engine's
-  1_0 tree by its worker; data only, no GGG art is read, shipped or drawn.
+  tests/fixtures/tree/ hold passive-tree positions, ids, names, stat texts and links read from the
+  engine's 1_0 tree by its worker; data only, no GGG art is read, shipped or drawn.
 
 - Exiled Exchange 2, MIT licence.
   https://github.com/Kvan7/Exiled-Exchange-2
@@ -38,13 +41,11 @@ Third-party software and data
   see tests/fixtures/items/SOURCES.md) are adapted from its parser tests, and the item
   parser (src/poecoach/ingest/itemtext.py) draws on its parsing ideas.
 
-- Alegreya SC (Medium, Bold) and Source Sans 3 (Regular, Semibold, Bold), SIL Open Font
-  License 1.1, bundled in src/poecoach/ui/fonts/ with their licence texts
-  (OFL-AlegreyaSC.txt, OFL-SourceSans3.txt). Unmodified.
-  Alegreya SC: Copyright 2011 The Alegreya Project Authors (Juan Pablo del Peral, Huerta
-  Tipografica), https://github.com/google/fonts/tree/main/ofl/alegreyasc
-  Source Sans 3: Copyright 2010-2024 Adobe, with Reserved Font Name 'Source',
-  https://github.com/adobe-fonts/source-sans (release 3.052R, TTF folder)
+- Vollkorn (Regular, Medium, SemiBold), SIL Open Font License 1.1, bundled in
+  src/poecoach/ui/fonts/ with its licence text (OFL-vollkorn.txt). Copyright 2017 The
+  Vollkorn Project Authors, https://github.com/FAlthausen/Vollkorn-Typeface. The three static
+  files are instances of Vollkorn[wght].ttf made with fontTools (wght 400/500/600); no other
+  change.
 
 poe-coach is not affiliated with or endorsed by Grinding Gear Games.
 Path of Exile is a trademark of Grinding Gear Games.

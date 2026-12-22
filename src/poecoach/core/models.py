@@ -1,4 +1,4 @@
-"""Shared contract models (architecture.md §3). JSON carries `"schema": "poecoach/2"`."""
+"""Shared contract models (architecture.md §3). JSON carries `"schema": "poecoach/4"`."""
 
 from __future__ import annotations
 
@@ -7,8 +7,9 @@ from dataclasses import dataclass, field, fields
 from enum import StrEnum
 from typing import Any, Self
 
-SCHEMA = "poecoach/2"
-_READABLE_SCHEMAS = ("poecoach/1", SCHEMA)  # /1 rows and CLI output still load; only /2 is written
+SCHEMA = "poecoach/4"
+# /1 to /3 rows and CLI output still load; only /4 is written
+_READABLE_SCHEMAS = ("poecoach/1", "poecoach/2", "poecoach/3", SCHEMA)
 
 
 class VerdictKind(StrEnum):
@@ -236,6 +237,7 @@ class Verdict(_Model):
     es: int | None = None
     res_after: dict[str, float] = field(default_factory=dict)
     res_gaps: dict[str, float] = field(default_factory=dict)
+    res_gaps_before: dict[str, int] = field(default_factory=dict)  # pts under real cap pre-swap
     compared_to: WornRef | None = None
     guide: GuideRef | None = None
     unique: UniqueFacts | None = None
@@ -245,6 +247,8 @@ class Verdict(_Model):
     reason_code: str = ""
     lines: tuple[str, ...] = ()
     chips: tuple[str, ...] = ()  # badges for the card, max 3, in priority order (§1)
+    main_skill: str | None = None  # the skill dps_pct is about
+    extra_dps: tuple[tuple[str, float | None], ...] = ()  # (skill, dps_pct)
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> Self:
@@ -271,6 +275,7 @@ class Verdict(_Model):
             life=data.get("life"),
             es=data.get("es"),
             res_after=dict(data.get("res_after") or {}),
+            res_gaps_before=dict(data.get("res_gaps_before") or {}),
             res_gaps=dict(data.get("res_gaps") or {}),
             compared_to=_opt(WornRef, data.get("compared_to")),
             guide=_opt(GuideRef, data.get("guide")),
@@ -281,6 +286,8 @@ class Verdict(_Model):
             reason_code=data.get("reason_code", ""),
             lines=tuple(data.get("lines", ())),
             chips=tuple(data.get("chips", ())),
+            main_skill=data.get("main_skill"),
+            extra_dps=tuple((name, pct) for name, pct in data.get("extra_dps", ())),
         )
 
 
@@ -502,6 +509,8 @@ class QuestRow(_Model):
     source: str = "auto"  # auto | user | pob
     reached: bool = False
     points: int = 0
+    info: str = ""  # the quest's name
+    reward: str = ""  # stat text; a choice: the picked option, else all options joined with " or "
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> Self:
@@ -517,6 +526,8 @@ class QuestRow(_Model):
             source=data.get("source", "auto"),
             reached=data.get("reached", False),
             points=data.get("points", 0),
+            info=data.get("info", ""),
+            reward=data.get("reward", ""),
         )
 
 
@@ -837,7 +848,7 @@ class BuildStats(_Model):
     mana: int = 0
     spirit: int = 0
     ehp: float = 0.0
-    dps: float = 0.0
+    dps: float | None = None  # None: unknown
     dps_label: str = "DPS"
     str_: int = 0
     dex: int = 0
@@ -848,6 +859,17 @@ class BuildStats(_Model):
     engine_version: str | None = None
     snapshot: SnapshotRef | None = None
     computed_at: str = ""
+    # From here on None or a missing key means "PoB did not report it", never 0.
+    max_hit: dict[str, float] = field(default_factory=dict)  # physical|fire|cold|lightning|chaos
+    max_hit_unlimited: tuple[str, ...] = ()  # types PoB reports as infinite
+    armour: int | None = None
+    evasion: int | None = None
+    block: float | None = None  # percent
+    phys_reduction: float | None = None  # percent
+    avg_hit: float | None = None
+    hits_per_s: float | None = None
+    hit_chance: float | None = None  # percent
+    req: dict[str, int] = field(default_factory=dict)  # str|dex|int; absent = none reported
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> Self:
@@ -863,7 +885,7 @@ class BuildStats(_Model):
             mana=data.get("mana", 0),
             spirit=data.get("spirit", 0),
             ehp=data.get("ehp", 0.0),
-            dps=data.get("dps", 0.0),
+            dps=data.get("dps"),
             dps_label=data.get("dps_label", "DPS"),
             str_=data.get("str", 0),
             dex=data.get("dex", 0),
@@ -874,13 +896,23 @@ class BuildStats(_Model):
             engine_version=data.get("engine_version"),
             snapshot=_opt(SnapshotRef, data.get("snapshot")),
             computed_at=data.get("computed_at", ""),
+            max_hit=dict(data.get("max_hit") or {}),
+            max_hit_unlimited=tuple(data.get("max_hit_unlimited") or ()),
+            armour=data.get("armour"),
+            evasion=data.get("evasion"),
+            block=data.get("block"),
+            phys_reduction=data.get("phys_reduction"),
+            avg_hit=data.get("avg_hit"),
+            hits_per_s=data.get("hits_per_s"),
+            hit_chance=data.get("hit_chance"),
+            req=dict(data.get("req") or {}),
         )
 
 
 @dataclass(frozen=True)
 class CardHistoryRow(_Model):
     id: int
-    at: str  # when the item was first seen (evaluations has no timestamp of its own)
+    at: str  # when it was checked; when first seen for a row without a stored verdict
     item_name: str
     kind: VerdictKind
     method: Method
@@ -889,7 +921,11 @@ class CardHistoryRow(_Model):
     slot: str | None = None
     dps_pct: float | None = None
     ehp_pct: float | None = None
-    stage_label: str | None = None  # not stored yet: None until a migration adds it
+    stage_label: str | None = None
+    verdict: Verdict | None = None  # the whole stored verdict; None for a row without one
+    candidate_slots: tuple[str, ...] = ()  # PoB slots the item could go in, from its text
+    main_skill: str | None = None  # as on the stored verdict
+    extra_dps: tuple[tuple[str, float | None], ...] = ()
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> Self:
@@ -906,6 +942,10 @@ class CardHistoryRow(_Model):
             dps_pct=data.get("dps_pct"),
             ehp_pct=data.get("ehp_pct"),
             stage_label=data.get("stage_label"),
+            verdict=_opt(Verdict, data.get("verdict")),
+            candidate_slots=tuple(data.get("candidate_slots", ())),
+            main_skill=data.get("main_skill"),
+            extra_dps=tuple((name, pct) for name, pct in data.get("extra_dps", ())),
         )
 
 

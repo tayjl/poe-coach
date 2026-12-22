@@ -97,6 +97,7 @@ def compose_xml(
     items: Mapping[str, str] | None = None,
     skills: Sequence[Sequence[PobGem]] | None = None,
     main_socket_group: int | None = None,
+    main_active_skill: int | None = None,
     quests: Mapping[str, object] | None = None,
     resistance_penalty: int | None = None,
     valid_nodes: Collection[int] | None = None,
@@ -106,6 +107,7 @@ def compose_xml(
     Each piece, highest priority first:
     - level, tree (`spec`), skills, main group: what is given, else the base XML's, else a
       bare build needs `level` and `spec` (ComposeError "incomplete").
+    - main_active_skill: the 1-based active skill of the main group, else the group's own.
     - items: `items` (slot -> raw text) replace the base XML's slots; a bare build has only these.
     - quests: all 17 inputs are always written. Value = `quests`, else the base XML's own input
       (a PoB import), else PoB's default (stat quest taken, list quest "None").
@@ -122,6 +124,14 @@ def compose_xml(
         given[key] = _quest_value(known[key], value)
     if level is not None and not (isinstance(level, int) and 1 <= level <= 100):
         raise ComposeError("bad_level", f"level must be 1-100, got {level!r}")
+    if main_active_skill is not None and (
+        isinstance(main_active_skill, bool)
+        or not isinstance(main_active_skill, int)
+        or main_active_skill < 1
+    ):
+        raise ComposeError(
+            "bad_main_skill", f"main_active_skill must be 1 or more, got {main_active_skill!r}"
+        )
     unknown = [s for s in (items or {}) if s not in POB_GEAR_SLOTS]
     if unknown:
         raise ComposeError("unknown_slot", f"unknown PoB slot {unknown[0]!r}")
@@ -142,11 +152,17 @@ def compose_xml(
     try:
         xml = base_xml if base_xml is not None else bare_xml()
         existing = quest_inputs(xml)
-        xml = write_build(xml, level=level, main_socket_group=main_socket_group)
         if spec is not None:
             xml = write_spec(xml, spec)
         if skills is not None:
             xml = write_skills(xml, skills)
+        # after the skills: writing them resets every group's active skill
+        xml = write_build(
+            xml,
+            level=level,
+            main_socket_group=main_socket_group,
+            main_active_skill=main_active_skill,
+        )
         if items:
             xml = apply_overrides(xml, dict(items))
         inputs: dict[str, str | bool] = {}

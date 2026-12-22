@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>poe-coach v4: Stage A proof</title>
+<!-- Source of proof.html. build_pages_v4.py inlines fonts (OFL, subset WOFF2), tokens, PNGs and check text. -->
+<!-- inline:css -->
+<style>
+  html { background: var(--PIT); color: var(--BONE); }
+  body { margin: 0; padding: 16px 24px 40px; font: 400 14px/20px "Vollkorn", serif;
+         font-feature-settings: "lnum", "tnum", "kern"; }
+  h1 { font: 600 28px/32px "Vollkorn", serif; margin: 0 0 4px; }
+  h2 { font: 600 19px/24px "Vollkorn", serif; font-feature-settings: "smcp", "lnum", "tnum";
+       letter-spacing: 0.05em; margin: 28px 0 8px; }
+  p { margin: 0 0 8px; color: var(--BONE_2); max-width: 70ch; }
+  .note { color: var(--BONE_3); font-size: 12.5px; line-height: 16px; }
+  .scroll { overflow: auto; max-width: 100%; border: 1px solid var(--IRON_DIM); background: var(--GROUND); }
+  .scroll img { display: block; }
+  img.px { image-rendering: pixelated; }
+  pre { font: 12.5px/16px Consolas, "Courier New", monospace; color: var(--BONE_2); background: var(--GROUND);
+        border: 1px solid var(--IRON_DIM); padding: 8px 12px; overflow: auto; margin: 0 0 8px; }
+  .dumps { display: flex; flex-wrap: wrap; gap: 8px; }
+  .dumps pre { margin: 0; }
+  a { color: var(--BONE); }
+  :focus-visible { outline: 2px solid var(--MOLTEN); outline-offset: 2px; }
+</style>
+</head>
+<body>
+<h1>poe-coach v4: Stage A proof</h1>
+<p class="note">All pictures on this page are rendered by Qt (QSvgRenderer for symbols and stars), as the app will show them.</p>
+
+<h2 id="s1">Symbols, 60 px cells</h2>
+<p class="note">Rows: wand, body, helmet, ring, life flask, boots. Columns: Normal, Magic, Rare, Unique, each at rest and lit.</p>
+<div class="scroll"><img data-src="proof/symbols-1x.png" width="1120" height="1012" alt="The six proof symbols in slots, four rarities, at rest and lit, 60 px cells"></div>
+
+<h2 id="s3">Symbols, three times the size</h2>
+<div class="scroll" style="max-height: 900px"><img data-src="proof/symbols-3x.png" width="3360" height="3036" alt="The same sheet at three times the size"></div>
+
+<h2 id="squint">Squint: plain silhouettes at 24 px</h2>
+<p class="note">Row 1: one 24 px cell per inventory cell. Row 2: the long side 24 px. Shown at real size, then 4 times enlarged without smoothing.</p>
+<div class="scroll"><img data-src="proof/squint.png" width="352" height="168" alt="The six symbols as one-colour silhouettes at 24 px"></div>
+<div class="scroll" style="margin-top: 8px"><img class="px" data-src="proof/squint.png" width="1408" height="672" alt="The same silhouettes enlarged 4 times"></div>
+
+<h2 id="star">Star candidates</h2>
+<p class="note">Rows: rowel of five, paused; rowel of six, paused; struck star, paused. Panels: dark, light and accent taskbar. Sizes 16, 24, 32, 48 and 256 px.</p>
+<div class="scroll"><img data-src="proof/star.png" width="1400" height="1772" alt="Three star candidates and their paused versions at five sizes on three taskbar colours"></div>
+
+<h2 id="plate">Title strip, name plate and one stats block, real size</h2>
+<div class="scroll"><img data-src="proof/plate.png" width="1180" height="368" alt="Title strip with the seam, the name plate and the Defences and damage block"></div>
+
+<h2 id="checks">Symbol checks (check_symbols_v4.py)</h2>
+<pre><!-- text:symbols-check.txt --></pre>
+<div class="dumps">
+<pre><!-- text:ascii/wand.txt --></pre>
+<pre><!-- text:ascii/body.txt --></pre>
+<pre><!-- text:ascii/helmet.txt --></pre>
+<pre><!-- text:ascii/ring.txt --></pre>
+<pre><!-- text:ascii/life-flask.txt --></pre>
+<pre><!-- text:ascii/boots.txt --></pre>
+</div>
+
+<h2 id="starchecks">Star and plate measurements</h2>
+<pre><!-- text:probe-qt-report.txt --></pre>
+<pre><!-- text:plate-report.txt --></pre>
+</body>
+</html>

@@ -1,0 +1,7 @@
+Rarity: RARE
+Doom Pillar
+Long Quarterstaff
+Unique ID: 0
+LevelReq: 45
+Implicits: 0
++18 to maximum Mana

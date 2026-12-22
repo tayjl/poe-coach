@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>poe-coach v4: symbol sheet</title>
+<!-- Source of symbol-sheet.html. build_pages_v4b.py inlines fonts, tokens, PNGs and check text. -->
+<!-- inline:css -->
+<style>
+  html { background: var(--PIT); color: var(--BONE); }
+  body { margin: 0; padding: 16px 24px 40px; font: 400 14px/20px "Vollkorn", serif;
+         font-feature-settings: "lnum", "tnum", "kern"; }
+  h1 { font: 600 28px/32px "Vollkorn", serif; margin: 0 0 4px; }
+  h2 { font: 600 19px/24px "Vollkorn", serif; font-feature-settings: "smcp";
+       letter-spacing: 0.05em; margin: 28px 0 8px; }
+  p { margin: 0 0 8px; color: var(--BONE_2); max-width: 70ch; }
+  .note { color: var(--BONE_3); font-size: 12.5px; line-height: 16px; }
+  .scroll { overflow: auto; max-width: 100%; border: 1px solid var(--IRON_DIM); background: var(--GROUND); }
+  .scroll img { display: block; }
+  img.px { image-rendering: pixelated; }
+  pre { font: 12.5px/16px Consolas, "Courier New", monospace; color: var(--BONE_2); background: var(--GROUND);
+        border: 1px solid var(--IRON_DIM); padding: 8px 12px; overflow: auto; margin: 0 0 8px; }
+  .dumps { display: flex; flex-wrap: wrap; gap: 8px; }
+  .dumps pre { margin: 0; }
+  :focus-visible { outline: 2px solid var(--MOLTEN); outline-offset: 2px; }
+</style>
+</head>
+<body>
+<h1>poe-coach v4: symbol sheet</h1>
+<p class="note">All pictures on this page are rendered by Qt (QSvgRenderer, then the ink colour), as the app will show them.</p>
+
+<h2 id="real">Real size, 60 px cells</h2>
+<p class="note">Four rarities from top to bottom. Left: at rest. Right: lit (hover, focus or pinned).</p>
+<div class="scroll" tabindex="0"><img data-src="sheet/symbols-1x.png" width="1912" height="3552" alt="All 25 symbols in slots, four rarities, at rest and lit, 60 px cells"></div>
+
+<h2 id="double">Two times, 120 px cells</h2>
+<div class="scroll" tabindex="0" style="max-height: 900px"><img data-src="sheet/symbols-2x.png" width="1800" height="6672" alt="All 25 symbols at rest, four rarities, 120 px cells"></div>
+
+<h2 id="squint">Squint row: plain silhouettes, 24 px cells</h2>
+<p class="note">Shown at real size, then 3 times enlarged without smoothing.</p>
+<div class="scroll" tabindex="0"><img data-src="sheet/squint.png" width="1376" height="128" alt="All 25 symbols as one-colour silhouettes at 24 px per cell"></div>
+<div class="scroll" tabindex="0" style="margin-top: 8px"><img class="px" data-src="sheet/squint.png" width="4128" height="384" alt="The same silhouettes enlarged 3 times"></div>
+
+<h2 id="marks">Guide marks</h2>
+<p class="note">Matches your guide; the guide wants mods this item lacks. 16 px on the 17 px pip, and at 64 px.</p>
+<div class="scroll" tabindex="0"><img data-src="sheet/marks.png" width="234" height="88" alt="The tick mark and the warning mark"></div>
+
+<h2 id="checks">Checks (check_symbols_v4b.py)</h2>
+<pre tabindex="0"><!-- text:symbols-check-v4b.txt --></pre>
+<div class="dumps">
+<!-- dumps -->
+</div>
+</body>
+</html>

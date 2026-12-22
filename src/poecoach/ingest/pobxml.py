@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from xml.etree import ElementTree as ET
@@ -10,6 +11,14 @@ from poecoach.calc.slots import POB_GEAR_SLOTS
 from poecoach.ingest.pobcode import PobCodeError, reject_dtd
 
 _DECLARATION = '<?xml version="1.0" encoding="UTF-8"?>\n'
+# A start tag, or a span whose look-alike tags must be skipped (comment, CDATA, processing
+# instruction). An unclosed span runs to the end, or each later opener would rescan to it.
+_MARKUP = re.compile(
+    r"""<!--.*?(?:-->|\Z)|<!\[CDATA\[.*?(?:\]\]>|\Z)|<\?.*?(?:\?>|\Z)"""
+    r"""|<[^\s<>!?/](?:[^<>"']|"[^"<]*"|'[^'<]*')*>""",
+    re.DOTALL,
+)
+_QUOTED = re.compile(r""""[^"]*"|'[^']*'""")
 
 
 @dataclass(frozen=True)
@@ -17,6 +26,16 @@ class PobGem:
     name: str
     gem_id: str
     level: int | None
+    enabled: bool
+    quality: int | None = None
+
+
+@dataclass(frozen=True)
+class PobSkill:
+    """One socket group."""
+
+    gems: tuple[PobGem, ...]
+    main: bool
     enabled: bool
 
 
@@ -30,10 +49,23 @@ class PobBuild:
     gems: tuple[PobGem, ...]
 
 
+def _protect(markup: re.Match[str]) -> str:
+    if markup[0].startswith(("<!", "<?")):
+        return markup[0]
+
+    def keep(value: re.Match[str]) -> str:
+        text = value[0].replace("\r\n", "\n").replace("\r", "\n")
+        return text.replace("\n", "&#10;").replace("\t", "&#9;")
+
+    return _QUOTED.sub(keep, markup[0])
+
+
 def parse_root(xml: str) -> ET.Element:
+    """The build's root. Line breaks and tabs in attribute values are kept: XML would turn them
+    into spaces, but PoB writes them raw (custom mods, two-line quest rewards)."""
     reject_dtd(xml)
     try:
-        root = ET.fromstring(xml)
+        root = ET.fromstring(_MARKUP.sub(_protect, xml))
     except ET.ParseError:
         raise PobCodeError("That PoB build is not valid XML.") from None
     if root.tag != "PathOfBuilding2":
@@ -77,32 +109,91 @@ def _slot_items(root: ET.Element) -> dict[str, str]:
     return out
 
 
-def _gems(root: ET.Element) -> tuple[PobGem, ...]:
+def _skill_scope(root: ET.Element) -> ET.Element | None:
     skills = root.find("Skills")
     if skills is None:
-        return ()
+        return None
     # PoE2 saves nest groups in <SkillSet>; older saves put <Skill> directly under <Skills>.
     scope = _pick(skills, "SkillSet", skills.get("activeSkillSet"))
-    if scope is None:
-        scope = skills
-    return tuple(
-        PobGem(
-            name=g.get("nameSpec") or "",
-            gem_id=g.get("gemId") or "",
-            level=_int(g.get("level")),
-            enabled=g.get("enabled") != "false",
-        )
-        for g in scope.iter("Gem")
+    return skills if scope is None else scope
+
+
+def _gem(g: ET.Element) -> PobGem:
+    return PobGem(
+        name=g.get("nameSpec") or "",
+        gem_id=g.get("gemId") or "",
+        level=_int(g.get("level")),
+        enabled=g.get("enabled") != "false",
+        quality=_int(g.get("quality")),
     )
 
 
-def _tree_version(root: ET.Element) -> str | None:
-    tree = root.find("Tree")
-    if tree is None:
+def _gems(root: ET.Element) -> tuple[PobGem, ...]:
+    scope = _skill_scope(root)
+    return () if scope is None else tuple(_gem(g) for g in scope.iter("Gem"))
+
+
+def read_skills(xml: str) -> tuple[PobSkill, ...]:
+    """The active skill set's socket groups, in file order."""
+    root = parse_root(xml)
+    scope = _skill_scope(root)
+    if scope is None:
+        return ()
+    groups = scope.findall("Skill")
+    build = root.find("Build")
+    # mainSocketGroup is a 1-based position; like PoB, missing is 1 and too high is the last.
+    main = _int(build.get("mainSocketGroup") if build is not None else None)
+    main = min(1 if main is None else main, len(groups))
+    return tuple(
+        PobSkill(
+            gems=tuple(_gem(g) for g in group.findall("Gem")),
+            main=n == main,
+            # PoB's own rule: a group with neither attribute loads disabled.
+            enabled="true" in (group.get("enabled"), group.get("active")),
+        )
+        for n, group in enumerate(groups, 1)
+    )
+
+
+@dataclass(frozen=True)
+class SkillMarks:
+    """What the save says about its skills; positions are 1-based file order."""
+
+    groups: tuple[tuple[Mapping[str, str], ...], ...]  # each socket group's <Gem> attributes
+    active: tuple[int, ...]  # each group's mainActiveSkill
+    main_group: int  # mainSocketGroup as written; missing is 1
+    conditions: int  # conditions switched on in the Config
+
+
+def read_skill_marks(xml: str) -> SkillMarks:
+    root = parse_root(xml)
+    scope = _skill_scope(root)
+    groups = [] if scope is None else scope.findall("Skill")
+    build = root.find("Build")
+    main = _int(build.get("mainSocketGroup") if build is not None else None)
+    return SkillMarks(
+        groups=tuple(tuple(g.attrib for g in group.findall("Gem")) for group in groups),
+        active=tuple(max(_int(group.get("mainActiveSkill")) or 1, 1) for group in groups),
+        main_group=1 if main is None else max(main, 1),
+        conditions=sum(
+            i.get("boolean") == "true" and (i.get("name") or "").startswith("condition")
+            for i in _config_scope(root).findall("Input")
+        ),
+    )
+
+
+def active_spec(tree: ET.Element | None) -> ET.Element | None:
+    """The <Spec> PoB would show. `activeSpec` is a 1-based position (specs have no id); like
+    PoB, too high means the last. Missing or unusable means the first."""
+    specs = tree.findall("Spec") if tree is not None else []
+    if not specs:
         return None
-    specs = tree.findall("Spec")
     active = _int(tree.get("activeSpec")) or 1
-    spec = specs[active - 1] if 0 < active <= len(specs) else (specs[0] if specs else None)
+    return specs[min(max(active, 1), len(specs)) - 1]
+
+
+def _tree_version(root: ET.Element) -> str | None:
+    spec = active_spec(root.find("Tree"))
     return spec.get("treeVersion") if spec is not None else None
 
 
@@ -121,7 +212,10 @@ def read_pob_xml(xml: str) -> PobBuild:
 
 
 def _dump(root: ET.Element) -> str:
-    return _DECLARATION + ET.tostring(root, encoding="unicode")
+    # PoB's XML reader does not decode these two entities, so they go back to raw characters.
+    # (A literal "&#10;" in a value is written "&amp;#10;" and is not matched.)
+    text = ET.tostring(root, encoding="unicode")
+    return _DECLARATION + text.replace("&#10;", "\n").replace("&#09;", "\t")
 
 
 def apply_overrides(xml: str, overrides: dict[str, str]) -> str:
@@ -195,7 +289,7 @@ def resistance_penalty(xml: str) -> int | None:
         if i.get("name") == "resistancePenalty" and (n := i.get("number")) is not None:
             try:
                 return int(float(n))
-            except ValueError:
+            except (ValueError, OverflowError):
                 return None
     return None
 
@@ -243,8 +337,7 @@ class SpecData:
 def read_spec(xml: str) -> SpecData | None:
     """The active <Spec> of a PoB2 build, or None if it has none. Missing pieces read as empty."""
     root = parse_root(xml)
-    tree = root.find("Tree")
-    spec = _pick(tree, "Spec", tree.get("activeSpec") if tree is not None else None)
+    spec = active_spec(root.find("Tree"))
     if spec is None:
         return None
 
@@ -268,12 +361,13 @@ def _ids(nodes: Iterable[int]) -> str:
 
 
 def write_spec(xml: str, spec: SpecData) -> str:
-    """Replace the active <Spec> (keeping its jewel <Sockets>), or add one."""
+    """Replace the active <Spec>, or add one. Its jewel <Sockets> are kept, and while the
+    ascendancy stays the same so are the chosen node variants and the second ascendancy."""
     root = parse_root(xml)
     tree = root.find("Tree")
     if tree is None:
         tree = ET.SubElement(root, "Tree", activeSpec="1")
-    old = _pick(tree, "Spec", tree.get("activeSpec"))
+    old = active_spec(tree)
     sockets = old.find("Sockets") if old is not None else None
     new = ET.Element(
         "Spec",
@@ -289,7 +383,12 @@ def write_spec(xml: str, spec: SpecData) -> str:
     new.append(sockets if sockets is not None else ET.Element("Sockets"))
     # Without an AttributeOverride a bare build reads Life 672 instead of 693 (the free Attribute
     # nodes would all take PoB's default), so it is always written, even empty.
-    ET.SubElement(ET.SubElement(new, "Overrides"), "AttributeOverride").attrib.update(
+    overrides = ET.SubElement(new, "Overrides")
+    if old is not None and old.get("ascendancyInternalId", "") == spec.ascendancy_internal_id:
+        if (second := old.get("secondaryAscendClassId")) is not None:
+            new.set("secondaryAscendClassId", second)
+        overrides.extend(old.findall("Overrides/VariantOverride"))
+    ET.SubElement(overrides, "AttributeOverride").attrib.update(
         {f"{a}Nodes": _ids(spec.attributes.get(a, ())) for a in ("str", "dex", "int")}
     )
     if old is None:
@@ -299,18 +398,36 @@ def write_spec(xml: str, spec: SpecData) -> str:
     return _dump(root)
 
 
-def write_build(xml: str, *, level: int | None = None, main_socket_group: int | None = None) -> str:
-    """Set the <Build> level and main skill group; `targetVersion` is added when missing."""
+def write_build(
+    xml: str,
+    *,
+    level: int | None = None,
+    main_socket_group: int | None = None,
+    main_active_skill: int | None = None,
+) -> str:
+    """Set the <Build> level, main skill group and that group's active skill (1-based);
+    `targetVersion` is added when missing and PoB's automatic level mode is switched off."""
     root = parse_root(xml)
     build = root.find("Build")
     if build is None:
         build = ET.Element("Build")
         root.insert(0, build)
     build.attrib.setdefault("targetVersion", "0_1")  # missing: PoB loads a default Ranger
+    # In automatic mode PoB replaces the level with its own estimate from the points used.
+    if build.get("characterLevelAutoMode") == "true":
+        build.set("characterLevelAutoMode", "false")
     if level is not None:
         build.set("level", str(level))
     if main_socket_group is not None:
         build.set("mainSocketGroup", str(main_socket_group))
+    if main_active_skill is not None:
+        scope = _skill_scope(root)
+        groups = [] if scope is None else scope.findall("Skill")
+        group = _int(build.get("mainSocketGroup"))
+        group = 1 if group is None else group
+        # past the saved groups is one PoB adds itself (item-granted): nothing to mark here
+        if 0 < group <= len(groups):
+            groups[group - 1].set("mainActiveSkill", str(main_active_skill))
     return _dump(root)
 
 

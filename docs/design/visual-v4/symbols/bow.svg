@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 192" width="96" height="192">
+<!-- idea: a recurve bow from the side, turned slightly; the grip at the left, limbs sweeping right and flicking back at the tips, the lower limb shorter, the string a thin straight mass set off to the right; wrapped grip -->
+<!-- accident: the upper limb tip is worn blunt -->
+<title>bow</title>
+<path fill="#FFFFFF" fill-rule="evenodd" d="M46 3 L49 4.5 L55 11.5 L55.5 22 L47 34 L39.5 52 L34.5 73 L33.5 86 L34 106 L35.5 117 L41.5 136 L49 152 L55 163.5 L54 173 L47.5 180 L43 177.5 L46.5 174 L47.5 169.5 L41 158 L32.5 140 L26.5 119 L24 106 L21.5 104 L21.5 88 L24 86 L25.5 72 L31 49 L39.5 30 L48.5 18.5 L48 12.5 L44 6 Z M24.5 90 L24.5 92.5 L31 91.5 Z M24.5 98 L25 100.5 L31 98.5 Z"/>
+<path fill="#FFFFFF" d="M53.5 14 L56.5 13.5 L54.5 171 L51.5 170.5 Z"/>
+<path fill="#FFFFFF" d="M75 60 L78.5 57.5 L78 62 Z"/>
+<path fill="#FFFFFF" d="M12 150 L15.5 147.5 L15.5 152 Z"/>
+</svg>

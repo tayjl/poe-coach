@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16">
+<!-- struck star, hand-fitted for 16 px: three single-colour gouges with a PIT rim, no shade facets -->
+<title>poe-coach star: struck star</title>
+<path fill="#060708" d="M0 12 L4 15 L15 1 Z"/>
+<path fill="#E8742C" d="M2 12 L4 14 L14 2 Z"/>
+<path fill="#060708" d="M4 3 L2 7 L14 12 Z"/>
+<path fill="#E8742C" d="M4 4 L3 6 L13 11 Z"/>
+<path fill="#060708" d="M6 16 L10 15 L10 4 Z"/>
+<path fill="#C9353F" d="M7 15 L9 14 L10 5 Z"/>
+</svg>

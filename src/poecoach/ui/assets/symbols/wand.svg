@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 192" width="96" height="192">
+<!-- idea: a short crooked branch kinked twice and leaning right, grip bound with three cuts, the tip split into two prongs clutching a rough shard -->
+<!-- accident: the right prong is broken short -->
+<title>wand</title>
+<path fill="#FFFFFF" fill-rule="evenodd" d="M28 157 L29.5 146 L31 133 L33 121 L38.5 108 L42 96 L42.5 86 L41 80 L37 72 L33.5 62 L32.5 52 L34.5 44 L38 41 L39.5 47 L39 56 L41.5 64 L46 69 L50 71 L55 66 L59.5 61 L62 57.5 L65.5 58.5 L65 63 L60.5 71 L56.5 78 L55.5 86 L54.5 97 L50 110 L47 122 L46.5 135 L45 148 L43 157 L36 160.5 Z M32 149 L32.5 151.5 L42 149.5 Z M42.5 137.5 L42.5 140 L33.5 140.5 Z M35 127.5 L35 130 L44 129.5 Z"/>
+<path fill="#FFFFFF" fill-rule="evenodd" d="M51.5 69 L47 59 L46.5 48 L49 39 L54 31.5 L58.5 34.5 L61.5 42 L61 51 L57.5 61 Z M52 44 L54.5 43 L54 52 L52.5 57 Z"/>
+<path fill="#FFFFFF" d="M70 146 L74 143.5 L73 148.5 Z"/>
+<path fill="#FFFFFF" d="M22 92 L25.5 89 L26 94 Z"/>
+</svg>

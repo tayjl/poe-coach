@@ -131,6 +131,83 @@ def test_base_without_target_version_gets_one():
     assert root.find("Build").get("targetVersion") == "0_1"
 
 
+# -- what PoB's own save carries that must reach the engine -------------------------------------
+
+CUSTOM = (FIXTURES / "custom_mods.xml").read_text(encoding="utf-8")
+
+
+def test_custom_mods_keep_their_line_breaks():
+    out = compose_xml(base_xml=CUSTOM)
+    assert 'string="+500 to maximum Life\n100% increased Spell Damage\n+200 to maximum Mana"' in out
+
+
+def test_two_line_quest_options_of_the_snapshot_are_kept():
+    keys = ("questAct 2Valley of the TitansMedallion", "questAct 4Eye of HinekoraTribal Medicine")
+    titan = (FIXTURES / "titan_2h.xml").read_text(encoding="utf-8")
+    out = quest_inputs(compose_xml(base_xml=titan))
+    for key in keys:
+        assert "\n\t" in out[key] and out[key] in quest_inputs_by_key()[key].options
+
+
+def test_a_given_two_line_quest_option_is_written_raw():
+    key = "questAct 2Valley of the TitansMedallion"
+    option = next(o for o in quest_inputs_by_key()[key].options if "\n" in o)
+    assert option in compose_xml(base_xml=JANE, quests={key: option})
+
+
+def test_automatic_level_mode_is_switched_off_for_the_engine_only():
+    assert 'characterLevelAutoMode="true"' in CUSTOM
+    build = ElementTree.fromstring(compose_xml(base_xml=CUSTOM)).find("Build")
+    assert (build.get("characterLevelAutoMode"), build.get("level")) == ("false", "75")
+    # a build that says nothing about it is manual already: nothing added
+    bare = ElementTree.fromstring(jane_bare()).find("Build")
+    assert bare.get("characterLevelAutoMode") is None
+
+
+def _actives(xml: str) -> list[str | None]:
+    return [s.get("mainActiveSkill") for s in ElementTree.fromstring(xml).iter("Skill")]
+
+
+def test_main_active_skill_is_written_on_the_main_group_only():
+    before = _actives(JANE)
+    out = compose_xml(base_xml=JANE, main_socket_group=2, main_active_skill=3)
+    assert ElementTree.fromstring(out).find("Build").get("mainSocketGroup") == "2"
+    assert _actives(out) == [before[0], "3", *before[2:]]
+    # no group given: the build's own (Jane: 3)
+    assert _actives(compose_xml(base_xml=JANE, main_active_skill=2))[2] == "2"
+
+
+def test_main_active_skill_goes_on_given_skills():
+    pieces = jane_pieces()
+    out = compose_xml(**pieces, main_active_skill=2)
+    assert _actives(out)[pieces["main_socket_group"] - 1] == "2"
+
+
+def test_main_active_skill_of_a_group_the_save_does_not_list_changes_no_group():
+    # PoB adds item-granted groups at load, so a position past the saved ones is legitimate
+    out = compose_xml(base_xml=JANE, main_socket_group=99, main_active_skill=2)
+    assert _actives(out) == _actives(JANE)
+
+
+@pytest.mark.parametrize("bad", [0, -1, True, "2", 1.5])
+def test_bad_main_active_skill_is_rejected(bad):
+    with pytest.raises(ComposeError) as e:
+        compose_xml(base_xml=JANE, main_active_skill=bad)
+    assert e.value.code == "bad_main_skill"
+
+
+@pytest.mark.pob
+def test_custom_mods_count_in_the_engine(pob_client):
+    with_mods = pob_client.load(compose_xml(base_xml=CUSTOM))
+    without = pob_client.load(
+        compose_xml(base_xml=re.sub(r'string="\+500[^"]*"', 'string=""', CUSTOM))
+    )
+    # PoB scales the flat +500 by the build's % increased Life
+    assert with_mods["Life"] - without["Life"] >= 500
+    assert with_mods["Mana"] - without["Mana"] >= 200
+    assert with_mods["dps"] > without["dps"] * 1.5
+
+
 # -- the bare minimum (S1) ---------------------------------------------------------------------
 
 

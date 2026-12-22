@@ -1,0 +1,632 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>poe-coach v4: simplicity pass (mock)</title>
+<!-- Source of simplicity-mock.html. build_simplicity_mock.py inlines fonts + tokens, grain, symbols, star and the titan_2h data. -->
+<!-- inline:fonts -->
+<style>
+  html, body { margin: 0; background: #000; }
+  body { font: 400 14px/20px "Vollkorn", serif; font-feature-settings: "lnum", "tnum", "kern"; color: var(--BONE); }
+  button { font: inherit; color: inherit; border-radius: 0; }
+  .sc { font-feature-settings: "smcp", "lnum", "tnum", "kern"; }
+  .vh { position: absolute !important; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  :focus { outline: none; }
+  :focus-visible { outline: 2px solid var(--MOLTEN); outline-offset: 2px; }
+  .grain { background-image: url(GRAIN); background-repeat: repeat; }
+  body.before .a-only, body.after .b-only { display: none !important; }
+
+  /* Mock controls (not part of the app) */
+  .ctl { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 18px; padding: 10px 16px; background: var(--GROUND); border-bottom: 1px solid var(--IRON_DIM); }
+  .ctl h1 { margin: 0; font: 600 18px/22px "Vollkorn", serif; }
+  .ctl .grp { display: flex; align-items: center; gap: 6px; }
+  .ctl .grp > span { color: var(--BONE_2); }
+  .ctl .count { margin-left: auto; color: var(--BONE_2); }
+  .ctl .count b { color: var(--BONE); font-weight: 600; }
+  .note { margin: 0; padding: 6px 16px 0; font-size: 13px; color: var(--BONE_3); }
+  .stage { display: flex; flex-wrap: wrap; gap: 24px; padding: 16px; align-items: flex-start; }
+  .cap { margin: 0 0 6px; font-size: 13px; color: var(--BONE_2); }
+
+  #win { position: relative; width: 1180px; height: 760px; overflow: hidden; background-color: var(--PIT); display: flex; flex-direction: column; flex: none; }
+  .strip { position: relative; flex: none; height: 44px; background-color: var(--GROUND); display: flex; align-items: stretch; }
+  .strip::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 2px; background: var(--COOLED); }
+  .starbtn { width: 50px; padding: 0; border: 0; background: none; display: grid; place-items: center; }
+  .starbtn svg { display: block; width: 24px; height: 24px; }
+  .wordmark { align-self: center; margin: -2px 0 0 2px; font: 500 16px/20px "Vollkorn", serif; color: var(--BONE_2); }
+  .tabs { position: absolute; left: 50%; top: 0; bottom: 0; transform: translateX(-50%); display: flex; }
+  .tab { position: relative; padding: 0 14px 2px; border: 0; background: none; font: 500 18px/22px "Vollkorn", serif; letter-spacing: 0.06em; color: var(--BONE_2); }
+  .tab[aria-selected="true"] { color: var(--BONE); font-weight: 600; }
+  .tab[aria-selected="true"]::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 2px; background: var(--EMBER); }
+
+  .page { flex: 1; min-height: 0; display: flex; gap: 4px; padding: 8px; }
+  .left { flex: none; width: 372px; display: flex; flex-direction: column; gap: 4px; overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--IRON_DIM) var(--PIT); }
+  .right { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+  .stone { flex: none; background: var(--BLOCK); border-top: 1px solid var(--EDGE_LIGHT); border-left: 1px solid var(--EDGE_LIGHT); padding: 6px 14px 7px 13px; }
+  .left .stone { padding-left: 10px; padding-right: 11px; }
+  .plate { flex: none; position: relative; height: 84px; box-sizing: border-box; padding: 9px 14px 0 13px; background: var(--OXBLOOD); border-top: 1px solid var(--CRIMSON); border-left: 1px solid var(--CRIMSON); }
+  .plate .name { margin: -4px 0; padding: 4px 0; font: 600 28px/32px "Vollkorn", serif; color: var(--BONE); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .plate .sub { margin-top: 4px; display: flex; align-items: center; gap: 10px; font-size: 14px; line-height: 22px; color: var(--BONE_2); }
+  .chip { display: inline-block; height: 22px; box-sizing: border-box; padding: 0 7px; background: var(--BLOCK_TOP); border: 1px solid var(--IRON_DIM); font-size: 13px; line-height: 20px; color: var(--BONE); white-space: nowrap; }
+  .facts { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; margin: 0; }
+  .facts > div { padding: 0 12px; border-left: 1px solid var(--IRON_DIM); min-width: 0; }
+  .facts > div:first-child { padding-left: 0; border-left: 0; }
+  .facts > div:last-child { padding-right: 0; }
+  .facts dt { font-size: 12.5px; line-height: 16px; color: var(--BONE_2); white-space: nowrap; }
+  .facts dd { margin: 0; font: 600 16px/22px "Vollkorn", serif; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .bh { display: flex; align-items: center; column-gap: 6px; min-height: 22px; margin-bottom: 4px; }
+  .bh h2 { margin: 0; font: 600 16px/22px "Vollkorn", serif; letter-spacing: 0.05em; color: var(--BONE); white-space: nowrap; }
+  .bh .gouge { flex: 1; min-width: 6px; height: 2px; background: var(--IRON); clip-path: polygon(0 12.5%, 100% 50%, 0 87.5%); }
+  .bh .aside { font-size: 12.5px; line-height: 16px; color: var(--BONE_3); white-space: nowrap; }
+  .big { display: grid; grid-template-columns: 1fr 1fr; margin-bottom: 2px; }
+  .big .l { font-size: 14px; line-height: 18px; color: var(--BONE_2); }
+  .big .v { font: 600 30px/32px "Vollkorn", serif; }
+  dl.ledger { margin: 0; }
+  dl.ledger > div { display: flex; align-items: center; height: 21px; border-bottom: 1px solid var(--IRON_DIM); }
+  dl.ledger > div:last-child { border-bottom: 0; }
+  dl.ledger dt { flex: 1; display: flex; align-items: center; gap: 8px; font-size: 14px; color: var(--BONE_2); }
+  dl.ledger dd { margin: 0; font: 600 16px/20px "Vollkorn", serif; text-align: right; }
+  .sq { width: 6px; height: 6px; flex: none; display: inline-block; }
+  .res { display: grid; grid-template-columns: 6px 84px 40px minmax(0, 1fr); column-gap: 8px; align-items: center; }
+  .res.s { grid-template-columns: 6px 84px 40px minmax(0, 1fr) 40px; }
+  .res > * { height: 22px; display: flex; align-items: center; }
+  .res .sq { height: 6px; }
+  .res .lab { font-size: 14px; color: var(--BONE_2); }
+  .res .val { justify-content: flex-end; font: 600 16px/20px "Vollkorn", serif; }
+  .res .bar { position: relative; height: 6px; background: var(--PIT); }
+  .res .bar b { position: absolute; left: 0; top: 0; bottom: 0; }
+  .res .bar i { position: absolute; left: 75%; top: -2px; width: 1px; height: 10px; background: var(--BONE_3); }
+  .res .under { grid-column: 2 / 5; height: 16px; font-size: 12.5px; line-height: 16px; color: var(--WARN); margin-top: -3px; }
+  .res .gap { justify-content: flex-end; font: 600 14px/20px "Vollkorn", serif; color: var(--WARN); white-space: nowrap; }
+  /* After: number-over-label rows (4-up pools, 3-up attributes) */
+  .nrow { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; }
+  .nrow > div + div { border-left: 1px solid var(--IRON_DIM); padding-left: 10px; }
+  .nrow .v { font: 600 16px/20px "Vollkorn", serif; }
+  .nrow .l { font-size: 12.5px; line-height: 16px; color: var(--BONE_2); }
+  .bigs { display: grid; grid-template-columns: 1fr 1fr; margin-bottom: 6px; }
+  .bigs .v { font: 600 30px/32px "Vollkorn", serif; }
+  .bigs .l { font-size: 13px; line-height: 16px; color: var(--BONE_2); }
+  .foot p { margin: 0; font-size: 12.5px; line-height: 16px; color: var(--BONE_3); }
+  .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .foot .row { margin: 6px 0; }
+  .btn { height: 28px; box-sizing: border-box; padding: 0 11px; background: var(--BLOCK_HI); border: 1px solid var(--IRON); color: var(--BONE); font: 500 14px/26px "Vollkorn", serif; cursor: pointer; white-space: nowrap; }
+  .btn:hover { border-color: var(--EMBER); }
+  .btn[aria-pressed="true"] { background: var(--OXBLOOD); border-color: var(--CRIMSON); }
+  .toolbar { display: flex; align-items: center; gap: 10px; height: 44px; box-sizing: border-box; padding: 0 12px 0 13px; }
+  .toolbar h2 { margin: 0; font: 600 18px/22px "Vollkorn", serif; letter-spacing: 0.05em; white-space: nowrap; }
+  .toolbar .tally { font-size: 13px; color: var(--BONE_2); white-space: nowrap; }
+  .toolbar .grow { flex: 1; }
+  .toolbar .wsl { font-size: 14px; color: var(--BONE_2); white-space: nowrap; }
+  .seg { display: flex; }
+  .seg .btn + .btn { margin-left: -1px; }
+  .tray { flex: 1; min-height: 0; position: relative; background-color: var(--GROUND); }
+  #doll { position: absolute; }
+
+  .slot { position: absolute; padding: 0; border: 0; background: var(--PIT); color: var(--ink); cursor: pointer; }
+  .slot:hover, .slot.lit, .slot.pinned, .slot:focus-visible { background: var(--BLOCK); color: var(--hot); }
+  .slot .sym, .slot .sym svg, .slot .fr { position: absolute; left: 0; top: 0; width: 100%; height: 100%; display: block; }
+  .slot .fr { pointer-events: none; }
+  .slot .fr .thick { display: none; }
+  .slot:hover .fr .thick, .slot.lit .fr .thick, .slot.pinned .fr .thick, .slot:focus-visible .fr .thick { display: inline; }
+  .slot:hover .fr .thin, .slot.lit .fr .thin, .slot.pinned .fr .thin, .slot:focus-visible .fr .thin { display: none; }
+  .slot .pip { position: absolute; left: 4px; bottom: 4px; width: 17px; height: 17px; background: var(--BLOCK_TOP); color: var(--BONE); }
+  body.after .slot .pip.tick { color: var(--GOOD); }
+  body.after .slot .pip.warn { color: var(--WARN); }
+  .slot .pip svg { position: absolute; left: 0.5px; top: 0.5px; width: 16px; height: 16px; }
+  .slot .nail { position: absolute; right: 5px; top: 5px; width: 6px; height: 6px; background: var(--BONE); display: none; }
+  .slot.pinned .nail { display: block; }
+
+  /* Tip, v4 base (before) */
+  .tip { position: absolute; z-index: 10; width: 316px; box-sizing: border-box; padding: 3px; background: var(--PIT); color: var(--BONE); }
+  .tip[hidden] { display: none; }
+  .tip .tfr { position: absolute; left: 3px; top: 3px; pointer-events: none; }
+  .tip .in { position: relative; padding: 12px 16px 10px; }
+  .tip .tn { margin: 0; font: 600 18px/24px "Vollkorn", serif; letter-spacing: 0.05em; text-align: center; color: var(--hot); padding: 0 22px; }
+  .tip .tb { text-align: center; font-size: 14px; line-height: 20px; color: var(--hot); }
+  .tip .tm { text-align: center; font-size: 12.5px; line-height: 16px; color: var(--BONE_2); margin-top: 2px; }
+  .tip .rule { height: 2px; margin: 9px 0; background: var(--hot); clip-path: polygon(0 50%, 38% 0, 100% 50%, 38% 100%); }
+  .tip .mod { text-align: center; font-size: 14px; line-height: 20px; color: var(--R_MAGIC); }
+  .tip .tt { text-align: center; font-size: 14px; line-height: 20px; color: var(--BONE_2); }
+  .tip h3 { margin: 0 0 2px; font: 600 16px/22px "Vollkorn", serif; letter-spacing: 0.05em; }
+  .tip .gl { font-size: 14px; line-height: 20px; color: var(--BONE_2); display: flex; gap: 6px; align-items: baseline; }
+  .tip .gl svg { flex: none; width: 14px; height: 14px; align-self: center; }
+  .tip .good { color: var(--GOOD); }
+  .tip .warn { color: var(--WARN); }
+  .tip .tf { text-align: center; font-size: 12.5px; line-height: 16px; color: var(--BONE_3); }
+  .tip .acts { justify-content: center; margin: 8px 0 2px; }
+  .tip .tx { position: absolute; right: 6px; top: 6px; width: 28px; height: 28px; padding: 0; background: none; border: 1px solid transparent; display: grid; place-items: center; cursor: pointer; color: var(--BONE_2); }
+  .tip .tx:hover { border-color: var(--EMBER); color: var(--BONE); }
+  .tip .tx svg { width: 10px; height: 10px; display: block; }
+  /* Tip, simplified (after) */
+  .tip.s { width: 268px; }
+  .tip.s.pin { width: 300px; }
+  .tip.s .in { padding: 10px 14px 10px; }
+  .tip.s .tn { font: 600 16px/22px "Vollkorn", serif; letter-spacing: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .tip.s .tm { color: var(--BONE_3); }
+  .tip.s .rule { margin: 7px 0; }
+  .chips { display: grid; grid-template-columns: 1fr 1fr; column-gap: 12px; row-gap: 1px; }
+  .ch { display: flex; align-items: baseline; gap: 5px; white-space: nowrap; overflow: hidden; min-width: 0; }
+  .ch b { font: 600 16px/22px "Vollkorn", serif; }
+  .ch span { font-size: 13px; color: var(--BONE_2); overflow: hidden; text-overflow: ellipsis; }
+  .more { text-align: center; font-size: 12.5px; line-height: 16px; color: var(--BONE_3); margin-top: 5px; }
+  .gd { display: flex; align-items: center; justify-content: center; gap: 8px; font-size: 13px; line-height: 18px; color: var(--BONE_2); margin-top: 6px; }
+  .pips { display: inline-flex; gap: 3px; }
+  .pips i { width: 8px; height: 8px; box-sizing: border-box; display: block; }
+  .pips i.h { background: var(--GOOD); }
+  .pips i.m { border: 1px solid var(--IRON); }
+  .oth { font-size: 13px; line-height: 18px; color: var(--BONE_2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .oth b { color: var(--BONE); font-weight: 600; }
+  .oth.bd { color: var(--BONE_3); }
+  .oth.bd b { color: var(--BONE_3); }
+  .miss { margin-top: 2px; text-align: center; font-size: 13px; line-height: 18px; color: var(--WARN); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .well { margin-top: 6px; max-height: 180px; overflow: auto; background: var(--BLOCK); border: 1px solid var(--IRON_DIM); padding: 6px 8px; white-space: pre-wrap; font-size: 12.5px; line-height: 16px; color: var(--BONE_2); }
+
+  /* Card (overlay), both versions */
+  .card { width: 300px; box-sizing: border-box; background: var(--BLOCK); border: 2px solid var(--IRON); flex: none; }
+  .card .bar { height: 32px; display: flex; align-items: center; gap: 8px; padding: 0 10px; background: var(--GOOD); color: var(--PIT); }
+  .card .bar .w { font: 600 16px/20px "Vollkorn", serif; white-space: nowrap; }
+  .card .bar .sl { font-size: 14px; margin-left: auto; white-space: nowrap; }
+  .card .body { padding: 8px 12px 8px; }
+  .card .hl { font: 600 20px/26px "Vollkorn", serif; }
+  .card .ln { font-size: 14px; line-height: 20px; color: var(--BONE_2); }
+  .card .chips2 { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+  .card .cf { display: flex; align-items: center; gap: 6px; padding: 3px 6px 3px 12px; border-top: 1px solid var(--IRON_DIM); font-size: 12.5px; line-height: 16px; color: var(--BONE_3); }
+  .card .cf .sp { flex: 1; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  .card .tb { height: 24px; padding: 0 6px; background: none; border: 1px solid var(--IRON_DIM); color: var(--BONE_2); font-size: 13px; cursor: pointer; }
+  .card .tb[aria-pressed="true"] { border-color: var(--CRIMSON); color: var(--BONE); }
+  .dch { display: flex; flex-wrap: wrap; gap: 2px 14px; }
+  .d { display: inline-flex; align-items: baseline; gap: 4px; white-space: nowrap; }
+  .d i { font-style: normal; font-size: 13px; }
+  .d .up { color: var(--GOOD); }
+  .d .dn { color: var(--BAD); }
+  .d b { font: 600 18px/24px "Vollkorn", serif; }
+  .d span { font-size: 13px; color: var(--BONE_2); }
+  .card .det { margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--IRON_DIM); font-size: 13px; line-height: 18px; color: var(--BONE_2); }
+
+  /* States strip */
+  .states { display: flex; flex-wrap: wrap; gap: 16px; padding: 0 16px 24px; }
+  .states .stone { width: 340px; }
+</style>
+</head>
+<body class="after">
+<div class="ctl" role="group" aria-label="Mock controls">
+  <h1>Simplicity pass</h1>
+  <div class="grp" role="group" aria-labelledby="lv"><span id="lv">Version</span>
+    <button class="btn" type="button" data-mode="before" aria-pressed="false">v4 plan</button><button class="btn" type="button" data-mode="after" aria-pressed="true">Simplified</button></div>
+  <div class="grp" role="group" aria-labelledby="ls"><span id="ls">State</span>
+    <button class="btn" type="button" data-state="rest" aria-pressed="true">At rest</button><button class="btn" type="button" data-state="hover" aria-pressed="false">Hover body armour</button><button class="btn" type="button" data-state="pin" aria-pressed="false">Pinned ring 1</button></div>
+  <div class="count" aria-live="polite">Words: page <b id="cPage">0</b> · tip <b id="cTip">0</b> · card <b id="cCard">0</b></div>
+</div>
+<p class="note">Words = tokens with a letter and no digit (as in simplicity.md §0). Today's app shows 182 words at rest (old text tiles); the v4 plan already replaces those with symbols. Gear and stats: titan_2h.xml. Guide marks are made up. Hover or click any slot; Esc closes.</p>
+
+<div class="stage">
+<div id="win">
+  <header class="strip grain">
+    <span class="starbtn" aria-hidden="true"><!-- star:24 --></span>
+    <span class="wordmark sc">poe-coach</span>
+    <div class="tabs" role="tablist" aria-label="Pages">
+      <button class="tab sc" role="tab" type="button" aria-selected="true">Character</button>
+      <button class="tab sc" role="tab" type="button" aria-selected="false" tabindex="-1">Tree</button>
+      <button class="tab sc" role="tab" type="button" aria-selected="false" tabindex="-1">Guide</button>
+      <button class="tab sc" role="tab" type="button" aria-selected="false" tabindex="-1">Items</button>
+      <button class="tab sc" role="tab" type="button" aria-selected="false" tabindex="-1">Settings</button>
+    </div>
+  </header>
+
+  <main class="page grain" id="page">
+    <div class="left" id="left">
+      <section class="plate" id="plate" aria-label="Character">
+        <h1 class="name">Vesperine</h1>
+        <div class="sub b-only"><span>Titan (Warrior) · Level 96</span><span class="chip">EARLY ENDGAME</span></div>
+        <div class="sub a-only"><span title="Warrior">Titan · Level 96</span><span class="chip">Early endgame</span></div>
+      </section>
+      <section class="stone" aria-label="Facts">
+        <dl class="facts">
+          <div><dt>Act</dt><dd>—</dd></div>
+          <div><dt>Zone</dt><dd>Sandspit</dd></div>
+          <div><dt class="b-only">Deaths this session</dt><dt class="a-only" title="Deaths this session">Deaths</dt><dd>2</dd></div>
+        </dl>
+      </section>
+
+      <!-- BEFORE: S5a as built -->
+      <section class="stone b-only" aria-labelledby="hDef">
+        <div class="bh"><h2 class="sc" id="hDef">Defences and damage</h2><span class="gouge"></span><span class="aside">Checked by Path of Building</span></div>
+        <div class="big"><div><div class="l">Hit DPS</div><div class="v">12,110</div></div><div><div class="l">Effective HP</div><div class="v">32,373</div></div></div>
+        <dl class="ledger">
+          <div><dt><i class="sq" style="background: var(--LIFE)"></i>Life</dt><dd>3,616</dd></div>
+          <div><dt><i class="sq" style="background: var(--ES)"></i>Energy shield</dt><dd>30</dd></div>
+          <div><dt>Mana</dt><dd>0</dd></div>
+          <div><dt>Spirit</dt><dd>100</dd></div>
+        </dl>
+      </section>
+      <section class="stone b-only" aria-labelledby="hRes">
+        <div class="bh"><h2 class="sc" id="hRes">Resistances</h2><span class="gouge"></span></div>
+        <div class="res">
+          <i class="sq" style="background: var(--FIRE)"></i><span class="lab">Fire</span><span class="val">75%</span><span class="bar"><b style="width: 75%; background: var(--FIRE)"></b><i></i></span>
+          <i class="sq" style="background: var(--COLD)"></i><span class="lab">Cold</span><span class="val">75%</span><span class="bar"><b style="width: 75%; background: var(--COLD)"></b><i></i></span>
+          <i class="sq" style="background: var(--LIGHTNING)"></i><span class="lab">Lightning</span><span class="val">75%</span><span class="bar"><b style="width: 75%; background: var(--LIGHTNING)"></b><i></i></span>
+          <i class="sq" style="background: var(--CHAOS)"></i><span class="lab">Chaos</span><span class="val">75%</span><span class="bar"><b style="width: 75%; background: var(--CHAOS)"></b><i></i></span>
+        </div>
+      </section>
+      <section class="stone b-only" aria-labelledby="hAtt">
+        <div class="bh"><h2 class="sc" id="hAtt">Attributes</h2><span class="gouge"></span></div>
+        <dl class="ledger">
+          <div><dt>Strength</dt><dd>529</dd></div>
+          <div><dt>Dexterity</dt><dd>33</dd></div>
+          <div><dt>Intelligence</dt><dd>47</dd></div>
+        </dl>
+      </section>
+      <section class="stone foot b-only" aria-label="Sources">
+        <p>Gear: 0 captured · 14 from PoB · 0 unknown</p>
+        <div class="row"><button class="btn" type="button">Compare with game</button><button class="btn" type="button">Quests</button></div>
+        <p>Path of Building 0.15.0 · Passive tree 0.3 · 3 min ago</p>
+      </section>
+
+      <!-- AFTER: simplified -->
+      <section class="stone a-only" aria-label="Damage and defence">
+        <div class="bigs"><div title="Hammer of the Gods DPS"><div class="v">12,110</div><div class="l">DPS</div></div><div title="Effective HP"><div class="v">32,373</div><div class="l">EHP</div></div></div>
+        <div class="nrow">
+          <div><div class="v" style="color: var(--LIFE)">3,616</div><div class="l">Life</div></div>
+          <div title="Energy shield"><div class="v" style="color: var(--ES)">30</div><div class="l">ES</div></div>
+          <div><div class="v">0</div><div class="l">Mana</div></div>
+          <div><div class="v">100</div><div class="l">Spirit</div></div>
+        </div>
+      </section>
+      <section class="stone a-only" aria-labelledby="hRes2">
+        <div class="bh"><h2 class="sc" id="hRes2">Resistances</h2><span class="gouge"></span></div>
+        <div class="res s">
+          <i class="sq" style="background: var(--FIRE)"></i><span class="lab">Fire</span><span class="val" style="color: var(--FIRE)">75%</span><span class="bar"><b style="width: 75%; background: var(--FIRE)"></b><i></i></span><span></span>
+          <i class="sq" style="background: var(--COLD)"></i><span class="lab">Cold</span><span class="val" style="color: var(--COLD)">75%</span><span class="bar"><b style="width: 75%; background: var(--COLD)"></b><i></i></span><span></span>
+          <i class="sq" style="background: var(--LIGHTNING)"></i><span class="lab">Lightning</span><span class="val" style="color: var(--LIGHTNING)">75%</span><span class="bar"><b style="width: 75%; background: var(--LIGHTNING)"></b><i></i></span><span></span>
+          <i class="sq" style="background: var(--CHAOS)"></i><span class="lab">Chaos</span><span class="val" style="color: var(--CHAOS)">75%</span><span class="bar"><b style="width: 75%; background: var(--CHAOS)"></b><i></i></span><span></span>
+        </div>
+      </section>
+      <section class="stone a-only" aria-label="Attributes">
+        <div class="nrow">
+          <div title="Strength"><div class="v">529</div><div class="l">Str</div></div>
+          <div title="Dexterity"><div class="v">33</div><div class="l">Dex</div></div>
+          <div title="Intelligence"><div class="v">47</div><div class="l">Int</div></div>
+        </div>
+      </section>
+      <section class="stone foot a-only" aria-label="Sources">
+        <div class="row"><button class="btn" type="button" title="Numbers look off? Compare with your character panel (1 min)">Compare with game</button><button class="btn" type="button">Quests</button></div>
+        <p title="Path of Building 0.15.0 · Passive tree 0.3">PoB · 3 min ago</p>
+      </section>
+    </div>
+
+    <div class="right" id="gear">
+      <div class="stone toolbar">
+        <h2 class="sc">Equipped</h2>
+        <span class="tally b-only">10 of 10 slots known</span>
+        <span class="tally a-only" title="10 of 10 slots known">10/10 known</span>
+        <span class="grow"></span>
+        <span class="wsl b-only" id="wsl">Weapon set</span><span class="vh a-only" id="wsl2">Weapon set</span>
+        <div class="seg" role="group" aria-label="Weapon set">
+          <button class="btn" type="button" aria-pressed="true" data-set="1">Set 1</button><button class="btn" type="button" aria-pressed="false" data-set="2">Set 2</button>
+        </div>
+        <button class="btn" type="button">Copy your gear</button>
+      </div>
+      <div class="tray grain" id="tray">
+        <div id="doll" role="group" aria-label="Equipped items"></div>
+        <div class="tip" id="tip" hidden></div>
+      </div>
+    </div>
+  </main>
+</div>
+
+<div>
+  <p class="cap">Verdict card: a copied Prismatic Ring vs your Ring 2 (PoB-checked)</p>
+  <div class="card b-only" id="cardB" aria-label="Verdict card, v4 plan">
+    <div class="bar"><span class="w">▲ UPGRADE</span><span class="sl">Ring 2</span></div>
+    <div class="body">
+      <div class="hl">+4% DPS · EHP +6%</div>
+      <div class="ln">vs your Ring 2: Eagle Loop (Rare)</div>
+      <div class="ln">DPS +4% · EHP +6% · Life +22</div>
+      <div class="ln">Closes your 12% fire gap</div>
+      <div class="ln">Guide: not listed for rings</div>
+      <div class="chips2"><span class="chip">Corrupted</span></div>
+    </div>
+    <div class="cf"><span>PoB-checked</span><span class="sp">· ACT 3 · gear 1h</span><button class="tb" type="button">Pin</button><button class="tb" type="button" aria-label="Close">✕</button></div>
+  </div>
+  <div class="card a-only" id="cardA" aria-label="Verdict card, simplified">
+    <div class="bar"><span class="w sc">▲ Upgrade</span><span class="sl">Ring 2</span></div>
+    <div class="body">
+      <div class="dch">
+        <span class="d"><i class="up">▲</i><b>+4%</b><span>DPS</span></span>
+        <span class="d"><i class="up">▲</i><b>+6%</b><span>EHP</span></span>
+        <span class="d"><i class="up">▲</i><b style="color: var(--LIFE)">+22</b><span>life</span></span>
+        <span class="d"><i class="up">◆</i><b style="color: var(--FIRE)">12 → 0</b><span>fire gap</span></span>
+      </div>
+      <div class="chips2"><span class="chip">Corrupted</span></div>
+      <div class="det" id="cardDet" hidden>
+        <div>vs your Ring 2: Eagle Loop (Rare)</div>
+        <div>Guide: not listed for rings</div>
+      </div>
+    </div>
+    <div class="cf"><span>PoB</span><span class="sp">· Act 3</span><button class="tb" type="button" id="cardPin" aria-pressed="false">Pin</button><button class="tb" type="button" aria-label="Close">✕</button></div>
+  </div>
+  <p class="cap a-only" style="margin-top:8px">Pin unfolds the details.</p>
+</div>
+</div>
+
+<div class="states">
+  <section class="stone" aria-label="Resist gap row">
+    <p class="cap">Resist under the cap (Lightning 40%)</p>
+    <div class="res b-only">
+      <i class="sq" style="background: var(--LIGHTNING)"></i><span class="lab">Lightning</span><span class="val">40%</span><span class="bar"><b style="width: 40%; background: var(--LIGHTNING)"></b><i></i></span>
+      <span class="under">35% under cap</span>
+    </div>
+    <div class="res s a-only" aria-label="Lightning 40%, 35% under cap">
+      <i class="sq" style="background: var(--LIGHTNING)"></i><span class="lab">Lightning</span><span class="val" style="color: var(--LIGHTNING)">40%</span><span class="bar"><b style="width: 40%; background: var(--LIGHTNING)"></b><i></i></span><span class="gap">! −35</span>
+    </div>
+  </section>
+  <section class="stone" aria-label="Behind warning">
+    <p class="cap">PoB save behind (foot stone)</p>
+    <p class="b-only" style="margin:0;color:var(--WARN)">◆ 6 levels behind: sync in PoB2 for current gear.</p>
+    <div class="row b-only" style="margin-top:6px"><button class="btn" type="button" aria-pressed="true">Sync now</button><button class="btn" type="button">Change build source</button></div>
+    <p class="a-only" style="margin:0;color:var(--WARN)" title="Sync in PoB2 for current gear">◆ PoB save 6 levels behind</p>
+    <div class="row a-only" style="margin-top:6px"><button class="btn" type="button" aria-pressed="true">Sync now</button></div>
+  </section>
+  <section class="stone" aria-label="Engine off">
+    <p class="cap">Engine off (foot stone)</p>
+    <p class="b-only" style="margin:0;color:var(--WARN)">◆ Exact numbers are off. Go to Settings → Engine to download.</p>
+    <p class="a-only" style="margin:0;color:var(--WARN)" title="Exact numbers are off. Go to Settings → Engine to download.">◆ No PoB numbers · Settings → Engine</p>
+  </section>
+</div>
+
+<script>
+"use strict";
+const SYM = /*SYMS*/{};
+const MARK = /*MARKS*/{};
+const DATA = /*DATA*/{};
+const CLOSE_G = '<svg viewBox="0 0 10 10" aria-hidden="true"><path fill="currentColor" d="M0.7 0 L5 4.3 L9.3 0 L10 0.7 L5.7 5 L10 9.3 L9.3 10 L5 5.7 L0.7 10 L0 9.3 L4.3 5 L0 0.7 Z"/></svg>';
+const SLOTS = [
+  { key: "Weapon 1", x: 0, y: 20, c: 2, r: 4, weapon: 1, sym: "mace" },
+  { key: "Weapon 2", x: 612, y: 20, c: 2, r: 4, weapon: 2, sym: "shield" },
+  { key: "Helmet", x: 306, y: 0, c: 2, r: 2, sym: "helmet" },
+  { key: "Body Armour", x: 306, y: 176, c: 2, r: 3, sym: "body" },
+  { key: "Amulet", x: 498, y: 156, c: 1, r: 1, sym: "amulet" },
+  { key: "Ring 1", x: 192, y: 253, c: 1, r: 1, sym: "ring" },
+  { key: "Ring 2", x: 498, y: 253, c: 1, r: 1, sym: "ring" },
+  { key: "Gloves", x: 114, y: 350, c: 2, r: 2, sym: "gloves" },
+  { key: "Boots", x: 498, y: 350, c: 2, r: 2, sym: "boots" },
+  { key: "Belt", x: 306, y: 428, c: 2, r: 1, sym: "belt" },
+  { key: "Flask 1", x: 151, y: 520, c: 1, r: 2, sym: "life-flask" },
+  { key: "Flask 2", x: 536, y: 520, c: 1, r: 2, sym: "mana-flask" },
+  { key: "Charm 1", x: 296, y: 559, c: 1, r: 1, sym: "charm" },
+  { key: "Charm 2", x: 394, y: 559, c: 1, r: 1, sym: "charm" },
+];
+// Illustrative guide data (the titan fixture has no guide): wording as a guide's priorities would read
+const GUIDE = {
+  "Weapon 1": { hit: ["Physical Damage", "Attack Speed", "Level of all Attack Skills"], miss: [] },
+  "Body Armour": { hit: ["maximum Life", "Armour"], miss: ["Cold Resistance"] },
+  "Ring 1": { hit: ["maximum Life", "Lightning Resistance"], miss: ["Mana Regeneration Rate"] },
+  "Gloves": { hit: [], miss: ["Attack Speed", "Accuracy Rating"] },
+};
+const $ = (s, el = document) => el.querySelector(s);
+const tray = $("#tray"), doll = $("#doll"), tip = $("#tip");
+let mode = "after", set = 1, pinned = null, tipFor = null, dwell = 0, gameText = false;
+const cells = [];
+
+function gearOf(s) {
+  if (s.weapon && set === 2) return s.weapon === 1 ? { ...DATA["Weapon 1 Swap"], kind: "item", sym: "mace" } : { kind: "empty", sym: "shield" };
+  return { ...DATA[s.key], kind: "item", sym: s.sym };
+}
+function label(s) { return s.weapon && set === 2 ? `${s.key} (Set 2)` : s.key; }
+function guideOf(s) { return s.weapon && set === 2 ? null : GUIDE[s.key] || null; }
+function tone(gd) { if (!gd) return null; if (!gd.miss.length) return "good"; if (!gd.hit.length) return "warn"; return "partial"; }
+
+function poly(x0, y0, x1, y1, c) {
+  const p = c > 0 ? [[x0 + c, y0], [x1 - c, y0], [x1, y0 + c], [x1, y1 - c], [x1 - c, y1], [x0 + c, y1], [x0, y1 - c], [x0, y0 + c]]
+                  : [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
+  return "M" + p.map(q => q[0].toFixed(2) + " " + q[1].toFixed(2)).join(" L") + " Z";
+}
+function ring(w, h, i, c, t) { return poly(i, i, w - i, h - i, c) + " " + poly(i + t, i + t, w - i - t, h - i - t, Math.max(0, c - t * 0.414)); }
+function frame(w, h, rar, t) {
+  const cut = rar === "Magic" || rar === "Unique" ? 5 : 0;
+  let d = ring(w, h, 0, cut, t);
+  if (rar === "Rare" || rar === "Unique") { const i = t + 2; d += " " + ring(w, h, i, Math.max(0, cut - i * 0.414), t); }
+  return d;
+}
+const RAR = { Normal: "NORMAL", Magic: "MAGIC", Rare: "RARE", Unique: "UNIQUE" };
+
+function paint(s) {
+  const el = s.el, g = gearOf(s), w = s.w, h = s.h;
+  let ink, hot, fr, thin, thick;
+  if (g.kind === "item") { const R = RAR[g.rar]; ink = `var(--I_${R})`; hot = fr = `var(--R_${R})`; thin = frame(w, h, g.rar, 1); thick = frame(w, h, g.rar, 2); }
+  else { ink = "var(--IRON_DIM)"; hot = fr = "var(--IRON)"; thin = frame(w, h, "Normal", 1); thick = frame(w, h, "Normal", 2); }
+  el.style.setProperty("--ink", ink); el.style.setProperty("--hot", hot);
+  const t = tone(guideOf(s));
+  // v4 plan: a pip for match and for partial/none; simplified: only good (tick) and warn (!)
+  const pip = mode === "before" ? (t === "good" ? "tick" : t ? "warn" : null) : (t === "good" ? "tick" : t === "warn" ? "warn" : null);
+  el.innerHTML = `<span class="sym">${SYM[g.sym]}</span>` +
+    `<svg class="fr" viewBox="0 0 ${w} ${h}" aria-hidden="true"><path class="thin" fill-rule="evenodd" fill="${fr}" d="${thin}"/><path class="thick" fill-rule="evenodd" fill="${fr}" d="${thick}"/></svg>` +
+    (pip ? `<span class="pip ${pip}">${MARK[pip]}</span>` : "") + `<i class="nail"></i>`;
+  el.setAttribute("aria-label", g.kind === "item" ? `${label(s)}: ${g.name}, ${g.rar} ${g.base}, From PoB` : `${label(s)}: nothing equipped`);
+}
+
+function layout() {
+  const aw = tray.clientWidth - 32, ah = tray.clientHeight - 32;
+  const scale = Math.min(aw / 768, ah / 676, 66 / 78);
+  const dw = Math.round(768 * scale), dh = Math.round(676 * scale);
+  Object.assign(doll.style, { width: dw + "px", height: dh + "px", left: Math.round((tray.clientWidth - dw) / 2) + "px", top: Math.round((tray.clientHeight - dh) / 2) + "px" });
+  for (const s of cells) {
+    const x0 = Math.round(s.x * scale), y0 = Math.round(s.y * scale);
+    s.w = Math.round((s.x + s.c * 78) * scale) - x0; s.h = Math.round((s.y + s.r * 78) * scale) - y0;
+    Object.assign(s.el.style, { left: x0 + "px", top: y0 + "px", width: s.w + "px", height: s.h + "px" });
+    paint(s);
+  }
+}
+
+const esc = t => t.replace(/&/g, "&amp;").replace(/</g, "&lt;");
+// numbers first: wrap every number in <b>
+const numb = t => esc(t).replace(/[+−-]?\d+(?:\.\d+)?%?/g, m => `<b>${m}</b>`);
+
+function chipsHTML(list) {
+  return `<div class="chips">` + list.map(([v, l, c]) => `<span class="ch"><b style="color: var(--${c})">${v}</b><span>${l}</span></span>`).join("") + `</div>`;
+}
+function pipsHTML(gd) {
+  const n = gd.hit.length + gd.miss.length;
+  const p = n <= 5 ? `<span class="pips" aria-hidden="true">${gd.hit.map(() => '<i class="h"></i>').join("")}${gd.miss.map(() => '<i class="m"></i>').join("")}</span>` : "";
+  return `<div class="gd" aria-label="Guide: ${gd.hit.length} of ${n} priorities"><span>Guide</span>${p}<span>${gd.hit.length}/${n}</span></div>`;
+}
+
+// ---- after: glance + detail
+function tipAfter(s, pin) {
+  const g = gearOf(s), gd = guideOf(s);
+  if (g.kind !== "item") return `<div class="in"><p class="tn">Nothing equipped</p></div>`;
+  let h = (pin ? `<button class="tx" type="button" aria-label="Close item details">${CLOSE_G}</button>` : "") +
+    `<p class="tn" title="${esc(g.name)}">${esc(g.name)}</p>`;
+  if (pin) h += `<div class="tm">${esc(g.base !== g.name ? g.base + " · " : "")}From PoB · 3 min ago</div>`;
+  h += `<div class="rule"></div>`;
+  const list = pin ? g.allchips : g.chips;
+  if (list.length) h += chipsHTML(list);
+  if (!pin) {
+    if (!list.length) h += g.other.slice(0, 1).map(o => `<div class="oth" style="text-align:center" title="${esc(o)}">${numb(o)}</div>`).join("");
+    const more = list.length ? g.more : Math.max(0, g.other.length - 1);
+    if (more > 0) h += `<div class="more">+${more} more</div>`;
+    if (gd) h += pipsHTML(gd);
+    return `<div class="in">${h}</div>`;
+  }
+  if (g.other.length || g.bonded.length) {
+    h += `<div class="rule"></div>` + g.other.slice(0, 6).map(o => `<div class="oth" title="${esc(o)}">${numb(o)}</div>`).join("") +
+      g.bonded.map(o => `<div class="oth bd" title="${esc(o)}">${numb(o)}</div>`).join("");
+  }
+  if (gd) {
+    h += `<div class="rule"></div>` + pipsHTML(gd);
+    if (gd.miss.length) h += `<div class="miss" title="${esc(gd.miss.join(", "))}">Missing: ${esc(gd.miss.join(", "))}</div>`;
+  }
+  h += `<div class="row acts"><button class="btn" type="button">Copy this slot</button>` +
+       `<button class="btn" type="button" id="gt" aria-pressed="${gameText}">Game text</button></div>`;
+  if (gameText) h += `<div class="well" tabindex="0" aria-label="Game text">${esc(g.raw)}</div>`;
+  return `<div class="in">${h}</div>`;
+}
+
+// ---- before: the v4 tooltip as planned (mock.src.html tipHTML) with the same item
+function tipBefore(s, pin) {
+  const g = gearOf(s), gd = guideOf(s), l = label(s);
+  if (g.kind !== "item") return `<div class="in"><p class="tn">Nothing equipped</p><div class="tm">${l} · From PoB read 3 min ago</div></div>`;
+  let h = (pin ? `<button class="tx" type="button" aria-label="Close item details">${CLOSE_G}</button>` : "") +
+    `<p class="tn sc">${esc(g.name)}</p>` + (g.base !== g.name ? `<div class="tb">${esc(g.base)}</div>` : "") +
+    `<div class="tm">${l} · ${g.rar} · From PoB read 3 min ago</div>`;
+  if (g.imp.length) h += `<div class="rule"></div>` + g.imp.map(m => `<div class="tt">${esc(m)}</div>`).join("");
+  h += `<div class="rule"></div>` + g.exp.map(m => `<div class="mod">${esc(m)}</div>`).join("");
+  h += `<div class="rule"></div><h3 class="sc">Your guide</h3>`;
+  if (!gd) h += `<div class="gl">Not in your guide</div>`;
+  else {
+    const all = [...gd.hit, ...gd.miss];
+    h += `<div class="gl">Target: ${all.join(", ")}</div>`;
+    if (gd.hit.length) h += `<div class="gl good">${MARK.tick}<span>you have it: ${gd.hit.join(", ")}</span></div>`;
+    if (gd.miss.length) h += `<div class="gl warn">${MARK.warn}<span>not on this item: ${gd.miss.join(", ")}</span></div>`;
+    h += `<div class="gl">${gd.miss.length ? `${gd.hit.length} of ${all.length} guide mods` : "✓ Matches your guide"}</div>`;
+  }
+  h += `<div class="rule"></div>` + (pin ? `<div class="row acts"><button class="btn" type="button">Copy this slot</button></div><div class="tf">Esc or click away to close</div>`
+                                       : `<div class="tf">Click or press Enter to pin</div>`);
+  return `<div class="in">${h}</div>`;
+}
+
+function showTip(s, pin) {
+  const g = gearOf(s);
+  tipFor = s;
+  tip.className = "tip" + (mode === "after" ? " s" : "") + (pin ? " pin" : "");
+  tip.innerHTML = mode === "after" ? tipAfter(s, pin) : tipBefore(s, pin);
+  tip.style.setProperty("--hot", g.kind === "item" ? `var(--R_${RAR[g.rar]})` : "var(--IRON)");
+  tip.setAttribute("role", pin ? "dialog" : "tooltip");
+  tip.hidden = false;
+  const x = $(".tx", tip); if (x) x.addEventListener("click", () => unpin());
+  const gt = $("#gt", tip); if (gt) gt.addEventListener("click", () => { gameText = !gameText; showTip(s, true); });
+  place(s);
+  count();
+}
+function place(s) {
+  const t = tray.getBoundingClientRect(), r0 = s.el.getBoundingClientRect();
+  const r = { left: r0.left - t.left, right: r0.right - t.left, top: r0.top - t.top, bottom: r0.bottom - t.top, width: r0.width };
+  const tw = tip.offsetWidth, th = tip.offsetHeight, m = 8, gap = 10;
+  const L = m, R = t.width - m, T = m, B = t.height - m;
+  const cx = x => Math.max(L, Math.min(x, R - tw)), cy = y => Math.max(T, Math.min(y, B - th));
+  const mid = r.left + r.width / 2 - tw / 2;
+  const tries = [[r.left - gap - tw, cy(r.top)], [r.right + gap, cy(r.top)], [cx(mid), r.bottom + gap], [cx(mid), r.top - gap - th]];
+  const fits = ([x, y]) => x >= L && x + tw <= R && y >= T && y + th <= B;
+  const cover = ([x, y]) => Math.max(0, Math.min(x + tw, r.right) - Math.max(x, r.left)) * Math.max(0, Math.min(y + th, r.bottom) - Math.max(y, r.top));
+  let best = tries.find(fits) || tries.map(([x, y]) => [cx(x), cy(y)]).sort((a, b) => cover(a) - cover(b))[0];
+  tip.style.left = Math.round(best[0]) + "px"; tip.style.top = Math.round(best[1]) + "px";
+  const g = gearOf(s), fw = tw - 6, fh = th - 6, rar = g.kind === "item" ? g.rar : "Normal";
+  tip.style.clipPath = rar === "Magic" || rar === "Unique" ? "polygon(7px 0, calc(100% - 7px) 0, 100% 7px, 100% calc(100% - 7px), calc(100% - 7px) 100%, 7px 100%, 0 calc(100% - 7px), 0 7px)" : "none";
+  tip.insertAdjacentHTML("afterbegin", `<svg class="tfr" aria-hidden="true" width="${fw}" height="${fh}" viewBox="0 0 ${fw} ${fh}"><path fill-rule="evenodd" fill="var(--hot)" d="${frame(fw, fh, rar, 1)}"/></svg>`);
+}
+function hideTip() { tip.hidden = true; tip.innerHTML = ""; tipFor = null; for (const c of cells) c.el.classList.remove("lit"); count(); }
+function pin(s) { if (pinned) pinned.el.classList.remove("pinned"); pinned = s; s.el.classList.add("pinned"); clearTimeout(dwell); showTip(s, true); }
+function unpin() { if (pinned) pinned.el.classList.remove("pinned"); pinned = null; gameText = false; hideTip(); }
+
+for (const d of SLOTS) {
+  const s = { ...d };
+  s.el = document.createElement("button"); s.el.type = "button"; s.el.className = "slot"; s.el._s = s;
+  doll.appendChild(s.el); cells.push(s);
+  s.el.addEventListener("pointerenter", () => { clearTimeout(dwell); if (!pinned) dwell = setTimeout(() => showTip(s, false), 120); });
+  s.el.addEventListener("pointerleave", () => { clearTimeout(dwell); if (!pinned && tipFor === s && !s.el.classList.contains("lit")) hideTip(); });
+  s.el.addEventListener("click", () => pinned === s ? unpin() : pin(s));
+  s.el.addEventListener("focus", () => { if (!pinned && s.el.matches(":focus-visible")) showTip(s, false); });
+}
+document.addEventListener("pointerdown", e => { if (pinned && !tip.contains(e.target) && !e.target.closest(".slot")) unpin(); });
+document.addEventListener("keydown", e => { if (e.key === "Escape") { if (pinned) unpin(); else if (tipFor) hideTip(); } });
+
+// Word count: tokens with a letter and no digit, in visible text (not .vh, not aria-hidden)
+function words(root) {
+  let n = 0;
+  const walk = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  while (walk.nextNode()) {
+    const el = walk.currentNode.parentElement;
+    if (!el || el.closest(".vh, [aria-hidden='true'], svg, script, style") || !el.getClientRects().length) continue;
+    if (getComputedStyle(el).visibility === "hidden") continue;
+    for (const t of walk.currentNode.nodeValue.split(/\s+/)) if (t && /\p{L}/u.test(t) && !/\d/.test(t)) n++;
+  }
+  return n;
+}
+function count() {
+  const tipHidden = tip.hidden;
+  $("#cTip").textContent = tipHidden ? 0 : words(tip);
+  tip.hidden = true;
+  $("#cPage").textContent = words($("#page"));
+  tip.hidden = tipHidden;
+  $("#cCard").textContent = words($(mode === "after" ? "#cardA" : "#cardB"));
+}
+
+function setMode(m) {
+  mode = m; document.body.className = m;
+  for (const b of document.querySelectorAll("[data-mode]")) b.setAttribute("aria-pressed", String(b.dataset.mode === m));
+  const keep = pinned, hov = tipFor && !pinned ? tipFor : null;
+  for (const s of cells) paint(s);
+  if (keep) showTip(keep, true); else if (hov) showTip(hov, false); else count();
+}
+function setState(st) {
+  for (const b of document.querySelectorAll("[data-state]")) b.setAttribute("aria-pressed", String(b.dataset.state === st));
+  unpin();
+  const by = k => cells.find(c => c.key === k);
+  if (st === "hover") { const s = by("Body Armour"); s.el.classList.add("lit"); showTip(s, false); }
+  if (st === "pin") pin(by("Ring 1"));
+}
+function setSet(n) {
+  set = n; unpin();
+  for (const b of document.querySelectorAll("[data-set]")) b.setAttribute("aria-pressed", String(+b.dataset.set === n));
+  for (const s of cells) if (s.weapon) paint(s);
+}
+for (const b of document.querySelectorAll("[data-mode]")) b.addEventListener("click", () => setMode(b.dataset.mode));
+for (const b of document.querySelectorAll("[data-state]")) b.addEventListener("click", () => setState(b.dataset.state));
+for (const b of document.querySelectorAll("[data-set]")) b.addEventListener("click", () => setSet(+b.dataset.set));
+$("#cardPin").addEventListener("click", e => {
+  const on = e.currentTarget.getAttribute("aria-pressed") !== "true";
+  e.currentTarget.setAttribute("aria-pressed", String(on)); e.currentTarget.textContent = on ? "Pinned" : "Pin";
+  $("#cardDet").hidden = !on; count();
+});
+
+const CUT = [[0, 1], [0.06, 2.5], [0.13, 0.5], [0.21, 2], [0.27, 3], [0.36, 1], [0.44, 0], [0.52, 2], [0.61, 1.5], [0.67, 3], [0.75, 0.5], [0.83, 2], [0.9, 1], [0.96, 2.5], [1, 0]];
+$("#plate").style.clipPath = "polygon(0 0, 100% 0, " + CUT.slice().reverse().map(([fx, dy]) => `${(fx * 100).toFixed(0)}% calc(100% - ${dy}px)`).join(", ") + ")";
+
+const P = new URLSearchParams(location.search);
+layout();
+setMode(P.get("mode") === "before" ? "before" : "after");
+if (P.get("state")) setState(P.get("state"));
+document.fonts.ready.then(() => { layout(); if (tipFor) showTip(tipFor, !!pinned); else count(); });
+</script>
+</body>
+</html>

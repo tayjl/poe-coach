@@ -49,8 +49,9 @@ def test_hotkey_row_enabled_only_in_hotkey_mode(panel, services):
 
 def test_hotkey_mode_without_key_says_record_one(panel):
     go_hotkey_mode(panel)
-    assert panel.status.text() == f"✕ {NO_KEY}"
-    assert NO_KEY == "Record a hotkey. Until then the card shows when you copy an item."
+    assert panel.status.text() == NO_KEY  # a hint, not an error
+    assert panel.status.property("role") == "secondary"
+    assert NO_KEY == "No hotkey yet. The card shows on copy."
 
 
 def test_ctrl_d_rejected_with_exact_message_and_not_saved(panel, services):
@@ -86,9 +87,7 @@ def test_other_rejections_have_exact_text(panel, services, chord, message):
 
 
 def test_needs_modifier_text_is_exact():
-    assert NEEDS_MODIFIER == (
-        "Add Ctrl, Alt or Shift so the key doesn't clash with the game. F-keys work on their own."
-    )
+    assert NEEDS_MODIFIER == "Add Ctrl, Alt or Shift. F-keys work alone."
 
 
 def test_f_key_alone_is_allowed(panel, services):
@@ -131,7 +130,8 @@ def test_clear_removes_key(panel, services):
     assert services.settings["card.hotkey"] == ""
     assert panel.key_edit.keySequence().isEmpty()
     assert CARD_HOTKEY_ID not in panel.controller._hotkeys.callbacks
-    assert panel.status.text() == f"✕ {NO_KEY}"
+    assert panel.status.text() == NO_KEY  # a hint, not an error
+    assert panel.status.property("role") == "secondary"
 
 
 def test_saved_settings_load_into_the_form(qtbot, services, card):
@@ -161,24 +161,28 @@ def test_hint_and_accessible_name(panel):
     assert panel.key_edit.accessibleName() == "Hotkey"
 
 
-def test_later_sections_say_so(panel):
-    from PySide6.QtWidgets import QLabel
+def test_every_stone_is_on_one_page(panel):
+    assert list(panel.stones) == ["pairs", "card", "engine", "window"]
+    assert all(stone.isVisibleTo(panel) for stone in panel.stones.values())
 
-    assert [panel.sections.item(i).text() for i in range(5)] == [
-        "Card trigger",
-        "Engine",
-        "My build",
-        "Prices",
-        "AI",
-    ]
-    for row in (3, 4):
-        panel.sections.setCurrentRow(row)
-        labels = [lab.text() for lab in panel.pages.currentWidget().findChildren(QLabel)]
-        assert labels == ["These settings come in a later version."]
+
+def test_short_labels_keep_the_long_text(panel):
+    for control, label, long in (
+        (panel.copy_radio, "On copy", "When I copy an item"),
+        (panel.hotkey_radio, "On hotkey", "Only when I press my hotkey"),
+        (panel.esc_check, "Esc closes card", "Let Esc close the card"),
+        (panel.native_check, "Windows title bar", "Use the Windows title bar"),
+    ):
+        assert control.text() == label
+        assert control.accessibleName() == long
+        assert control.toolTip().startswith(f"{long}. ")
 
 
 def test_hotkey_row_controls_share_one_height(panel):
-    assert panel.key_edit.height() == panel.clear_button.height() == 28
+    panel.setStyleSheet(QSS)
+    panel.open_section("card")
+    panel.grab()
+    assert panel.key_edit.height() == panel.clear_button.height() == 32
 
 
 def test_clear_button_matches_field_height_and_field_is_dark(panel):
@@ -188,9 +192,10 @@ def test_clear_button_matches_field_height_and_field_is_dark(panel):
 
     panel.setStyleSheet(QSS)
     panel.style().polish(panel)
+    panel.open_section("card")
     panel.show()
     panel.grab()
-    assert panel.clear_button.height() == panel.key_edit.height() == 28
+    assert panel.clear_button.height() == panel.key_edit.height() == 32
     inner = panel.key_edit.findChild(QLineEdit)
     assert panel.clear_button.geometry().center().y() == panel.key_edit.geometry().center().y()
     img = panel.key_edit.grab().toImage()
@@ -222,6 +227,6 @@ def test_hotkey_field_border_paints_when_focused_and_invalid(panel):
     go_hotkey_mode(panel)
     inner = panel.key_edit.findChild(QLineEdit)
     QApplication.sendEvent(inner, QFocusEvent(QEvent.Type.FocusIn))
-    assert "#FFD780" in _border_colours(panel)
+    assert "#FFB866" in _border_colours(panel)  # MOLTEN
     type_key(panel, "Ctrl+D")
-    assert "#FF8F82" in _border_colours(panel)
+    assert "#FF7B6E" in _border_colours(panel)

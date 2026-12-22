@@ -2,7 +2,14 @@ import os
 import time
 from pathlib import Path
 
-from poecoach.ingest.pobsaves import FILE, NEWEST, SaveWatcher, pick_save
+from poecoach.ingest.pobsaves import (
+    FILE,
+    NEWEST,
+    SaveWatcher,
+    pick_save,
+    read_save,
+    save_mtime,
+)
 
 FIX = Path(__file__).parent.parent / "fixtures" / "pob"
 JANE = (FIX / "jane_lich.xml").read_text(encoding="utf-8")
@@ -25,6 +32,24 @@ def test_newest_is_picked_and_a_pinned_file_wins(tmp_path):
     assert pick_save(tmp_path, FILE, None) == new  # "file" mode with nothing pinned
     assert pick_save(tmp_path, FILE, tmp_path / "gone.xml") is None
     assert pick_save(None, NEWEST, None) is None
+
+
+def test_read_save_reads_only_the_named_file(tmp_path):
+    named = _save(tmp_path / "jane.xml", JANE, age=100)
+    _save(tmp_path / "titan.xml", TITAN, age=1)
+    got = read_save(named)
+    assert got is not None and got.gear.origin == str(named)
+    assert got.mtime_ns == save_mtime(named) == named.stat().st_mtime_ns
+
+
+def test_read_save_and_save_mtime_of_missing_or_unreadable_files(tmp_path):
+    _save(tmp_path / "jane.xml", JANE)  # never used as a fallback
+    bad = _save(tmp_path / "poe1.xml", "<PathOfBuilding/>")
+    empty = _save(tmp_path / "empty.xml", "")
+    assert read_save(bad) is None and read_save(empty) is None
+    assert save_mtime(bad) is not None
+    assert read_save(tmp_path / "gone.xml") is None and save_mtime(tmp_path / "gone.xml") is None
+    assert read_save(tmp_path) is None and save_mtime(tmp_path) is None
 
 
 def test_a_changed_file_is_read_on_the_second_poll_with_the_same_signature(tmp_path):

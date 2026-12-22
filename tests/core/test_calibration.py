@@ -4,6 +4,7 @@ import types
 from pathlib import Path
 
 import pytest
+from stand_in import jane_skills
 
 from poecoach.calc.engine import EngineError
 from poecoach.core.models import CalibrationResult
@@ -17,6 +18,8 @@ BEIRA = "questAct 1ClearfellBeira"
 
 class Client:
     """An engine whose build has Life 1000, 60 in every resist."""
+
+    skills = jane_skills
 
     def load(self, xml):
         side = {"Life": 1000, "EnergyShield": 200, "Mana": 300, "Spirit": 100}
@@ -48,6 +51,8 @@ def _make(tmp_path):
         root=tmp_path / "engine" / "pob",
     )
     s._client = Client()
+    if not s.list_pairs():
+        s.create_pair("TestLich", activate=True)
     return s
 
 

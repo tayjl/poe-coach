@@ -1,0 +1,12 @@
+Rarity: RARE
+Grim Blunt
+Massive Greathammer
+Unique ID: 0
+Item Level: 79
+Quality: 21
+Sockets: S S
+LevelReq: 77
+Implicits: 0
+Adds 53 to 91 Physical Damage
+25% increased Attack Speed
++5 to Level of all Attack Skills

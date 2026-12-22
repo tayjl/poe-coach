@@ -1,0 +1,9 @@
+Rarity: RARE
+Grim Edge
+Greatsword
+Unique ID: 0
+Item Level: 60
+LevelReq: 52
+Implicits: 0
+Adds 30 to 55 Physical Damage
+18% increased Attack Speed

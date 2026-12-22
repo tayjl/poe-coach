@@ -1,24 +1,36 @@
 """Passive tree pathing: shortest path, orphan removal, ascendancy limits. Pure, no Qt.
 
 Works on the layout file's nodes and edges (art-only nodes are already gone). A class's roots
-are its start nodes, an ascendancy's roots are its start nodes; those are allocated for free,
-and the points they would cost are never counted. Not modelled (the layout file doesn't carry
-them): `unlockConstraint` and multiple-choice ascendancy nodes.
+are its start nodes, an ascendancy's roots are its start nodes; those are allocated for free.
+Paths ignore `locked` (unlockConstraint) and `choice` (multiple choice); tree/edit.py refuses to
+edit such nodes.
 """
 
 from __future__ import annotations
 
 from collections import deque
-from collections.abc import Collection, Iterable
+from collections.abc import Collection, Iterable, Mapping
+from typing import Any
 
 from poecoach.tree.layout import TreeLayout
 
 _CLASS_START = "ClassStart"
 
 
+def is_start(node: Mapping[str, Any]) -> bool:
+    """A class or ascendancy start. PoB saves them in the node list; they cost nothing."""
+    return node["type"] == _CLASS_START or bool(node.get("ascStart"))
+
+
+def costs_point(node: Mapping[str, Any]) -> bool:
+    """PoB's CountAllocNodes: starts, chosen ascendancy options and granted nodes (`free`)
+    are not paid for."""
+    return not (is_start(node) or node.get("free"))
+
+
 class TreeGraph:
     def __init__(self, layout: TreeLayout) -> None:
-        self._nodes = layout.nodes
+        self.nodes = layout.nodes
         adj: dict[int, list[int]] = {i: [] for i in layout.nodes}
         for a, b, _orbit in layout.edges:
             if a in adj and b in adj:
@@ -41,18 +53,14 @@ class TreeGraph:
         out |= self._asc_roots.get(ascendancy or "", set())
         return frozenset(out)
 
-    def _asc(self, node: int) -> str | None:
-        return self._nodes[node].get("asc")
+    def asc(self, node: int) -> str | None:
+        return self.nodes[node].get("asc")
 
-    def _is_root_kind(self, node: int) -> bool:
-        n = self._nodes[node]
-        return n["type"] == _CLASS_START or bool(n.get("ascStart"))
-
-    def _may_take(self, node: int, ascendancy: str | None) -> bool:
+    def may_take(self, node: int, ascendancy: str | None) -> bool:
         """Can `node` be allocated by a character of this ascendancy (None = not ascended)?"""
-        if self._is_root_kind(node):
+        if is_start(self.nodes[node]):
             return False
-        asc = self._asc(node)
+        asc = self.asc(node)
         return asc is None or asc == ascendancy
 
     def path(
@@ -67,21 +75,21 @@ class TreeGraph:
         allocated, None if it can't be reached (unknown node, another ascendancy's node, or
         no route). A route stays inside the target's own area: the main tree, or its
         ascendancy."""
-        if target not in self._nodes:
+        if target not in self.nodes:
             return None
         if target in allocated:
             return []
-        if not self._may_take(target, ascendancy):
+        if not self.may_take(target, ascendancy):
             return None
-        area = self._asc(target)
-        starts = {n for n in allocated if n in self._nodes and self._asc(n) == area}
-        starts |= {r for r in self.roots(class_, ascendancy) if self._asc(r) == area}
+        area = self.asc(target)
+        starts = {n for n in allocated if n in self.nodes and self.asc(n) == area}
+        starts |= {r for r in self.roots(class_, ascendancy) if self.asc(r) == area}
         prev: dict[int, int | None] = dict.fromkeys(sorted(starts))
         queue = deque(prev)
         while queue:
             cur = queue.popleft()
             for nxt in self._adj[cur]:
-                if nxt in prev or self._asc(nxt) != area or not self._may_take(nxt, ascendancy):
+                if nxt in prev or self.asc(nxt) != area or not self.may_take(nxt, ascendancy):
                     continue
                 prev[nxt] = cur
                 if nxt == target:
@@ -96,14 +104,14 @@ class TreeGraph:
         self, allocated: Iterable[int], class_: str | None, ascendancy: str | None
     ) -> set[int]:
         """The allocated nodes still joined to a root of this class and ascendancy."""
-        mine = {n for n in allocated if n in self._nodes and self._may_take(n, ascendancy)}
+        mine = {n for n in allocated if n in self.nodes and self.may_take(n, ascendancy)}
         seen: set[int] = set()
         queue = deque(self.roots(class_, ascendancy))
         reach = set(queue)
         while queue:
             cur = queue.popleft()
             for nxt in self._adj[cur]:
-                if nxt in reach or nxt not in mine or self._asc(nxt) != self._asc(cur):
+                if nxt in reach or nxt not in mine or self.asc(nxt) != self.asc(cur):
                     continue
                 reach.add(nxt)
                 seen.add(nxt)
@@ -115,15 +123,7 @@ class TreeGraph:
     ) -> set[int]:
         """Allocated nodes that no route of allocated nodes joins to a root. Empty when the
         class has no known start (nothing can be judged)."""
-        alloc = {n for n in allocated if n in self._nodes}
+        alloc = {n for n in allocated if n in self.nodes}
         if not self._class_roots.get(class_ or ""):
             return set()
         return alloc - self.connected(alloc, class_, ascendancy)
-
-    def remove(
-        self, allocated: Collection[int], node: int, class_: str | None, ascendancy: str | None
-    ) -> set[int]:
-        """`node` plus everything it leaves unreachable: the set a refund of `node` removes."""
-        rest = set(allocated) - {node}
-        gone = self.orphans(rest, class_, ascendancy)
-        return {node} | gone if node in allocated else gone

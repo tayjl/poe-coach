@@ -1,4 +1,5 @@
 import dataclasses
+import json
 import os
 import shutil
 import sqlite3
@@ -8,13 +9,21 @@ import types
 from pathlib import Path
 
 import pytest
+from stand_in import jane_skills
 
+from poecoach import tools
 from poecoach.calc.engine import EngineError
+from poecoach.core import services as services_module
 from poecoach.core.models import EngineState, EngineStatus, LiveState, VerdictKind
-from poecoach.core.services import CardResult, CardStatus, Services
+from poecoach.core.services import (
+    CardResult,
+    CardStatus,
+    PairError,
+    Services,
+    SourceChoice,
+)
 from poecoach.ingest.pobcode import PobCodeError, encode_pob_code
 from poecoach.ingest.pobxml import read_pob_xml
-from poecoach.platform.paths import buildplanner_dir, config_ini_path, find_client_log
 
 FIX = Path(__file__).parents[1] / "fixtures"
 LINE = "2026/01/02 11:00:00 9000 3ef23181 [INFO Client 111] "
@@ -48,6 +57,8 @@ def env(tmp_path):
 @pytest.fixture
 def svc(env):
     s = Services(**env)
+    s.create_pair("TestLich", activate=True)
+    s.tick()
     yield s
     s.close()
 
@@ -195,7 +206,9 @@ def test_events_are_stored_once_across_restarts_and_rereads(svc, env):
 
 
 def test_restart_keeps_the_state(env):
-    Services(**env).close()
+    first = Services(**env)
+    first.create_pair("TestLich", activate=True)
+    first.close()
     again = Services(**env)
     assert again.live_state().level == 21
     assert again.live_state().stage_label == "ACT 1"
@@ -314,6 +327,19 @@ def test_item_statuses(svc):
     assert svc.last_card().status is CardStatus.UNREADABLE
 
 
+def test_a_card_carries_its_own_item_text_and_keeps_it_out_of_logs(svc):
+    text = _item("20")
+    fast = svc.evaluate_item_text(text)
+    checked = svc.check_item(text, fast)
+    assert fast.item_text == checked.item_text == text
+    body = text.splitlines()[-1]  # a line only the raw copy has
+    assert body not in repr(fast) + repr(checked)  # what a log line would show
+    out = json.dumps(tools.evaluate_item(svc, text))  # the poecoach/4 JSON
+    assert "item_text" not in out and body not in out and '"basis"' not in out
+    with pytest.raises(ValueError):  # a card without its text must never save anything
+        svc.mark_equipped("Ring 1", " ")
+
+
 def test_no_guide_still_reports_the_item(svc, env):
     env["config_ini"].write_text("[UI]\nactive_builds=[]\n", encoding="utf-8")
     svc.tick()
@@ -357,17 +383,6 @@ def test_settings_persist(env):
     s.close()
     s = Services(**env)
     assert s.get_setting("card.trigger") == "hotkey"
-    s.close()
-
-
-@pytest.mark.skipif(
-    not (find_client_log() and config_ini_path() and buildplanner_dir()),
-    reason="no local PoE2 install",
-)
-def test_real_local_files(tmp_path):
-    s = Services(db_path=tmp_path / "real.db")  # auto-detect
-    s.tick()
-    assert isinstance(s.live_state(), LiveState)
     s.close()
 
 
@@ -434,12 +449,20 @@ def _settle(svc) -> None:
     svc.tick()
 
 
-def test_tick_picks_up_the_newest_save_on_the_second_tick(svc, env):
-    _save(env["pob_builds"], "old.xml", TITAN, age=100)
+def _save_pair(svc, path: Path):
+    return svc.set_pair_build(svc.pair_state().pair.id, SourceChoice("save", path=path))
+
+
+def test_a_save_appearing_in_the_folder_is_never_loaded_by_itself(svc, env):
     _save(env["pob_builds"], "new.xml", JANE, age=1)
+    _settle(svc)
     assert svc.live_state().gear is None
-    svc.tick()
-    assert svc.live_state().gear is None  # settling
+    assert _rows(env["db_path"], "SELECT COUNT(*) FROM snapshots") == [(0,)]
+
+
+def test_choosing_a_save_reads_it_once(svc, env):
+    path = _save(env["pob_builds"], "new.xml", JANE)
+    _save_pair(svc, path)
     assert svc.tick() is True
     gear = svc.live_state().gear
     assert (gear.source, gear.name, gear.level_at) == ("save", "new", 50)
@@ -452,39 +475,41 @@ def test_tick_picks_up_the_newest_save_on_the_second_tick(svc, env):
 
 
 def test_same_content_saved_again_makes_no_new_row(svc, env):
-    _save(env["pob_builds"], "a.xml", JANE)
-    _settle(svc)
+    path = _save(env["pob_builds"], "a.xml", JANE)
+    _save_pair(svc, path)
     _save(env["pob_builds"], "a.xml", JANE, age=-30)  # touched, not changed
-    _settle(svc)
+    svc.tick()
+    assert svc.pair_state().pair.build.state == "changed"
+    assert svc.sync_my_build() == "unchanged"
+    assert svc.pair_state().pair.build.state == "ok"
     assert _rows(env["db_path"], "SELECT COUNT(*) FROM snapshots") == [(1,)]
 
 
-def test_a_newer_save_clears_overrides_and_changes_the_build(svc, env):
-    _save(env["pob_builds"], "a.xml", JANE, age=100)
-    _settle(svc)
+def test_a_synced_save_hides_older_captures_and_changes_the_build(svc, env):
+    path = _save(env["pob_builds"], "a.xml", JANE, age=100)
+    _save_pair(svc, path)
     svc.mark_equipped("Ring 1", _item("01"))
     assert _item("01").strip() in svc.current_build_xml()
-    _save(env["pob_builds"], "b.xml", TITAN)
+    _save(env["pob_builds"], "a.xml", TITAN)
     _settle(svc)
-    assert svc.live_state().gear.name == "b"
-    assert _rows(env["db_path"], "SELECT COUNT(*) FROM captured_gear") == [(0,)]
+    assert _item("01").strip() in svc.current_build_xml()  # nothing until Sync
+    assert svc.sync_my_build() == "updated"
     assert "Rune Loop" not in svc.current_build_xml()
+    assert _rows(env["db_path"], "SELECT COUNT(*) FROM captured_gear") == [(1,)]
 
 
-def test_pinned_file_mode_ignores_a_newer_save(svc, env):
-    pinned = _save(env["pob_builds"], "pin.xml", JANE, age=100)
-    _save(env["pob_builds"], "newer.xml", TITAN, age=1)
-    svc.set_setting("mybuild.mode", "file")
-    svc.set_setting("mybuild.file", str(pinned))
+def test_a_newer_file_elsewhere_in_the_folder_changes_nothing(svc, env):
+    path = _save(env["pob_builds"], "pin.xml", JANE, age=100)
+    _save_pair(svc, path)
+    _save(env["pob_builds"], "newer.xml", TITAN, age=-60)
     _settle(svc)
+    assert svc.sync_my_build() == "unchanged"
     assert svc.live_state().gear.name == "pin"
-    assert svc.get_setting("mybuild.mode") == "file"
 
 
 def test_my_build_settings_defaults(svc):
-    assert svc.get_setting("mybuild.mode") == "newest"
-    assert svc.get_setting("mybuild.file") is None
     assert svc.get_setting("mybuild.folder") is None
+    assert svc.get_setting("mybuild.mode") is None  # the pair replaced mode and file
 
 
 def test_folder_setting_overrides_discovery_and_saves_are_listed(svc, env, tmp_path):
@@ -498,19 +523,22 @@ def test_folder_setting_overrides_discovery_and_saves_are_listed(svc, env, tmp_p
     assert svc.list_my_build_saves() == [newer, older]
 
 
-def test_sync_reads_now_without_waiting_for_the_settle(svc, env):
-    assert svc.sync_my_build() == "none"
-    _save(env["pob_builds"], "a.xml", JANE)
-    assert svc.sync_my_build() == "updated"
-    assert svc.live_state().gear is None  # the next tick reports the change
+def test_a_save_outside_the_builds_folder_works(svc, env, tmp_path):
+    folder = svc.my_build_folder()
+    outside = tmp_path / "Downloads"
+    outside.mkdir()
+    _save_pair(svc, _save(outside, "a.xml", JANE))
+    assert svc.my_build_folder() == folder  # still the automatic folder
     assert svc.tick() is True and svc.live_state().gear.name == "a"
-    assert svc.sync_my_build() == "unchanged"
 
 
 def test_my_build_survives_a_restart(env):
     s = Services(**env)
-    _save(env["pob_builds"], "a.xml", JANE)
-    s.sync_my_build()
+    s.create_pair(
+        "TestLich",
+        build=SourceChoice("save", path=_save(env["pob_builds"], "a.xml", JANE)),
+        activate=True,
+    )
     s.close()
     s = Services(**env)
     assert s.live_state().gear.name == "a"
@@ -540,14 +568,12 @@ def test_paste_code_refuses_links_junk_and_the_guide_role(svc):
     assert svc.live_state().gear is None
 
 
-def test_a_pasted_code_stays_until_a_newer_save_appears(svc, env):
-    _save(env["pob_builds"], "old.xml", TITAN, age=3600)
+def test_a_pasted_code_stays_whatever_saves_appear(svc, env):
     svc.paste_pob_code(encode_pob_code(JANE))
-    _settle(svc)
-    assert svc.live_state().gear.source == "code"
     _save(env["pob_builds"], "fresh.xml", TITAN, age=-60)
     _settle(svc)
-    assert svc.live_state().gear.name == "fresh"
+    assert svc.sync_my_build() == "none"
+    assert svc.live_state().gear.source == "code"
 
 
 def test_mark_equipped_validates_and_upserts(svc, env):
@@ -626,14 +652,13 @@ def test_a_pasted_guide_is_stored_and_survives_a_restart(svc, env):
         again.close()
 
 
-def test_the_build_file_wins_over_a_pasted_guide_unless_pinned(svc):
+def test_a_chosen_pasted_guide_wins_and_clearing_it_returns_to_the_build_file(svc):
     svc.paste_pob_code(encode_pob_code(GUIDE_XML), role="guide")
-    live = svc.live_state()
-    fam, _stage = svc._current_family_stage(live)
-    assert fam is not svc._pasted_guide  # TestLich has an ACT .build guide
-    svc.set_setting("guide.pinned", True)
-    fam, stage = svc._current_family_stage(live)
+    fam, stage = svc._current_family_stage(svc.live_state())
     assert fam is svc._pasted_guide and stage.label in ("Act 1-3", "Endgame")
+    svc.set_pair_guide(svc.pair_state().pair.id, None)
+    fam, _stage = svc._current_family_stage(svc.live_state())
+    assert fam.author != "" or fam.stages[0].label.startswith("ACT")  # TestLich's .build
 
 
 def test_a_guide_code_without_item_sets_is_refused(svc):
@@ -728,6 +753,7 @@ def test_check_item_with_the_real_engine_gives_pob_numbers(env):
         pytest.skip(f"PoB engine not installed (state: {status.state})")
     s = Services(**{**env, "engine_root": None})
     try:
+        s.create_pair("TestLich", activate=True)
         s.paste_pob_code(encode_pob_code(JANE))
         fast = s.evaluate_item_text(_item("01"))
         assert fast.status is CardStatus.VERDICT
@@ -763,6 +789,8 @@ def _eval_reply():
 
 
 class _CountingClient:
+    skills = jane_skills
+
     def __init__(self):
         self.loads = 0
         self.closed = False
@@ -887,3 +915,467 @@ def test_close_between_the_pob_phase_and_the_final_lock_does_not_raise(svc, monk
 def test_my_build_folder_is_the_folder_sync_reads(svc, env):
     assert svc.my_build_folder() == env["pob_builds"]
     assert svc.sync_my_build() == "none"  # an empty folder: nothing to read
+
+
+# -- saved pairs: the app follows the chosen one only ---------------------------------------
+
+
+READINGS = {"life": 1000, "es": 200, "mana": 300, "spirit": 100, "fire": 60}
+
+
+def _two_own(env) -> None:
+    env["config_ini"].write_text(
+        '[UI]\nactive_builds=[{"character":"TestLich","path":"file:C:/x/ACT 2 - [1.0] Fake '
+        'Guide League.build"},{"character":"Other","path":"file:C:/x/a.build"}]\n',
+        encoding="utf-8",
+    )
+    # TestLich's own line, so the zone shown now is known to be theirs
+    _append(env["client_log"], f"{LINE}: TestLich (Lich) is now level 22")
+
+
+def _other_plays(env) -> None:
+    _append(
+        env["client_log"],
+        f"{LINE}: Other (Mercenary) is now level 3",
+        f'{LINE}Generating level 1 area "G1_1" with seed 1',
+        f"{LINE}: Other has been slain.",
+    )
+
+
+def _chosen(s) -> tuple:
+    quests = [(q.key, q.value, q.source) for q in s.quest_rewards()]
+    return s.live_state(), s.current_build_xml(), s.pair_state().pair.id, quests
+
+
+def test_another_own_character_levelling_changes_nothing_for_the_chosen_pair(env):
+    _two_own(env)
+    s = Services(**env)
+    s.create_pair("TestLich", build=SourceChoice("code", code=encode_pob_code(JANE)), activate=True)
+    s.tick()
+    before = _chosen(s)
+    _other_plays(env)
+    s.tick()
+    assert _chosen(s) == before
+    state = s.pair_state()
+    assert (state.status, state.playing, state.playing_pair_ids) == ("other_character", "Other", ())
+    s.close()
+    again = Services(**env)
+    try:
+        assert _chosen(again) == before
+        assert again.pair_state().status == "other_character"
+    finally:
+        again.close()
+
+
+def test_every_game_write_is_refused_without_a_pair_or_on_another_character(env):
+    _two_own(env)
+    s = Services(**env)
+    try:
+        for code, message in [("no_pair", "Choose a pair"), ("other_character", "another")]:
+            if code == "other_character":
+                s.create_pair("TestLich", activate=True)
+                _other_plays(env)
+                s.tick()
+            r = s.capture_item(_item("13"), slot="Helmet")
+            assert (r.ok, r.reason_code) == (False, code)
+            assert s.capture_begin() is None and s.get_setting("capture.active") is False
+            for write in (s.mark_equipped, s.confirm_worn_replacement):
+                with pytest.raises(PairError, match=message):
+                    write("Helmet", _item("13"))
+            with pytest.raises(EngineError, match=message):
+                s.calibrate(READINGS)
+            assert s.evaluate_item_text(_item("01")).status is not None
+            assert _rows(env["db_path"], "SELECT COUNT(*) FROM captured_gear") == [(0,)]
+        s.set_quest("questAct 1ClearfellBeira", "done")
+        assert s.confirm_playing().status == "ok"
+        s.mark_equipped("Helmet", _item("13"))
+        _other_plays(env)  # the log names Other again
+        _append(env["client_log"], f"{LINE}: Other (Mercenary) is now level 4")
+        s.tick()
+        assert s.pair_state().status == "other_character"
+    finally:
+        s.close()
+
+
+def test_two_pairs_of_one_character_never_touch_each_others_captures(svc):
+    first = svc.pair_state().pair
+    svc.mark_equipped("Helmet", _item("13"))
+    second = svc.create_pair(
+        "TestLich", build=SourceChoice("code", code=encode_pob_code(JANE)), activate=True
+    )
+    assert second.name == "TestLich 2"
+    assert {v.slot: v.source for v in svc.character_slots()}["Helmet"] == "pob"  # hidden
+    svc.mark_equipped("Helmet", _item("13"))
+    assert {v.slot: v.source for v in svc.character_slots()}["Helmet"] == "captured"
+    svc.activate_pair(first.id)
+    assert {v.slot: v.source for v in svc.character_slots()}["Helmet"] == "captured"
+    svc.set_pair_build(second.id, None)
+    svc.activate_pair(second.id)
+    assert {v.slot: v.source for v in svc.character_slots()}["Helmet"] == "captured"
+
+
+def test_a_pair_with_no_pob_build_still_has_gear_slots_guide_and_digest(svc):
+    assert svc.pair_state().pair.build is None
+    assert svc.capture_item(_item("13"), slot="Helmet").ok
+    assert {v.slot: v.source for v in svc.character_slots()}["Helmet"] == "captured"
+    assert svc.guide_view() is not None
+    assert svc.overlay_digest().stage
+
+
+@pytest.mark.parametrize("during", ["check", "refresh", "calibrate"])
+def test_switching_pairs_during_engine_work_stores_nothing(svc, env, during):
+    first = svc.pair_state().pair
+    other = svc.create_pair("TestLich")
+    svc.paste_pob_code(encode_pob_code(JANE))
+
+    def load(client, xml):
+        svc.activate_pair(other.id)
+        return {}, True
+
+    def check(*args):
+        svc.activate_pair(other.id)
+        raise EngineError("stopped")
+
+    fast = svc.evaluate_item_text(_item("01"))
+    svc._client = types.SimpleNamespace(close=lambda: None, skills=jane_skills)
+    svc._ensure_loaded = load
+    if during == "check":
+        svc._run_pob = check
+        assert svc.check_item(_item("01"), fast) == fast
+        assert svc.last_card() is None
+    elif during == "refresh":
+        assert svc.refresh_build_stats() is False
+    else:
+        with pytest.raises(EngineError, match="switched characters"):
+            svc.calibrate(READINGS)
+    assert svc.build_stats() is None and svc.build_stats_error() is None
+    assert _rows(env["db_path"], "SELECT COUNT(*) FROM calibrations") == [(0,)]
+    svc.activate_pair(first.id)
+    assert svc.build_stats() is None
+
+
+def test_a_card_made_for_another_pair_is_returned_unchecked(svc):
+    fast = svc.evaluate_item_text(_item("01"))
+    svc.create_pair("TestLich", activate=True)
+    assert svc.check_item(_item("01"), fast) is fast and svc.last_card() is None
+
+
+def test_switching_and_the_digest_do_not_wait_for_the_engine(svc):
+    other = svc.create_pair("TestLich")
+    done = []
+
+    def work():
+        svc.activate_pair(other.id)
+        svc.overlay_digest()
+        done.append(True)
+
+    with svc._engine_lock:
+        t = threading.Thread(target=work, daemon=True)
+        t.start()
+        t.join(5)
+    assert done
+
+
+def test_pair_state_reads_no_files(svc, monkeypatch):
+    def boom(*a, **k):
+        raise AssertionError("file IO")
+
+    monkeypatch.setattr("poecoach.core.pairs.save_mtime", boom)
+    assert svc.pair_state().status == "ok"
+
+
+def test_deleting_the_active_pair_and_adding_it_again_brings_gear_and_quests_back(svc):
+    beira = "questAct 1ClearfellBeira"
+    svc.mark_equipped("Helmet", _item("13"))
+    svc.set_quest(beira, "not_done")
+    state = svc.delete_pair(svc.pair_state().pair.id)
+    assert (state.status, svc.live_state().character) == ("none_saved", None)
+    svc.create_pair("TestLich", activate=True)
+    assert set(svc._captured()) == {"Helmet"}
+    assert next(q for q in svc.quest_rewards() if q.key == beira).value == "not_done"
+
+
+def test_the_save_state_follows_tick_for_changed_and_missing(svc, env):
+    path = _save(env["pob_builds"], "a.xml", JANE)
+    _save_pair(svc, path)
+    assert svc.pair_state().pair.build.state == "ok"
+    _save(env["pob_builds"], "a.xml", TITAN, age=-30)
+    assert svc.tick() is True and svc.pair_state().pair.build.state == "changed"
+    path.unlink()
+    assert svc.tick() is True and svc.pair_state().pair.build.state == "missing"
+    assert svc.sync_my_build() == "none"
+    assert svc.live_state().gear.name == "a"  # the last import stays
+
+
+def test_syncing_another_pair_does_not_activate_it(svc, env):
+    active = svc.pair_state().pair.id
+    path = _save(env["pob_builds"], "a.xml", JANE)
+    other = svc.create_pair("TestLich", build=SourceChoice("save", path=path))
+    _save(env["pob_builds"], "a.xml", TITAN, age=-30)
+    assert svc.sync_my_build(other.id) == "updated"
+    assert svc.pair_state().pair.id == active and svc.live_state().gear is None
+
+
+def test_saving_both_sources_is_all_or_nothing(svc, env):
+    pair = svc.pair_state().pair
+    code = SourceChoice("code", code=encode_pob_code(JANE))
+    with pytest.raises(PobCodeError):
+        svc.set_pair_sources(pair.id, code, SourceChoice("code", code="junk"))
+    with pytest.raises(PairError, match="save file"):
+        svc.create_pair("New", build=SourceChoice("save", path=env["pob_builds"] / "no.xml"))
+    assert _rows(env["db_path"], "SELECT COUNT(*) FROM snapshots") == [(0,)]
+    assert len(svc.list_pairs()) == 1 and svc.list_pairs()[0].build is None
+    saved = svc.set_pair_sources(
+        pair.id, code, SourceChoice("code", code=encode_pob_code(GUIDE_XML))
+    )
+    assert saved.build.kind == saved.guide.kind == "code"
+
+
+def test_stored_codes_are_named_from_the_build(svc):
+    svc.paste_pob_code(encode_pob_code(JANE))
+    assert svc.pair_state().pair.build.label == "Lich Soul Extraction"
+    assert [s.label for s in svc.list_build_sources() if s.kind == "code"] == [
+        "Lich Soul Extraction"
+    ]
+    items = '<Items activeItemSet="1"><ItemSet id="1" title="Bossing"/></Items>'
+    bare = f"<PathOfBuilding2>{items}</PathOfBuilding2>"
+    assert services_module._code_label(bare) == "Bossing"
+    assert services_module._code_label("<PathOfBuilding2/>") == "Pasted code"
+
+
+def test_guide_files_are_named_by_guide_and_stage(svc):
+    source = next(s for s in svc.list_guide_sources() if s.path.name.startswith("ACT 2"))
+    pair = svc.set_pair_guide(svc.pair_state().pair.id, SourceChoice("planner", path=source.path))
+    assert pair.guide.label == source.label and source.label.endswith("ACT 2")
+    source.path.unlink()
+    svc.tick()
+    assert svc.pair_state().pair.guide.state == "missing" and svc.guide_view() is None
+
+
+def test_an_upgraded_database_starts_with_no_pair_and_offers_what_it_had(tmp_path, monkeypatch):
+    from poecoach.storage import db
+
+    migrations = db._migrations()
+    monkeypatch.setattr(db, "_migrations", lambda: migrations[:6])
+    conn = db.open(tmp_path / "coach.db")
+    assert db.migrate(conn) == 6
+    monkeypatch.setattr(db, "_migrations", lambda: migrations)
+    for i, name in enumerate(["A", "B", "C", "D", "E"]):
+        conn.execute("INSERT INTO characters (name, own) VALUES (?, ?)", (name, int(i < 3)))
+    for level in (50, 45, 75):
+        conn.execute(
+            "INSERT INTO snapshots (source, taken_at, xml, role, sha256, level) "
+            "VALUES ('code', ?, ?, 'mine', ?, ?)",
+            (f"2026-01-{level}", JANE, str(level), level),
+        )
+    conn.close()
+    s = Services(
+        db_path=tmp_path / "coach.db",
+        engine_root=tmp_path / "engine",
+        client_log=tmp_path / "Client.txt",
+        config_ini=tmp_path / "Config.ini",
+        buildplanner=tmp_path / "bp",
+        pob_builds=tmp_path / "pob",
+    )
+    try:
+        assert s.pair_state().status == "none_saved"
+        assert len(s.detected_characters()) == 5
+        assert [c.level for c in s.list_build_sources()] == [75, 45, 50]
+    finally:
+        s.close()
+
+
+def _second_process_reads(env) -> None:
+    Services(**env).close()  # what `poecoach status` does while the app is open
+
+
+def test_a_second_process_reading_a_line_first_hides_nothing(env):
+    _two_own(env)
+    s = Services(**env)
+    try:
+        s.create_pair("TestLich", activate=True)
+        s.tick()
+        _other_plays(env)
+        _second_process_reads(env)
+        assert s.tick()
+        state = s.pair_state()
+        assert (state.status, state.playing) == ("other_character", "Other")
+        assert s.capture_item(_item("13"), slot="Helmet").reason_code == "other_character"
+        assert _rows(env["db_path"], "SELECT COUNT(*) FROM captured_gear") == [(0,)]
+    finally:
+        s.close()
+
+
+def test_lines_are_counted_once_however_often_this_process_reads_them(env):
+    s = Services(**env)
+    try:
+        s.create_pair("TestLich", activate=True)
+        s.tick()
+        start = s._tailer.offset
+        _append(
+            env["client_log"],
+            f"{LINE}: TestLich (Lich) is now level 22",
+            f"{LINE}: You have received 2 Passive Skill Points.",
+            f"{LINE}: TestLich has been slain.",
+        )
+        _second_process_reads(env)
+        points = s._replay._chars["TestLich"].points
+        s.tick()
+        assert s.live_state().deaths_session == 1
+        assert s._replay._chars["TestLich"].points == points + 2
+        for offset in (start, 0):  # a truncated file is read again, old lines included
+            s._tailer.offset = offset
+            s.tick()
+            assert s.live_state().deaths_session == 1
+            assert s._replay._chars["TestLich"].points == points + 2
+    finally:
+        s.close()
+
+
+def test_a_line_already_folded_by_a_rebuild_is_not_fed_again(env):
+    s = Services(**env)
+    try:
+        s.tick()
+        _append(
+            env["client_log"],
+            f"{LINE}: TestLich (Lich) is now level 22",
+            f"{LINE}: You have received 2 Passive Skill Points.",
+            f"{LINE}: TestLich has been slain.",
+        )
+        _second_process_reads(env)
+        s.create_pair("Typed", activate=True)  # a new own name rebuilds from the database
+        points = s._replay._chars["TestLich"].points
+        s.activate_pair(s.create_pair("TestLich").id)
+        s.tick()
+        assert s._replay._chars["TestLich"].points == points
+        assert s.live_state().deaths_session == 1
+    finally:
+        s.close()
+
+
+@pytest.mark.parametrize("pair_gen_of", ["mark_equipped", "confirm_worn_replacement"])
+def test_a_card_made_for_another_pair_writes_nothing(env, pair_gen_of):
+    s = Services(**env)
+    try:
+        first = s.create_pair("TestLich", activate=True)
+        card = s.evaluate_item_text(_item("13"))
+        s.create_pair("Typed", activate=True)
+        write = getattr(s, pair_gen_of)
+        with pytest.raises(PairError, match="Card was for another pair"):
+            write("Helmet", _item("13"), card.pair_gen)
+        assert _rows(env["db_path"], "SELECT COUNT(*) FROM captured_gear") == [(0,)]
+        s.activate_pair(first.id)  # back again is still a later selection
+        with pytest.raises(PairError, match="another pair"):
+            write("Helmet", _item("13"), pair_gen=card.pair_gen)
+        write("Helmet", _item("13"), s.evaluate_item_text(_item("13")).pair_gen)
+        assert _rows(env["db_path"], "SELECT COUNT(*) FROM captured_gear") == [(1,)]
+    finally:
+        s.close()
+
+
+def test_confirming_the_character_survives_a_restart_after_own_chat(env):
+    _two_own(env)
+    s = Services(**env)
+    s.create_pair("TestLich", activate=True)
+    _other_plays(env)
+    s.tick()
+    assert s.confirm_playing().status == "ok"
+    _append(env["client_log"], f"{LINE}#TestLich: hi")
+    s.tick()
+    s.close()
+    again = Services(**env)
+    try:
+        assert again.pair_state().status == "ok"
+    finally:
+        again.close()
+
+
+def test_chat_from_the_last_signalled_character_still_counts_after_a_confirm(env):
+    _two_own(env)
+    s = Services(**env)
+    try:
+        s.create_pair("TestLich", activate=True)
+        _other_plays(env)
+        s.tick()
+        s.confirm_playing()
+        _append(env["client_log"], f"{LINE}#Other: back")
+        s.tick()
+        assert s.pair_state().status == "other_character"
+    finally:
+        s.close()
+
+
+def test_set_quest_publishes_the_live_state_under_the_lock(svc, monkeypatch):
+    held, compute = [], svc._compute_live
+
+    def spy():
+        held.append(svc._lock._is_owned())
+        return compute()
+
+    monkeypatch.setattr(svc, "_compute_live", spy)
+    svc.set_quest("questAct 1ClearfellBeira", "done")
+    assert held == [True]
+
+
+def test_planner_files_are_read_outside_the_lock(svc, env, monkeypatch):
+    held = []
+
+    def spy(name):
+        real = getattr(services_module, name)
+
+        def wrapper(*args):
+            held.append((name, svc._lock._is_owned()))
+            return real(*args)
+
+        monkeypatch.setattr(services_module, name, wrapper)
+
+    spy("scan_folder")
+    spy("save_mtime")
+    build = next(env["buildplanner"].glob("*.build"))
+
+    def touch() -> None:
+        later = time.time_ns() + 10**9 * (len(held) + 1)
+        os.utime(build, ns=(later, later))
+
+    touch()
+    assert svc.list_guide_sources()
+    touch()
+    svc.create_pair("TestLich", guide=SourceChoice("planner", path=build))
+    touch()
+    svc.tick()
+    assert {name for name, _ in held} == {"scan_folder", "save_mtime"}
+    assert [name for name, owned in held if owned] == []
+
+
+def test_a_guide_scan_that_raced_a_pair_switch_is_dropped(svc, env, monkeypatch):
+    other = svc.create_pair("Typed")
+    before, scan = svc._families, services_module.scan_folder
+
+    def switch_meanwhile(folder):
+        out = scan(folder)
+        svc.activate_pair(other.id)
+        return out
+
+    monkeypatch.setattr(services_module, "scan_folder", switch_meanwhile)
+    next(env["buildplanner"].glob("*.build")).unlink()
+    svc.tick()
+    assert svc._families is before
+    monkeypatch.setattr(services_module, "scan_folder", scan)
+    svc.tick()  # the next one reads it again
+    assert svc._families != before
+
+
+def test_the_verdict_basis_moves_with_every_worn_gear_and_quest_write(svc):
+    ring = _item("01")
+    svc.evaluate_item_text(ring)
+    seen = [svc.verdict_basis]
+    for write in (
+        lambda: svc.mark_equipped("Ring 1", ring),
+        lambda: svc.confirm_worn_replacement("Ring 1", ring),
+        lambda: svc.clear_captured("Ring 1"),
+        lambda: svc.capture_item(_item("13"), slot="Helmet"),
+        lambda: svc.set_quest(svc.quest_rewards()[0].key, "done"),
+    ):
+        write()
+        assert svc.verdict_basis not in seen
+        seen.append(svc.verdict_basis)

@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>poe-coach v4: font specimens</title>
+<!-- Source of font-specimens.html. build_pages_v4.py inlines fonts (OFL, subset WOFF2), tokens, PNGs and text. -->
+<!-- inline:css -->
+<style>
+  html { background: var(--PIT); color: var(--BONE); }
+  body { margin: 0; padding: 16px 24px 40px; font: 400 14px/20px "Vollkorn", serif; }
+  * { font-feature-settings: "lnum", "tnum", "kern"; }
+  .page-h { font: 600 28px/32px "Vollkorn", serif; margin: 0 0 16px; }
+  .sec-h { font: 600 19px/24px "Vollkorn", serif; font-feature-settings: "smcp", "lnum", "tnum";
+           letter-spacing: 0.05em; margin: 28px 0 8px; }
+  .row { display: flex; gap: 16px; align-items: flex-start; }
+  .col { width: 372px; flex: none; }
+  .col-label { font-size: 14px; line-height: 20px; color: var(--BONE_2); margin-bottom: 10px; }
+  pre { font: 12.5px/16px Consolas, "Courier New", monospace; color: var(--BONE_2); background: var(--GROUND);
+        border: 1px solid var(--IRON_DIM); padding: 8px 12px; overflow: auto; }
+  .scroll { overflow: auto; border: 1px solid var(--IRON_DIM); }
+  .scroll img { display: block; }
+
+  /* the crop: name plate, one stats block, one tooltip */
+  .plate { background: var(--OXBLOOD); height: 78px; box-sizing: border-box; padding: 8px 14px 0;
+    clip-path: polygon(0 0, 100% 0, 100% 100%, 96% calc(100% - 2.5px), 90% calc(100% - 1px), 83% calc(100% - 2px),
+      75% calc(100% - 0.5px), 67% calc(100% - 3px), 61% calc(100% - 1.5px), 52% calc(100% - 2px), 44% 100%,
+      36% calc(100% - 1px), 27% calc(100% - 3px), 21% calc(100% - 2px), 13% calc(100% - 0.5px),
+      6% calc(100% - 2.5px), 0 calc(100% - 1px)); }
+  .name { font-size: 28px; line-height: 32px; font-weight: 600; color: var(--BONE); }
+  .sub { font-size: 14px; line-height: 20px; color: var(--BONE_2); margin-top: 2px; }
+  .block { background: var(--BLOCK); box-shadow: inset 1px 1px 0 var(--EDGE_LIGHT); margin-top: 4px; padding: 12px 14px; }
+  .bh { display: flex; align-items: center; gap: 8px; height: 22px; }
+  .bh h3 { margin: 0; font-size: 16px; font-weight: 600; letter-spacing: 0.05em; color: var(--BONE); white-space: nowrap; }
+  .rule { flex: 1; height: 2px; background: var(--IRON); clip-path: polygon(0 0, 100% 50%, 0 100%); margin-right: 2px; }
+  .aside { font-size: 12.5px; line-height: 16px; color: var(--BONE_3); white-space: nowrap; }
+  .big { display: flex; margin-top: 8px; }
+  .big div { flex: 1; }
+  .big .l { font-size: 14px; line-height: 20px; color: var(--BONE_2); }
+  .big .v { font-size: 30px; line-height: 32px; font-weight: 600; }
+  .ledger { margin: 10px 0 0; }
+  .ledger div { display: flex; align-items: center; height: 26px; box-shadow: inset 0 -1px 0 var(--IRON_DIM); }
+  .ledger div:last-child { box-shadow: none; }
+  .ledger dt { flex: 1; font-size: 14px; color: var(--BONE_2); padding-left: 14px; position: relative; }
+  .ledger dt i { position: absolute; left: 0; top: 7px; width: 6px; height: 6px; }
+  .ledger dd { margin: 0; font-size: 16px; font-weight: 600; color: var(--BONE); text-align: right; }
+  .tray { background: var(--GROUND); margin-top: 4px; padding: 12px 0; }
+  .tip { width: 316px; margin: 0 auto; box-sizing: border-box; background: var(--PIT); text-align: center;
+         border: 1px solid var(--R_RARE); outline: 3px solid var(--PIT);
+         box-shadow: inset 0 0 0 2px var(--PIT), inset 0 0 0 3px var(--R_RARE); padding: 12px 12px; }
+  .tip .tn { font-size: 19px; line-height: 24px; font-weight: 600; letter-spacing: 0.05em; color: var(--R_RARE); }
+  .tip .tb { font-size: 14px; line-height: 20px; color: var(--R_RARE); }
+  .tip .tm { font-size: 12.5px; line-height: 18px; color: var(--BONE_2); }
+  .tip .mod { font-size: 14px; line-height: 20px; color: var(--R_MAGIC); }
+  .tip .gh { font-size: 16px; line-height: 22px; font-weight: 600; letter-spacing: 0.05em; color: var(--BONE); }
+  .tip .gl { font-size: 14px; line-height: 20px; color: var(--BONE_2); }
+  .tip .tf { font-size: 12.5px; line-height: 18px; color: var(--BONE_3); }
+  .gouge2 { height: 2px; margin: 8px 12px; background: var(--R_RARE); clip-path: polygon(0 50%, 38% 0, 100% 50%, 38% 100%); }
+
+  /* settings */
+  .A { font-family: "Vollkorn"; }
+  .A .smcp { font-feature-settings: "smcp", "lnum", "tnum", "kern"; }
+  .B { font-family: "Fira Sans"; }
+  .B .name { font-family: "Vollkorn"; }
+  .B .smcp { font-family: "Vollkorn SC"; }
+  .C { font-family: "Junicode"; }
+  .C .smcp { font-feature-settings: "smcp", "lnum", "tnum", "kern"; }
+  .figs td, .figs th { padding: 2px 10px 2px 0; text-align: left; font-size: 14px; }
+  .figs th { color: var(--BONE_2); font-weight: 400; }
+</style>
+</head>
+<body>
+<h1 class="page-h">poe-coach v4: font specimens</h1>
+
+<h2 class="sec-h">Browser rendering</h2>
+<div class="row">
+<!-- crop:A -->
+<!-- crop:B -->
+<!-- crop:C -->
+</div>
+
+<h2 class="sec-h">Qt rendering (QT_QPA_PLATFORM=windows)</h2>
+<div class="scroll" style="width: max-content"><img data-src="qt-fonts.png" width="1180" height="632" alt="The same three crops rendered by Qt"></div>
+
+<h2 class="sec-h">Figures in Qt</h2>
+<pre><!-- text:qt-fonts-report.txt --></pre>
+
+<h2 class="sec-h">Font files and licences</h2>
+<pre><!-- text:fonts-report.txt --></pre>
+</body>
+</html>

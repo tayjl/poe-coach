@@ -19,7 +19,14 @@ class Source:
     def tree(self, version="1_0"):
         if self.fail:
             raise EngineError("worker would not start")
-        return {"version": version, "nodes": [], "edges": [], "groups": {}, "bounds": [0, 0, 1, 1]}
+        return {
+            "version": version,
+            "nodes": [],
+            "edges": [],
+            "arcs": [],
+            "groups": {},
+            "bounds": [0, 0, 1, 1],
+        }
 
     def close(self):
         Source.closed += 1
@@ -118,3 +125,67 @@ def test_idle_timeout_comes_from_the_setting(svc, monkeypatch):
     svc.set_setting("engine.idle_timeout_s", 120)
     svc._engine_client(120.0)
     assert seen == {"idle_timeout": 120.0}
+
+
+def _engine_calls(monkeypatch, fail=False) -> list[int]:
+    calls: list[int] = []
+
+    def start(cls, m, **kw):
+        calls.append(1)
+        return Source(fail=fail)
+
+    monkeypatch.setattr(EngineClient, "from_manager", classmethod(start))
+    return calls
+
+
+def test_a_missing_layout_is_made_once(svc, tmp_path, monkeypatch):
+    calls = _engine_calls(monkeypatch)
+    assert svc.ensure_tree_layout() is True
+    assert layout_stamp(layout_path(tmp_path / "data", "1_0")) == "v1"
+    assert svc.ensure_tree_layout() is False
+    assert calls == [1]
+
+
+def test_a_current_layout_starts_no_engine(svc, monkeypatch):
+    calls = _engine_calls(monkeypatch)
+    svc._write_tree_layout()
+    svc._layout_tried = None  # as after a restart
+    assert svc.ensure_tree_layout() is False
+    assert calls == [1]
+
+
+@pytest.mark.parametrize("old", ['{"schema":"poecoach/tree-layout/1","engine":"v1"}', "broken"])
+def test_an_old_or_broken_layout_is_written_again(svc, tmp_path, monkeypatch, old):
+    path = layout_path(tmp_path / "data", "1_0")
+    path.parent.mkdir()
+    path.write_text(old, encoding="utf-8")
+    calls = _engine_calls(monkeypatch)
+    assert svc.ensure_tree_layout() is True
+    assert svc.tree_layout() is not None and calls == [1]
+
+
+def test_a_failed_export_is_not_repeated(svc, monkeypatch):
+    calls = _engine_calls(monkeypatch, fail=True)
+    assert svc.ensure_tree_layout() is False
+    assert svc.ensure_tree_layout() is False
+    assert calls == [1]
+
+
+def test_without_an_engine_nothing_is_started(svc, tmp_path, monkeypatch):
+    calls = _engine_calls(monkeypatch)
+    svc._engine = types.SimpleNamespace(
+        status=lambda: types.SimpleNamespace(active_version=None), root=tmp_path / "eng"
+    )
+    assert svc.ensure_tree_layout() is False
+    assert calls == []
+
+
+def test_start_up_does_not_export_and_a_page_refresh_does(svc, monkeypatch):
+    calls = _engine_calls(monkeypatch)
+    assert svc.tick() is False and svc.page_data() is not None
+    assert calls == []
+    svc.create_pair("TestLich", activate=True)
+    svc.refresh_page_data()
+    svc.refresh_page_data()
+    assert calls == [1]
+    assert svc.page_data().tree.read_only == "no_build"

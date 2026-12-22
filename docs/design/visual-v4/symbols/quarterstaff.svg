@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 192" width="96" height="192">
+<!-- idea: a full-height plain pole leaning fifteen degrees right, iron caps at both ends, two cloth bindings at uneven heights, the lower one trailing a loose tail -->
+<!-- accident: the tail is frayed into strands -->
+<title>quarterstaff</title>
+<path fill="#FFFFFF" fill-rule="evenodd" d="M66.5 6.5 L77.5 9.5 L73.5 23 L72.5 22.5 L60.5 67 L62 67.5 L59.5 78 L57.5 77.5 L47 117 L48.5 117.5 L46.5 126.5 L55.5 140 L58 155 L60.5 159 L57 158 L57.5 162.5 L54 158.5 L52.5 161.5 L52 154 L51 141.5 L43.5 129.5 L31.5 173 L33 173.5 L29.5 187 L19 184 L22.5 170.5 L24 171 L36.5 124 L34.5 123.5 L37 114.5 L39 115 L49.5 75.5 L47.5 75 L50.5 64.5 L52.5 65 L64.5 20.5 L63 20 Z M53 69 L52.5 71.5 L57.5 73.5 Z M44.5 119.5 L44 122 L38.5 121 Z"/>
+<path fill="#FFFFFF" d="M14 90 L17.5 87.5 L17.5 92 Z"/>
+<path fill="#FFFFFF" d="M82 140 L85.5 138 L85 142.5 Z"/>
+</svg>

@@ -1,0 +1,22 @@
+Vollkorn OFL header: Copyright 2017 The Vollkorn Project Authors (https://github.com/FAlthausen/Vollkorn-Typeface)
+Reserved Font Name in header: none
+made fonts/Vollkorn-Regular.ttf (wght 400)
+made fonts/Vollkorn-Medium.ttf (wght 500)
+made fonts/Vollkorn-SemiBold.ttf (wght 600)
+
+font | wght | smcp a-z | c2sc A-Z | lnum tnum onum pnum | adv '0' '1' (default) | glyphs
+Vollkorn-Regular.ttf | 400 | 26/26 | 26/26 | yes  yes  yes  yes  | 601 388 (upm 1000) | 2303
+Vollkorn-Medium.ttf | 500 | 26/26 | 26/26 | yes  yes  yes  yes  | 605 392 (upm 1000) | 2303
+Vollkorn-SemiBold.ttf | 600 | 26/26 | 26/26 | yes  yes  yes  yes  | 610 396 (upm 1000) | 2303
+VollkornSC-SemiBold.ttf | 600 | 0/26 | 0/26 | NO   NO   NO   NO   | 547 433 (upm 1000) | 1035
+VollkornSC-Bold.ttf | 700 | 0/26 | 0/26 | NO   NO   NO   NO   | 555 435 (upm 1000) | 1035
+FiraSans-Regular.ttf | 400 | 26/26 | 26/26 | yes  yes  yes  yes  | 558 433 (upm 1000) | 2708
+FiraSans-Medium.ttf | 500 | 26/26 | 26/26 | yes  yes  yes  yes  | 573 450 (upm 1000) | 2708
+FiraSans-SemiBold.ttf | 600 | 26/26 | 26/26 | yes  yes  yes  yes  | 579 456 (upm 1000) | 2708
+Junicode-Regular.ttf | 400 | 26/26 | 26/26 | yes  yes  yes  yes  | 514 318 (upm 1000) | 5980
+Junicode-Medium.ttf | 500 | 26/26 | 26/26 | yes  yes  yes  yes  | 520 324 (upm 1000) | 5980
+Junicode-SemiBold.ttf | 600 | 26/26 | 26/26 | yes  yes  yes  yes  | 526 329 (upm 1000) | 5980
+
+OFL-vollkorn.txt: Copyright 2017 The Vollkorn Project Authors (https://github.com/FAlthausen/Vollkorn-Typeface) | OFL 1.1: True | RFN: False
+OFL-firasans.txt: Copyright (c) 2012-2015, The Mozilla Foundation and Telefonica S.A. | OFL 1.1: True | RFN: False
+junicode-licence/OFL.txt: Copyright 2025 by Peter S. Baker (b.tarde@gmail.com) | OFL 1.1: True | RFN: False

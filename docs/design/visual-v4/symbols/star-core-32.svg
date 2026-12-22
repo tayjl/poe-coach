@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" width="32" height="32">
+<!-- alternate: identical to star-32.svg except the centre is a solid EMBER core instead of pierced -->
+<title>poe-coach star, ember core</title>
+<path fill="#060708" d="M16 1 L19 11 L29 8.5 L22 16 L29 23.5 L19 21 L16 31 L13 21 L3 23.5 L10 16 L3 8.5 L13 11 Z"/>
+<path fill="#E8742C" d="M16 4 L14 12 L16 16 Z M5.5 10 L14 12 L16 16 Z M26.5 10 L18 12 L16 16 Z"/>
+<path fill="#C9353F" d="M26.5 22 L20.5 16 L16 16 Z M16 28 L14 20 L16 16 Z M5.5 22 L11.5 16 L16 16 Z"/>
+<path fill="#4E1018" d="M16 4 L18 12 L16 16 Z M26.5 10 L20.5 16 L16 16 Z M26.5 22 L18 20 L16 16 Z M16 28 L18 20 L16 16 Z M5.5 22 L14 20 L16 16 Z M5.5 10 L11.5 16 L16 16 Z"/>
+<path fill="#E8742C" d="M17 14 L18 16 L17 18 L15 18 L14 16 L15 14 Z"/>
+</svg>

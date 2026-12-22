@@ -1,0 +1,24 @@
+# sheets_qt_v4b (platform offscreen)
+sheet/symbols-1x.png: 1912x3552, 819 KB
+sheet/symbols-2x.png: 1800x6672, 847 KB
+sheet/squint.png: 1376x128, 37 KB
+icon/star.png: 1724x896 rows ['chosen, pierced centre', 'paused', 'alternate, EMBER core']; sizes [16, 20, 24, 32, 48, 64, 256]
+icon/star-real.png: 344x64
+icon/star-paused-real.png: 344x64
+icon/star-core-real.png: 344x64
+
+## star checks (owner decision 1: uniform six points; symmetry rule lifted for the star only)
+star-16.svg: whitelist PASS; off 1 grid 0; rim tips r 8.00-8.06, valleys r 2.00-2.24, ratio 0.268; tip angles [0.0, 60.3, 119.7, 180.0, 240.3, 299.7]; centre pixel PIT (alpha 255); px PIT 4, EMBER 10, CRIMSON 18, OXBLOOD 20
+star-24.svg: whitelist PASS; off 0.5 grid 0; rim tips r 11.66-12.00, valleys r 4.00-4.47, ratio 0.366; tip angles [0.0, 59.0, 121.0, 180.0, 239.0, 301.0]; centre pixel PIT (alpha 255); px PIT 78, EMBER 9, CRIMSON 12, OXBLOOD 61
+star-32.svg: whitelist PASS; off 0.5 grid 0; rim tips r 15.00-15.01, valleys r 5.83-6.00, ratio 0.392; tip angles [0.0, 60.0, 120.0, 180.0, 240.0, 300.0]; centre pixel PIT (alpha 255); px PIT 96, EMBER 22, CRIMSON 37, OXBLOOD 101
+star-paused-16.svg: whitelist PASS; off 1 grid 0; rim tips r 8.00-8.06, valleys r 2.00-2.24, ratio 0.268; tip angles [0.0, 60.3, 119.7, 180.0, 240.3, 299.7]; centre pixel PIT (alpha 255); px PIT 8, IRON 10, IRON_DIM 34
+star-paused-24.svg: whitelist PASS; off 0.5 grid 0; rim tips r 11.66-12.00, valleys r 4.00-4.47, ratio 0.366; tip angles [0.0, 59.0, 121.0, 180.0, 239.0, 301.0]; centre pixel PIT (alpha 255); px PIT 82, IRON 18, IRON_DIM 60
+star-paused-32.svg: whitelist PASS; off 0.5 grid 0; rim tips r 15.00-15.01, valleys r 5.83-6.00, ratio 0.392; tip angles [0.0, 60.0, 120.0, 180.0, 240.0, 300.0]; centre pixel PIT (alpha 255); px PIT 98, IRON 52, IRON_DIM 106
+star-core-16.svg: whitelist PASS; off 1 grid 0; rim tips r 8.00-8.06, valleys r 2.00-2.24, ratio 0.268; tip angles [0.0, 60.3, 119.7, 180.0, 240.3, 299.7]; centre pixel EMBER (alpha 255); px EMBER 14, CRIMSON 18, OXBLOOD 20
+star-core-24.svg: whitelist PASS; off 0.5 grid 0; rim tips r 11.66-12.00, valleys r 4.00-4.47, ratio 0.366; tip angles [0.0, 59.0, 121.0, 180.0, 239.0, 301.0]; centre pixel EMBER (alpha 255); px PIT 68, EMBER 21, CRIMSON 12, OXBLOOD 59
+star-core-32.svg: whitelist PASS; off 0.5 grid 0; rim tips r 15.00-15.01, valleys r 5.83-6.00, ratio 0.392; tip angles [0.0, 60.0, 120.0, 180.0, 240.0, 300.0]; centre pixel EMBER (alpha 255); px PIT 86, EMBER 34, CRIMSON 37, OXBLOOD 99
+
+## guide marks
+mark-tick.svg: whitelist PASS; vertices 6; off 0.5 grid 0
+mark-warn.svg: whitelist PASS; vertices 8; off 0.5 grid 0
+sheet/marks.png: 234x88

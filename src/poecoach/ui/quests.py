@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import logging
+import sqlite3
 from typing import Any
 
 from PySide6.QtCore import Qt, Signal
@@ -19,8 +21,12 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from poecoach.ui.widgets import make_label, set_props
+from poecoach.core.services import PairError
+from poecoach.ui.widgets import Radio, make_label, set_props
 
+log = logging.getLogger(__name__)
+
+ACTS = {1: "Act 1", 2: "Act 2", 3: "Act 3", 4: "Act 4", 5: "Interlude", 6: "Epilogue"}
 NO_CHOICE = "None"  # PoB's own "Nothing" entry of a list quest, and its default
 SOURCES = {"user": "Set by you", "pob": "From your PoB build", "auto": "Assumed done"}
 INTRO = "Quest rewards change your numbers. Acts you have passed are filled in for you."
@@ -42,13 +48,14 @@ class QuestsDialog(QDialog):
     def __init__(self, services: Any, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self._services = services
+        self._gen = getattr(services, "pair_gen", None)  # answers are for this pair
         self.setWindowTitle("Quest rewards")
         self.setMinimumSize(520, 420)
         outer = QVBoxLayout(self)
         outer.addWidget(make_label(INTRO, "secondary", wrap=True))
         self.status = make_label("", "secondary", wrap=True)
         outer.addWidget(self.status)
-        scroll = QScrollArea()
+        self.scroll = scroll = QScrollArea()
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QScrollArea.Shape.NoFrame)
         body = QWidget()
@@ -96,7 +103,7 @@ class QuestsDialog(QDialog):
         box = QWidget()
         lay = QVBoxLayout(box)
         lay.setContentsMargins(0, 2, 0, 2)
-        title = f"Act {r.act} · {r.label}"
+        title = f"{ACTS[r.act]} · {r.label}"
         if r.kind == "points":
             lay.addWidget(
                 make_label(
@@ -119,7 +126,7 @@ class QuestsDialog(QDialog):
             buttons = QButtonGroup(group)
             radios: dict[str, QRadioButton] = {}
             for option in (*r.options, NO_CHOICE):
-                radio = QRadioButton("Nothing yet" if option == NO_CHOICE else option)
+                radio = Radio("Nothing yet" if option == NO_CHOICE else option)
                 radio.setChecked(option == r.value)
                 radio.toggled.connect(
                     lambda on, k=r.key, o=option: on and self._set(k, o)  # noqa: B023
@@ -134,15 +141,44 @@ class QuestsDialog(QDialog):
 
     def _set(self, key: str, value: str) -> None:
         try:
-            self._services.set_quest(key, value)
+            self._services.set_quest(key, value, pair_gen=self._gen)
+        except PairError as e:
+            if e.code == "stale_card":  # nothing written: the boxes must not look saved
+                self.scroll.setEnabled(False)
+                self.status.setText("✗ Pair changed, nothing saved. Reopen this window.")
+            else:
+                self.status.setText(f"✗ {e}")
+            self._failed(key)
+            return
         except ValueError as e:
             self.status.setText(f"✗ {e}")
-            set_props(self.status, role="error")
+            self._failed(key)
+            return
+        except sqlite3.OperationalError:  # locked by another process: nothing was written
+            log.warning("quest answer not saved", exc_info=True)
+            self.status.setText("✗ Not saved, try again")
+            self._failed(key)
             return
         self.status.setText("")
         set_props(self.status, role="secondary")
         self._refresh_labels(self._services.quest_rewards())
         self.changed.emit()
+
+    def _failed(self, key: str) -> None:
+        """Show the error, and put the control back: it must not look saved."""
+        set_props(self.status, role="error")
+        value = next(r.value for r in self._rows if r.key == key)
+        control = self.controls[key]
+        radios = isinstance(control, dict)
+        widgets = list(control.values()) if radios else [control]
+        for widget in widgets:
+            widget.blockSignals(True)
+        if not radios:
+            control.setChecked(value == "done")
+        elif value in control:
+            control[value].setChecked(True)
+        for widget in widgets:
+            widget.blockSignals(False)
 
     def _refresh_labels(self, rows: tuple[Any, ...]) -> None:
         self._rows = rows
@@ -154,6 +190,6 @@ class QuestsDialog(QDialog):
             done = sum(1 for r in act_rows if r.value not in ("not_done", NO_CHOICE))
             auto = bool(act_rows) and all(r.source == "auto" for r in act_rows)
             note = " (filled from your progress)" if auto else ""
-            text = f"Act {act} · {done} of {len(act_rows)}{note}"
+            text = f"{ACTS[act]} · {done} of {len(act_rows)}{note}"
             header.setText(("▾ " if header.isChecked() else "▸ ") + text)
             header.setAccessibleName(text)

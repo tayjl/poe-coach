@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import stat
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -28,6 +29,24 @@ def _sig(path: Path) -> _Sig | None:
     except OSError:
         return None
     return (str(path), st.st_mtime_ns, st.st_size)
+
+
+def save_mtime(path: Path) -> int | None:
+    """mtime_ns of the save with one stat, or None if there is no such file."""
+    try:
+        st = path.stat()
+    except OSError:
+        return None
+    return st.st_mtime_ns if stat.S_ISREG(st.st_mode) else None
+
+
+def read_save(path: Path) -> SaveRead | None:
+    """Read this save and no other. None if it is gone or not a readable PoB2 build."""
+    mtime_ns = save_mtime(path)  # before the read: a write during it then shows as changed
+    if mtime_ns is None:
+        return None
+    gear = PobSavesSource(None, chosen=path).fetch()
+    return SaveRead(gear, mtime_ns) if gear else None
 
 
 def pick_save(folder: Path | None, mode: str, chosen: Path | None) -> Path | None:

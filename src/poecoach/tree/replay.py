@@ -9,6 +9,15 @@ Attribution (the log never names the character on an allocation): an allocation 
 character of the last own signal (a level line, `has been slain`, own chat). `LOG FILE OPENING`
 clears it, and allocations before the next signal are dropped and counted in `unmatched`. The
 caller feeds only own signals (the Tailer filters by roster plus known characters).
+
+Points with no character make every log incomplete: they could be anyone's.
+
+A level line lower than the one before means the name was reused: nodes and points start over.
+Telling that from an older log read later needs the line's time (`feed(..., ts=)`); without it
+the highest level stands and nothing is cleared. With it, an event already fed (a copied log)
+is ignored, and so is one from a day before the character's newest level line. A points line
+repeated straight after itself may be a second grant in the same second (times are to the
+second), so the log is then incomplete.
 """
 
 from __future__ import annotations
@@ -18,17 +27,42 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from poecoach.tree.budget import Budget, budget
+from poecoach.tree.graph import costs_point, is_start
 from poecoach.tree.layout import TreeLayout
 
 _SIGNALS = ("level", "death", "own_chat")
+_KINDS = (*_SIGNALS, "log_opened", "passive_alloc", "passive_unalloc", "points")
 
 
 @dataclass
 class _Char:
     nodes: dict[str, None] = field(default_factory=dict)  # string ids, in allocation order
     level: int | None = None
+    complete: bool = False  # the log follows this character from its first level line
     points: int = 0
     ws_points: int = 0
+    day: str = ""  # of the newest level line
+
+    def older(self, ts: str | None) -> bool:
+        """From a day before the newest level line: an older log, read later."""
+        return ts is not None and ts[:10] < self.day
+
+    def level_line(self, payload: Mapping[str, Any], ts: str | None) -> None:
+        level = payload["level"]
+        if ts is None:
+            if self.level is None:
+                self.complete = level == 2
+            self.level = max(self.level or 0, level)
+            return
+        if self.older(ts):  # no drop (as in _store_event)
+            return
+        remade = self.level is not None and level < self.level
+        if remade:
+            self.nodes.clear()
+            self.points = self.ws_points = 0
+        if remade or self.level is None:
+            self.complete = level == 2  # the first level a character can log
+        self.day, self.level = ts[:10], level
 
 
 @dataclass(frozen=True)
@@ -45,6 +79,9 @@ class ReplayedTree:
     budget: Budget
     level: int | None
     log_unmatched: int  # log-wide: allocations dropped for want of a character
+    points: int = 0  # `Passive Skill Points` the log showed
+    ws_points: int = 0
+    complete: bool = False  # False: the log started late, so the points undercount
 
 
 def sid_index(layout: TreeLayout) -> dict[str, int]:
@@ -56,6 +93,8 @@ class Replay:
     def __init__(self) -> None:
         self._chars: dict[str, _Char] = {}
         self._current: str | None = None
+        self._seen: set[tuple[Any, ...]] = set()  # events already fed, to skip repeats
+        self._last: tuple[Any, ...] | None = None  # the event fed just before
         self.unmatched = 0
 
     @property
@@ -67,21 +106,40 @@ class Replay:
     def characters(self) -> tuple[str, ...]:
         return tuple(self._chars)
 
-    def feed(self, kind: str, payload: Mapping[str, Any]) -> None:
-        """One stored log event (`log_events.kind` and its payload); other kinds are ignored."""
+    def feed(self, kind: str, payload: Mapping[str, Any], ts: str | None = None) -> None:
+        """One stored log event (`log_events.kind`, its payload and `ts`); other kinds are
+        ignored."""
+        if kind not in _KINDS:
+            return
+        if ts is not None:
+            line = (ts, kind, *sorted(payload.items()))
+            twice, self._last = line == self._last, line
+            if line in self._seen:
+                # A copied log repeats a run of lines; two grants sit next to each other.
+                char = self._chars.get(self._current) if self._current else None
+                if twice and kind == "points" and char and not char.older(ts):
+                    char.complete = False
+                return
+            self._seen.add(line)
         if kind in _SIGNALS:
             name = payload["character"]
             char = self._chars.setdefault(name, _Char())
             self._current = name
             if kind == "level":
-                char.level = max(char.level or 0, payload["level"])
+                char.level_line(payload, ts)
         elif kind == "log_opened":
             self._current = None
-        elif kind in ("passive_alloc", "passive_unalloc", "points"):
+        else:
             char = self._chars.get(self._current) if self._current else None
             if char is None:
                 if kind != "points":
                     self.unmatched += 1
+                    return
+                for other in self._chars.values():
+                    if not other.older(ts):
+                        other.complete = False
+            elif char.older(ts):
+                return
             elif kind == "points":
                 if payload["weapon_set"]:
                     char.ws_points += payload["points"]
@@ -114,12 +172,13 @@ class Replay:
         attrs: list[int] = []
         for i in nodes:
             n = layout.nodes[i]
-            if n["type"] == "ClassStart" or n.get("ascStart"):
+            if is_start(n):
                 continue  # free: never costs a point
             (asc if n.get("asc") else regular).append(i)
             if n.get("attr"):
                 attrs.append(i)
-        b = budget(char.level, char.points, char.ws_points, len(regular), len(asc))
+        asc_used = sum(1 for i in asc if costs_point(layout.nodes[i]))
+        b = budget(char.level, char.points, char.ws_points, len(regular), asc_used)
         return ReplayedTree(
             character=character,
             nodes=tuple(nodes),
@@ -131,4 +190,7 @@ class Replay:
             budget=b,
             level=char.level,
             log_unmatched=self.unmatched,
+            points=char.points,
+            ws_points=char.ws_points,
+            complete=char.complete,
         )

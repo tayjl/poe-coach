@@ -8,9 +8,11 @@ from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QKeyEvent
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QPushButton, QVBoxLayout
 
-from poecoach.ui.widgets import make_label, set_props
+from poecoach.ui.theme import Role
+from poecoach.ui.widgets import make_label, set_props, v4_label
 
 _WEAPON = re.compile(r"Weapon set (\d): (.+)")
+BUTTON_H = 24  # keeps the banner <= 53 px: 2 + 3 + 18 + 24 + 3 + 2 with no note
 
 
 def spoken_slot(label: str) -> str:
@@ -20,11 +22,12 @@ def spoken_slot(label: str) -> str:
     if label == "Ring 2":
         return "Ring 2 (right)"
     m = _WEAPON.fullmatch(label)
-    return f"{m[2]} weapon (set {m[1]})" if m else label
+    return f"{m[2]} (set {m[1]})" if m else label
 
 
 def banner_text(label: str) -> str:
-    return f"Hover your {spoken_slot(label)} in game and press Ctrl+C."
+    # Short enough never to elide at the smallest window: "Ctrl+C" is the one thing to read.
+    return f"Hover {spoken_slot(label)} in game, press Ctrl+C"
 
 
 class CaptureBanner(QFrame):
@@ -37,18 +40,26 @@ class CaptureBanner(QFrame):
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.setAccessibleName("Copy your gear")
         outer = QVBoxLayout(self)
-        outer.setContentsMargins(12, 8, 12, 8)
-        outer.setSpacing(4)
+        outer.setContentsMargins(10, 3, 10, 3)
+        outer.setSpacing(0)
+        top = QHBoxLayout()
+        top.setSpacing(8)
+        self.text = v4_label("", Role.STATUS, elide=True, height=18)  # one line; tooltip has it all
+        self.progress = v4_label("", Role.SMALL, "muted", height=BUTTON_H)
+        top.addWidget(self.text, 1)
         row = QHBoxLayout()
-        self.text = make_label("", "lg", wrap=True)
-        self.progress = make_label("", "muted")
+        row.setSpacing(6)
+        row.addWidget(self.progress)
+        row.addStretch(1)
         self.skip = QPushButton("Skip slot")
         self.done = QPushButton("Done")
-        row.addWidget(self.text, 1)
-        row.addWidget(self.progress)
-        row.addWidget(self.skip)
-        row.addWidget(self.done)
+        for b in (self.skip, self.done):
+            set_props(b, compact=True)
+            b.setFixedHeight(BUTTON_H)
+            row.addWidget(b)
         self.note = make_label("", "secondary", wrap=True)  # the last copy's outcome
+        self.note.hide()
+        outer.addLayout(top)
         outer.addLayout(row)
         outer.addWidget(self.note)
         self.skip.clicked.connect(self.skip_requested)
@@ -57,9 +68,11 @@ class CaptureBanner(QFrame):
         self.hide()
 
     def show_slot(self, label: str, index: int | None, total: int | None) -> None:
-        self.text.setText(banner_text(label))
+        text = banner_text(label)
+        self.text.setText(text)
+        self.text.setToolTip(text)
         self.progress.setText(f"{index} of {total}" if index and total else "")
-        self.setAccessibleDescription(self.text.text())
+        self.setAccessibleDescription(text)
 
     def set_note(self, text: str, error: bool = False) -> None:
         self.note.setText(f"✕ {text}" if error and text else text)

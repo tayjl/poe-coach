@@ -10,7 +10,15 @@ targets are what later steps must meet. Notes: docs/research/07-independence-spi
 JANE_LICH = {"life": 693, "es": 778, "ehp": 1306.88, "dps": 1846.1}
 
 # S2: PoB2 tree 1_0 as the worker `tree` op returns it (435 OnlyImage nodes are art only).
-TREE = {"nodes": 5422, "only_image": 435, "edges": 6436, "arcs": 2227}
+TREE = {
+    "nodes": 5422,
+    "only_image": 435,
+    "edges": 6436,
+    "arcs": 2227,  # reply edges with an orbit, the straight-line sentinel included
+    # in the layout file: drawn as arcs, and links PoB draws not at all
+    "curved": 3012,
+    "undrawn": 39,
+}
 
 # S7: data.questRewards; 17 config-driven entries = 9 boolean stat quests + 8 list quests.
 QUESTS = {"entries": 29, "config": 17, "stat": 9, "list": 8}

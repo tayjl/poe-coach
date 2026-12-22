@@ -1,0 +1,97 @@
+# contrast_v4.py, FINAL (after lightness fixes). WCAG 2 ratio; need 4.5 text, 3.0 UI parts, 1.0 = decor/info only
+# lightness fixes: none (every pair passes at the brief's starting values)
+ok  14.68 (need 4.5) BONE text: BONE #E4DBCB on PIT #060708
+ok  14.06 (need 4.5) BONE text: BONE #E4DBCB on GROUND #0D0E10
+ok  13.17 (need 4.5) BONE text: BONE #E4DBCB on BLOCK #15161A
+ok  12.01 (need 4.5) BONE text: BONE #E4DBCB on BLOCK_HI #1D1F24
+ok  10.45 (need 4.5) BONE text: BONE #E4DBCB on BLOCK_TOP #282A30
+ok   9.23 (need 4.5) BONE_2 text: BONE_2 #B9AE9E on PIT #060708
+ok   8.84 (need 4.5) BONE_2 text: BONE_2 #B9AE9E on GROUND #0D0E10
+ok   8.27 (need 4.5) BONE_2 text: BONE_2 #B9AE9E on BLOCK #15161A
+ok   7.55 (need 4.5) BONE_2 text: BONE_2 #B9AE9E on BLOCK_HI #1D1F24
+ok   6.56 (need 4.5) BONE_2 text: BONE_2 #B9AE9E on BLOCK_TOP #282A30
+ok   6.18 (need 4.5) BONE_3 text: BONE_3 #978D80 on PIT #060708
+ok   5.92 (need 4.5) BONE_3 text: BONE_3 #978D80 on GROUND #0D0E10
+ok   5.54 (need 4.5) BONE_3 text: BONE_3 #978D80 on BLOCK #15161A
+ok   5.05 (need 4.5) BONE_3 text: BONE_3 #978D80 on BLOCK_HI #1D1F24
+ok  10.84 (need 4.5) name / primary button text on OXBLOOD: BONE #E4DBCB on OXBLOOD #4E1018
+ok   6.81 (need 4.5) plate sub line on OXBLOOD: BONE_2 #B9AE9E on OXBLOOD #4E1018
+ok   9.50 (need 4.5) GOOD verdict text: GOOD #6CC489 on PIT #060708
+ok   8.52 (need 4.5) GOOD verdict text: GOOD #6CC489 on BLOCK #15161A
+ok   7.77 (need 4.5) GOOD verdict text: GOOD #6CC489 on BLOCK_HI #1D1F24
+ok  11.53 (need 4.5) WARN verdict text: WARN #EBBE4E on PIT #060708
+ok  10.34 (need 4.5) WARN verdict text: WARN #EBBE4E on BLOCK #15161A
+ok   9.43 (need 4.5) WARN verdict text: WARN #EBBE4E on BLOCK_HI #1D1F24
+ok   7.98 (need 4.5) BAD verdict text: BAD #FF7B6E on PIT #060708
+ok   7.15 (need 4.5) BAD verdict text: BAD #FF7B6E on BLOCK #15161A
+ok   6.52 (need 4.5) BAD verdict text: BAD #FF7B6E on BLOCK_HI #1D1F24
+ok  13.55 (need 4.5) R_NORMAL tooltip name / mods text: R_NORMAL #D8D3CC on PIT #060708
+ok  12.15 (need 3.0) R_NORMAL lit symbol + frame on hover well (UI): R_NORMAL #D8D3CC on BLOCK #15161A
+ok  13.55 (need 3.0) R_NORMAL frame on PIT well (UI): R_NORMAL #D8D3CC on PIT #060708
+ok  12.98 (need 3.0) R_NORMAL frame vs GROUND tray (UI): R_NORMAL #D8D3CC on GROUND #0D0E10
+ok   8.02 (need 4.5) R_MAGIC tooltip name / mods text: R_MAGIC #8E9CFF on PIT #060708
+ok   7.19 (need 3.0) R_MAGIC lit symbol + frame on hover well (UI): R_MAGIC #8E9CFF on BLOCK #15161A
+ok   8.02 (need 3.0) R_MAGIC frame on PIT well (UI): R_MAGIC #8E9CFF on PIT #060708
+ok   7.68 (need 3.0) R_MAGIC frame vs GROUND tray (UI): R_MAGIC #8E9CFF on GROUND #0D0E10
+ok  15.27 (need 4.5) R_RARE tooltip name / mods text: R_RARE #F2E274 on PIT #060708
+ok  13.69 (need 3.0) R_RARE lit symbol + frame on hover well (UI): R_RARE #F2E274 on BLOCK #15161A
+ok  15.27 (need 3.0) R_RARE frame on PIT well (UI): R_RARE #F2E274 on PIT #060708
+ok  14.63 (need 3.0) R_RARE frame vs GROUND tray (UI): R_RARE #F2E274 on GROUND #0D0E10
+ok   7.47 (need 4.5) R_UNIQUE tooltip name / mods text: R_UNIQUE #D38E58 on PIT #060708
+ok   6.70 (need 3.0) R_UNIQUE lit symbol + frame on hover well (UI): R_UNIQUE #D38E58 on BLOCK #15161A
+ok   7.47 (need 3.0) R_UNIQUE frame on PIT well (UI): R_UNIQUE #D38E58 on PIT #060708
+ok   7.15 (need 3.0) R_UNIQUE frame vs GROUND tray (UI): R_UNIQUE #D38E58 on GROUND #0D0E10
+ok   5.88 (need 3.0) I_NORMAL resting symbol on PIT well (UI): I_NORMAL #8F8A82 on PIT #060708
+ok   4.03 (need 3.0) I_MAGIC resting symbol on PIT well (UI): I_MAGIC #5F69B8 on PIT #060708
+ok   6.85 (need 3.0) I_RARE resting symbol on PIT well (UI): I_RARE #A39847 on PIT #060708
+ok   4.36 (need 3.0) I_UNIQUE resting symbol on PIT well (UI): I_UNIQUE #A0683C on PIT #060708
+ok   4.53 (need 3.0) IRON meaningful edge (UI): IRON #7F766D on PIT #060708
+ok   4.34 (need 3.0) IRON meaningful edge (UI): IRON #7F766D on GROUND #0D0E10
+ok   4.06 (need 3.0) IRON meaningful edge (UI): IRON #7F766D on BLOCK #15161A
+ok   3.70 (need 3.0) IRON meaningful edge (UI): IRON #7F766D on BLOCK_HI #1D1F24
+ok   3.22 (need 3.0) IRON meaningful edge (UI): IRON #7F766D on BLOCK_TOP #282A30
+ok   6.41 (need 3.0) EMBER selected-tab seam on GROUND (UI): EMBER #E8742C on GROUND #0D0E10
+ok   5.47 (need 3.0) EMBER hover edge on BLOCK_HI button (UI): EMBER #E8742C on BLOCK_HI #1D1F24
+ok   6.00 (need 3.0) EMBER hover edge vs BLOCK around it (UI): EMBER #E8742C on BLOCK #15161A
+ok   6.69 (need 3.0) EMBER capture frame on PIT (UI): EMBER #E8742C on PIT #060708
+ok   3.50 (need 3.0) CRIMSON edge of primary button vs BLOCK (UI): CRIMSON #C9353F on BLOCK #15161A
+ok  11.81 (need 3.0) MOLTEN focus ring (UI): MOLTEN #FFB866 on PIT #060708
+ok  11.31 (need 3.0) MOLTEN focus ring (UI): MOLTEN #FFB866 on GROUND #0D0E10
+ok  10.59 (need 3.0) MOLTEN focus ring (UI): MOLTEN #FFB866 on BLOCK #15161A
+ok   9.66 (need 3.0) MOLTEN focus ring (UI): MOLTEN #FFB866 on BLOCK_HI #1D1F24
+ok   8.72 (need 3.0) MOLTEN focus ring (UI): MOLTEN #FFB866 on OXBLOOD #4E1018
+ok   8.16 (need 3.0) FIRE bar in PIT track (UI): FIRE #F08A5D on PIT #060708
+ok   7.32 (need 3.0) FIRE 6 px pip on BLOCK (UI): FIRE #F08A5D on BLOCK #15161A
+ok  10.33 (need 3.0) COLD bar in PIT track (UI): COLD #7CC2EA on PIT #060708
+ok   9.26 (need 3.0) COLD 6 px pip on BLOCK (UI): COLD #7CC2EA on BLOCK #15161A
+ok  14.00 (need 3.0) LIGHTNING bar in PIT track (UI): LIGHTNING #ECD866 on PIT #060708
+ok  12.55 (need 3.0) LIGHTNING 6 px pip on BLOCK (UI): LIGHTNING #ECD866 on BLOCK #15161A
+ok   8.27 (need 3.0) CHAOS bar in PIT track (UI): CHAOS #C990E6 on PIT #060708
+ok   7.42 (need 3.0) CHAOS 6 px pip on BLOCK (UI): CHAOS #C990E6 on BLOCK #15161A
+ok   6.27 (need 3.0) LIFE bar in PIT track (UI): LIFE #E06C6C on PIT #060708
+ok   5.62 (need 3.0) LIFE 6 px pip on BLOCK (UI): LIFE #E06C6C on BLOCK #15161A
+ok   9.87 (need 3.0) ES bar in PIT track (UI): ES #8FB8F0 on PIT #060708
+ok   8.85 (need 3.0) ES 6 px pip on BLOCK (UI): ES #8FB8F0 on BLOCK #15161A
+ok  13.17 (need 3.0) BONE nail head (pinned) on BLOCK hover well (UI): BONE #E4DBCB on BLOCK #15161A
+ok   6.18 (need 3.0) BONE_3 unknown question mark on PIT (UI): BONE_3 #978D80 on PIT #060708
+ok   9.23 (need 3.0) BONE_2 cap tick in PIT track (UI): BONE_2 #B9AE9E on PIT #060708
+ok   5.65 (need 3.0) star EMBER lit facet on dark taskbar: EMBER #E8742C on dark taskbar #1C1C1C
+ok  17.38 (need 3.0) star PIT rim on light taskbar: PIT #060708 on light taskbar #EEEEEE
+ok   6.69 (need 3.0) star EMBER lit facet vs PIT rim: EMBER #E8742C on PIT #060708
+ok   3.83 (need 3.0) star paused IRON facet on dark taskbar: IRON #7F766D on dark taskbar #1C1C1C
+ok   2.21 (need 1.0) star PIT rim on accent taskbar (info): PIT #060708 on accent taskbar #2D4A6B
+ok   4.94 (need 1.0) star EMBER lit vs OXBLOOD shade facet (info): EMBER #E8742C on OXBLOOD #4E1018
+ok   2.88 (need 1.0) star CRIMSON lit vs OXBLOOD shade facet (info): CRIMSON #C9353F on OXBLOOD #4E1018
+ok   2.62 (need 1.0) star paused IRON vs IRON_DIM facet (info): IRON #7F766D on IRON_DIM #3A3836
+ok   1.37 (need 1.0) decor EDGE_LIGHT block edge on BLOCK: EDGE_LIGHT #2E3036 on BLOCK #15161A
+ok   1.55 (need 1.0) decor IRON_DIM ledger rule on BLOCK: IRON_DIM #3A3836 on BLOCK #15161A
+ok   1.73 (need 1.0) decor IRON_DIM empty-slot frame + ghost on PIT: IRON_DIM #3A3836 on PIT #060708
+ok   1.56 (need 1.0) decor COOLED seam at rest on GROUND: COOLED #5A2414 on GROUND #0D0E10
+ok   4.10 (need 1.0) seam: EMBER selected vs COOLED rest (info; also weight + text colour): EMBER #E8742C on COOLED #5A2414
+ok   2.78 (need 1.0) seam: IRON hover vs COOLED rest (info): IRON #7F766D on COOLED #5A2414
+ok   1.12 (need 1.0) joint: PIT vs BLOCK (info): PIT #060708 on BLOCK #15161A
+ok   1.21 (need 1.0) plate: OXBLOOD vs BLOCK (info): OXBLOOD #4E1018 on BLOCK #15161A
+ok   2.88 (need 1.0) CRIMSON edge vs OXBLOOD fill (info): CRIMSON #C9353F on OXBLOOD #4E1018
+ok   1.77 (need 1.0) focus vs hover: MOLTEN vs EMBER (info; ring 2 px outside, hover is the edge): MOLTEN #FFB866 on EMBER #E8742C
+ok   2.23 (need 1.0) resting vs lit: I_RARE vs R_RARE (info: the flash): I_RARE #A39847 on R_RARE #F2E274
+94 pairs, fails: 0
