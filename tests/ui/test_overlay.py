@@ -233,7 +233,7 @@ def test_nothing_left(qtbot):
     [
         ("loading", "Checking your numbers", None, None, "Earlier:"),
         ("failed", "Can't tell", "Try again", "retry_requested", "Earlier:"),
-        ("no_build", "Can't tell", "Add my build", "add_build_requested", "Last item"),
+        ("no_build", "Can't tell", "Finish setup", "finish_setup_requested", "Last item"),
     ],
 )
 def test_numbers_states(qtbot, numbers, headline, button, signal, lead):
@@ -553,12 +553,12 @@ def test_no_build_says_cant_tell(qtbot):
 def test_an_answer_without_a_pob_build_is_shown(qtbot):
     w = show(qtbot, sample(last=last(), numbers="no_build", own_numbers=True))
     assert w.foot.last.text() == "Last item Dire Grip Better · Likely"
-    assert "Add your build to compare your gear." not in texts(w)
+    assert "Finish setup" not in texts(w)
     w = show(qtbot, sample(last=last(), numbers="no_build"))
     assert w.foot.last.text().startswith("Earlier:")
-    assert "Add your build" in texts(w)
+    assert "Finish setup to compare your gear." in texts(w)
     w = show(qtbot, sample(last=last(), numbers="no_build", own_numbers=False))
-    assert "did not start" in texts(w) and "Add your build" not in texts(w)
+    assert "did not start" in texts(w) and "Finish setup" not in texts(w)
 
 
 def test_item_advice_row_opens_the_comparison(qtbot):

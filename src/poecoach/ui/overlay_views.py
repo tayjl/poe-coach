@@ -11,7 +11,7 @@ from collections.abc import Hashable
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING
 
-from PySide6.QtCore import QPointF, QRect, QRectF, Qt, Signal
+from PySide6.QtCore import QPoint, QPointF, QRect, QRectF, Qt, Signal
 from PySide6.QtGui import (
     QColor,
     QFont,
@@ -37,10 +37,11 @@ from poecoach.ui.answerview import (
     row_b,
     warnings_of,
 )
-from poecoach.ui.art import symbol_image
+from poecoach.ui.art import symbol_for, symbol_image
 from poecoach.ui.card import item_view
-from poecoach.ui.character import Stone, _ago
-from poecoach.ui.ornament import dashed_path, paint_gouge
+from poecoach.ui.character import Stone, Walk, _ago
+from poecoach.ui.ornament import dashed_path, frame_path, paint_gouge
+from poecoach.ui.paperdoll import FOOTPRINT, PAPERDOLL, slot_rect
 from poecoach.ui.skilllist import MAX_PIPS, PIP_FULL, PIP_OPEN, not_due
 from poecoach.ui.theme import (
     BAD,
@@ -291,6 +292,7 @@ class State:
     mark: str = "unknown"
     mark_colour: str = BONE_2
     extra: str = ""  # a second, smaller line
+    extra_colour: str = BONE_2
     button: str = ""
     action: tuple | None = None
     primary: bool = False
@@ -309,6 +311,14 @@ class Figures:
 @dataclass(frozen=True)
 class Key:
     entries: tuple[tuple[str, str], ...]  # (pip kind, word)
+
+
+@dataclass(frozen=True)
+class WalkDoll:
+    """The gear as the inventory lays it out, while it is being copied."""
+
+    slots: tuple[tuple[str, bool], ...]  # (slot, known)
+    next: str | None
 
 
 @dataclass(frozen=True)
@@ -689,7 +699,7 @@ class StateItem(Item):
         draw_wrapped(p, QRectF(14, line[0], inner, line[1]), s.line, face(Role.BODY, k), BONE_2)
         if s.extra:
             rect = QRectF(14, extra[0], inner, extra[1])
-            draw_wrapped(p, rect, s.extra, face(Role.SMALL, k), BONE_2)
+            draw_wrapped(p, rect, s.extra, face(Role.SMALL, k), s.extra_colour)
 
 
 class NoteItem(Item):
@@ -761,7 +771,61 @@ class KeyItem(Item):
             draw_text(p, rect, word, small, BONE_2)
 
 
+class WalkDollItem(Item):
+    """Known slots lit, the next one in ember, the others dashed. No words: the line under it
+    names the slot."""
+
+    def apply(self) -> None:
+        known = [slot for slot, on in self.spec.slots if on]
+        self.setText(f"{len(known)} of {len(self.spec.slots)} copied")
+
+    def _scale(self, width: int) -> float:
+        return (width - 32) / FOOTPRINT[0]
+
+    def height_for(self, width: int) -> int:
+        foot = max(slot_rect(slot, self._scale(width)).bottom() for slot in _WALK_SLOTS)
+        return foot + 25
+
+    def mousePressEvent(self, event: QMouseEvent) -> None:  # noqa: N802
+        event.ignore()
+
+    def paintEvent(self, event: QPaintEvent) -> None:  # noqa: N802
+        p, dpr = QPainter(self), self.devicePixelRatioF()
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        for slot, known in self.spec.slots:
+            r = slot_rect(slot, self._scale(self.width())).translated(16, 12)
+            waits = slot == self.spec.next
+            p.fillRect(r, QColor(BLOCK_HI if known else PIT))
+            ink = BONE if known else EMBER if waits else IRON_DIM
+            symbol = symbol_for(slot, None)
+            image = symbol_image(symbol, max(r.width() - 6, 1), max(r.height() - 6, 1), ink, dpr)
+            p.drawImage(r.topLeft() + QPoint(3, 3), image)
+            if known:
+                p.fillPath(frame_path(QRectF(r), "Normal", 1), QColor(BONE_2))
+            else:
+                path = dashed_path(QRectF(0, 0, r.width(), r.height()), 2 if waits else 1)
+                p.fillPath(path.translated(r.topLeft()), QColor(EMBER if waits else IRON))
+
+
+_WALK_SLOTS = tuple(s for s in PAPERDOLL if not s.startswith(("Flask", "Charm")))
+
+
+def walk_view(walk: Walk) -> View:
+    """The overlay while gear is copied: what is known, and what to point at now."""
+    if walk.next is None:
+        state = State("All copied", "Next: your gems, in poe-coach.", "ok", GOOD)
+    else:
+        said = walk.note or "Any order is fine."
+        colour = (BAD if walk.error else GOOD) if walk.note else BONE_2
+        if walk.error:
+            said = f"✕ {said}"
+        how = "Point at it, press Ctrl+C"
+        state = State(walk.words, how, "next", EMBER, extra=said, extra_colour=colour)
+    return View((Section((WalkDoll(walk.slots, walk.next),)), Section((state,))))
+
+
 _WIDGETS: dict[type, type[Item]] = {
+    WalkDoll: WalkDollItem,
     Head: HeadItem,
     Row: RowItem,
     MoreLine: MoreItem,
@@ -1603,7 +1667,7 @@ def tree_view(panel: GuidePanel) -> View:
     elif page.next_reason == "level" and page.next_level:
         rows.append(Note(f"Next point at Lv {page.next_level}"))
     elif page.next_reason == "log_incomplete":
-        rows.append(State("Tree unknown", "Add your build to see your points."))
+        rows.append(State("Tree unknown", "Paste a PoB code to see your points."))
     elif page.next_reason in _NO_NEXT:
         rows.append(Note(_NO_NEXT[page.next_reason]))
     if (page.used is None or page.left is None) and page.next_reason != "log_incomplete":

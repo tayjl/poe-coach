@@ -275,6 +275,22 @@ QPushButton:focus, QToolButton:focus, QRadioButton:focus, QCheckBox:focus {{
 QToolButton[seg="true"]:checked, QPushButton[seg="true"]:checked {{ background: {BLOCK_TOP};
     border: 1px solid {IRON}; border-bottom: 2px solid {CRIMSON}; color: {BONE}; }}
 QToolButton[seg="true"] {{ min-height: 0; padding: 0 10px; }}
+/* setup: a support that switches on and off, a quiet button, and - / + */
+QPushButton[chip="true"] {{ background: transparent; border: 1px solid {IRON_DIM}; color: {BONE_3};
+    min-height: 20px; max-height: 20px; padding: 0 7px; }}
+QPushButton[chip="true"]:checked {{ background: {BLOCK_TOP}; border-color: {IRON};
+    color: {BONE}; }}
+QPushButton[chip="true"]:disabled {{ background: transparent; border-color: {IRON_DIM};
+    color: {BONE_3}; }}
+QPushButton[chip="true"]:hover {{ border-color: {EMBER}; }}
+QPushButton[chip="true"]:focus {{ border: 2px solid {MOLTEN}; min-height: 18px;
+    max-height: 18px; padding: 0 6px; }}
+QPushButton[link="true"] {{ background: transparent; border: 1px solid transparent;
+    color: {BONE_2}; text-decoration: underline; padding: 0 6px; }}
+QPushButton[link="true"]:hover {{ color: {BONE}; border-color: {EMBER}; }}
+QPushButton[link="true"]:focus {{ border: 2px solid {MOLTEN}; padding: 0 5px; }}
+QToolButton[step="true"] {{ min-width: 24px; max-width: 24px; min-height: 24px;
+    max-height: 24px; padding: 0; }}
 /* after :hover and :checked, so a dead button neither lights up nor looks live */
 QPushButton:disabled, QToolButton:disabled, QToolButton[seg="true"]:checked:disabled {{
     color: {BONE_3}; border-color: {IRON_DIM}; }}

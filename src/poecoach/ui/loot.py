@@ -409,7 +409,7 @@ class LootPage(QWidget):
         state = self._services.pair_state()
         self._paired = state.status not in ("none_active", "none_saved")
         if state.status == "none_saved":
-            self.plate.set_prompt("No pair yet", "Add one in Settings")
+            self.plate.set_prompt("No character yet", "Choose one on the Character tab")
         elif not self._paired:
             self.plate.set_prompt("Choose a pair", "On the Character tab")
         cards = self.data.cards if self._paired else ()

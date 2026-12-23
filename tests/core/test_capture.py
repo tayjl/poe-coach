@@ -299,7 +299,7 @@ def test_a_captured_item_is_worn_even_with_no_pob_build(svc):
 def test_no_build_and_nothing_captured_is_none_with_a_code(svc):
     assert svc.current_build_xml() is None
     assert svc._build_for_engine()[1:] == (
-        "no gear synced yet. Import your character in Path of Building 2, "
+        "no gear known yet. Finish setup on the Character tab, "
         "or paste a PoB code (Settings → Pairs).",
         "no_build",
     )

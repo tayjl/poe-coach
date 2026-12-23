@@ -20,6 +20,25 @@ def _program_files_dirs() -> list[Path]:
     return [Path(v) for n in names if (v := os.environ.get(n))]
 
 
+def _steam_dirs() -> list[Path]:
+    """Where Steam says it is, for one that isn't under Program Files."""
+    if sys.platform != "win32":
+        return []
+    import winreg
+
+    out = []
+    for hive, key, name in (
+        (winreg.HKEY_CURRENT_USER, r"Software\Valve\Steam", "SteamPath"),
+        (winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\WOW6432Node\Valve\Steam", "InstallPath"),
+    ):
+        try:
+            with winreg.OpenKey(hive, key) as k:
+                out.append(Path(winreg.QueryValueEx(k, name)[0]))
+        except (OSError, TypeError):
+            continue
+    return out
+
+
 def _library_paths(vdf: Path) -> list[Path]:
     try:
         text = vdf.read_text(encoding="utf-8", errors="replace")
@@ -32,13 +51,17 @@ def _library_paths(vdf: Path) -> list[Path]:
 def find_client_log(
     steam_roots: Iterable[Path] | None = None,
     standalone_dirs: Iterable[Path] | None = None,
+    game: Path | None = None,
 ) -> Path | None:
-    """Client.txt via Steam libraries with appmanifest_2694490.acf, then the standalone install."""
+    """Client.txt beside the running `game`, via Steam libraries with appmanifest_2694490.acf,
+    then the standalone install."""
     try:
+        if game is not None and (log := game.parent / "logs" / "Client.txt").is_file():
+            return log
         roots = (
             list(steam_roots)
             if steam_roots is not None
-            else [p / "Steam" for p in _program_files_dirs()]
+            else [*(p / "Steam" for p in _program_files_dirs()), *_steam_dirs()]
         )
         libraries: list[Path] = []
         for root in roots:

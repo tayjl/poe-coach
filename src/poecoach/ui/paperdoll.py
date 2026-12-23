@@ -125,6 +125,7 @@ class SlotCell(FocusVisible, QAbstractButton):
         self.ghost = False
         self.ghost_of: SlotView | None = None
         self.awaiting = False
+        self.quiet = False  # nobody needs to know what is worn here
         self._hover = False
         self._glance = False
         self._klass: str | None = None
@@ -243,7 +244,8 @@ class SlotCell(FocusVisible, QAbstractButton):
         amulet = sym == "amulet"  # its cord is meant to run off the edge, its stone is not
         inset = 0 if amulet else INSET
         box, at = (w - 2 * inset, h - 2 * inset), QPoint(inset, -4 if amulet else inset)
-        if not self.isEnabled():  # no pair chosen: the gear's shape, quietly
+        rests = self.quiet and self.unknown and not lit and self.pip is None
+        if not self.isEnabled() or rests:  # no pair chosen, or not asked for: the shape, quietly
             p.fillRect(self.rect(), QColor(PIT))
             p.drawImage(at, symbol_image(sym, *box, IRON_DIM, dpr))
             p.fillPath(frame_path(r, "Normal", 1), QColor(IRON_DIM))
@@ -352,6 +354,13 @@ class PaperDoll(QWidget):
         self._awaiting = frozenset(slots)
         for cell in self.cells.values():
             cell.set_awaiting(cell.slot in self._awaiting)
+
+    def set_quiet(self, positions: Collection[str]) -> None:
+        """Positions that show only their shape while nothing is known of them."""
+        for pos, cell in self.cells.items():
+            if cell.quiet != (pos in positions):
+                cell.quiet = pos in positions
+                cell.update()
 
     def pinned(self) -> SlotCell | None:
         return next((c for c in self.cells.values() if c.isChecked()), None)

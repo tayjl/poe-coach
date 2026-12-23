@@ -52,6 +52,7 @@ from poecoach.ui.overlay_views import (
     slot_name,
     text_width,
     tree_view,
+    walk_view,
 )
 from poecoach.ui.theme import (
     BAD,
@@ -73,6 +74,7 @@ from poecoach.ui.widgets import SET_BY_YOU, by_hand_text
 if TYPE_CHECKING:  # model types only: at run time the UI reads core through services
     from poecoach.core.guidepanel import GuidePanel, PanelAdvice, PanelStep
     from poecoach.ui.answerview import AnswerView
+    from poecoach.ui.character import Walk
 
 VIEWS = ("next", "gear", "skills", "tree")
 AWAY_MS = 1000  # a pop-up closes this long after the pointer leaves the panel
@@ -388,8 +390,16 @@ def _step_texts(s: PanelStep, verbs: bool, mods: str) -> tuple[str, str]:
     return f"{verb} {s.name}", f"support for {s.where}"
 
 
+def step_words(panel: GuidePanel) -> str:
+    """The guide's next step in one line; empty without one."""
+    if panel.status != "ok" or not panel.steps:
+        return ""
+    title, sub = _step_texts(panel.steps[0], True, "")
+    return f"{title}, {sub}" if panel.steps[0].kind in ("add_support", "swap_support") else title
+
+
 def _next_guide(panel: GuidePanel) -> list:
-    verbs = panel.numbers != "no_build"
+    verbs = panel.compared
     of = "finished" if panel.finished else "do now" if verbs else "for this stage"
     rows: list = [Head("guide", "Guide", of)]
     if panel.finished:
@@ -456,14 +466,14 @@ def _next_advice(panel: GuidePanel) -> list:
         line = "Path of Building did not start. Guide steps still work."
         return [head, State("Can't tell", line, button="Try again", action=("retry",))]
     if panel.numbers == "no_build" and not panel.answers:
-        line = "Add your build to compare your gear."
+        line = "Finish setup to compare your gear."
         return [
             head,
             State(
                 "Can't tell",
                 line,
-                button="Add my build",
-                action=("add_build",),
+                button="Finish setup",
+                action=("finish_setup",),
                 primary=True,
             ),
         ]
@@ -589,7 +599,7 @@ class OverlayPanel(QWidget):
     add_guide_requested = Signal()
     choose_guide_requested = Signal()
     choose_character_requested = Signal()
-    add_build_requested = Signal()
+    finish_setup_requested = Signal()
     retry_requested = Signal()
     find_log_requested = Signal()
     switch_requested = Signal(int)  # the pair to follow instead
@@ -598,6 +608,7 @@ class OverlayPanel(QWidget):
         super().__init__(parent)
         self.view = "next"
         self._panel: GuidePanel | None = None
+        self._walk: Walk | None = None  # gear being copied: shown in place of the guide
         self._look: int | None = None  # ordinal of the stage being looked at
         self._running = True
         self._hotkey = "Ctrl+G"
@@ -632,7 +643,6 @@ class OverlayPanel(QWidget):
         """Size the panel for a screen, in Qt logical pixels."""
         self._screen = (width, height)
         m = metrics_for(width, height, self._text)
-        inner = m.width - 2 * _EDGE
         parts = (self.head, self.stage_bar, self.tab_bar, self.foot)
         for part in parts:
             part.m = m
@@ -643,20 +653,26 @@ class OverlayPanel(QWidget):
         for button in (self.head.help, self.head.flip, self.head.close_):
             button.k = m.k
         self.setFixedSize(m.width, m.height)
-        y = _EDGE
-        high = m.height - 2 * _EDGE - m.head - m.stage - m.tabs - m.foot
-        for part, h in (
-            (self.head, m.head),
-            (self.stage_bar, m.stage),
-            (self.tab_bar, m.tabs),
-            (self.body, high),
-            (self.foot, m.foot),
-        ):
-            part.setGeometry(_EDGE, y, inner, h)
-            y += h
+        self._place_parts()
         self.body.set_metrics(m)
         self._drawn = ()
         self._render()
+
+    def _place_parts(self) -> None:
+        """The stage and the tabs belong to the guide: without them the body has their room."""
+        m, guide = self.head.m, self._walk is None
+        y, inner = _EDGE, m.width - 2 * _EDGE
+        stage, tabs = (m.stage, m.tabs) if guide else (0, 0)
+        for part, h in (
+            (self.head, m.head),
+            (self.stage_bar, stage),
+            (self.tab_bar, tabs),
+            (self.body, m.height - 2 * _EDGE - m.head - stage - tabs - m.foot),
+            (self.foot, m.foot),
+        ):
+            part.setVisible(h > 0)
+            part.setGeometry(_EDGE, y, inner, h)
+            y += h
 
     def set_text(self, size: str) -> None:
         """The player's text size: "auto" | "normal" | "large"."""
@@ -678,6 +694,15 @@ class OverlayPanel(QWidget):
         stage = panel.stage
         if stage is not None and self._look == stage.ordinal:
             self._look = None
+        if self.isVisible():
+            self._render()
+
+    def set_walk(self, walk: Walk | None) -> None:
+        """The gear being copied during setup, or None: the guide."""
+        moved, self._walk = (walk is None) != (self._walk is None), walk
+        if moved:
+            self.body.close_pop()
+            self._place_parts()
         if self.isVisible():
             self._render()
 
@@ -745,13 +770,20 @@ class OverlayPanel(QWidget):
         return next((i for i, s in enumerate(panel.stages) if s.ordinal == ordinal), None)
 
     def _render(self) -> None:
-        panel = self._panel
-        if panel is None:
+        panel, walk = self._panel, self._walk
+        if panel is None and walk is None:
             return
-        drawn = (panel, self.view, self._look, self._running, self._hotkey)
+        drawn = (panel, walk, self.view, self._look, self._running, self._hotkey)
         if drawn == self._drawn:
             return
         self._drawn = drawn
+        if walk is not None:
+            got = sum(known for _, known in walk.slots)
+            self.head.set_state(f"Your gear: {got} of {len(walk.slots)}", None)
+            self.body.set_view(walk_view(walk))
+            self.foot.last.set_state("", "")
+            self.foot.set_state(self._hotkey)
+            return
         compact = self.body.m.mode == "compact"
         at = self._stage_index()
         looking = self._look is not None and at is not None
@@ -794,7 +826,7 @@ class OverlayPanel(QWidget):
         self.stage_bar.level.set_state(level, note, looking)
 
         counts = panel.counts
-        numbered = not (looking or blocked or panel.numbers == "no_build")
+        numbered = not looking and not blocked and panel.compared
         for name, tab in self.tab_bar.tabs.items():
             count = getattr(counts, name, None) if numbered else None
             tab.set_state(count, name == self.view and not blocked, not blocked)
@@ -851,7 +883,7 @@ class OverlayPanel(QWidget):
                 "add_guide": self.add_guide_requested,
                 "choose_guide": self.choose_guide_requested,
                 "choose_character": self.choose_character_requested,
-                "add_build": self.add_build_requested,
+                "finish_setup": self.finish_setup_requested,
                 "retry": self.retry_requested,
                 "find_log": self.find_log_requested,
             }[kind].emit()

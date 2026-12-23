@@ -315,7 +315,7 @@ def test_empty_state(qtbot):
 
 
 @pytest.mark.parametrize(
-    ("status", "title"), [("none_active", "Choose a pair"), ("none_saved", "No pair yet")]
+    ("status", "title"), [("none_active", "Choose a pair"), ("none_saved", "No character yet")]
 )
 def test_no_pair_shows_only_the_plate(qtbot, status, title):
     services = LootServices(card())

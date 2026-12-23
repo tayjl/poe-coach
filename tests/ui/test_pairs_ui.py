@@ -15,7 +15,7 @@ from test_character import live
 
 from poecoach.core.models import SnapshotRef
 from poecoach.core.pairs import DetectedCharacter, PairState, SourceInfo
-from poecoach.core.services import PairError, PobCodeError
+from poecoach.core.services import PairError, PobCodeError, Setup
 from poecoach.ui.main_window import MainWindow
 from poecoach.ui.pairs_page import (
     NO_BUILD,
@@ -167,23 +167,28 @@ def test_add_from_menu_prefills_the_character(qtbot, window, services):
 
 @pytest.mark.parametrize(
     ("status", "title", "sub"),
-    [("none_saved", "No pair yet", "Add one in Settings"), ("none_active", "Choose a pair", None)],
+    [
+        ("none_saved", "No character yet", "Choose one below"),
+        ("none_active", "Choose a pair", None),
+    ],
 )
 def test_no_pair_chosen(qtbot, services, status, title, sub):
     services.pairs = [] if status == "none_saved" else [make_pair(active=False)]
     services.state = PairState(status, None, None, ())
+    services.asks = Setup("who")
     w = MainWindow(services)
     qtbot.addWidget(w)
     w.show()
     w.refresh(live())
     view = w.character
     assert view.name.text() == title
+    assert view.ask.isVisible() is (status == "none_saved")
     qtbot.waitUntil(lambda: view.sub.text() == (sub or "1 saved"))
     assert view.stats.hero.dps.value == "–" and not view.doll.isEnabled()
     assert not view.rail.isVisibleTo(view)
     view.plate.click()
     if status == "none_saved":
-        assert w.tabs.currentWidget() is w.settings
+        assert w.tabs.currentWidget() is w.character and view.ask.name.hasFocus()
     else:
         qtbot.waitUntil(view.pair_menu.isVisible)
         view.pair_menu.close()

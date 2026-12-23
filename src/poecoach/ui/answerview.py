@@ -96,7 +96,7 @@ OTHER_BUILD = "This was for another build"
 # dashes). Other codes get the last pair.
 REFUSALS = {
     "unidentified": ("Identify it first", "No numbers for an unidentified item"),
-    "no_build": ("Add your build", "poe-coach has no build to compare with"),
+    "no_build": ("Finish setup first", "poe-coach doesn't know your gear yet"),
     "bad_build": ("PoB can't load your build", "Path of Building can't load your build"),
     "tree_version": ("Tree not in PoB", "Path of Building lacks your tree version"),
     "legacy_tree": ("Add the 0.5 tree in Settings", "Your build is on the old 0.5 tree"),

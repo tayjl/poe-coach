@@ -47,7 +47,7 @@ READY = True  # the window gives the page a tab only when this is True
 MAX_CHANGES = 5
 COUNT_H, COUNT_H_COMPACT = 89, 72  # the hero pair's stone
 FOOT_H = 60
-NO_GEMS_TIP = "Gems come from your PoB build. Import it again after you change gems."
+NO_GEMS_TIP = "Confirm your gems in setup, or paste a PoB code there."
 NOT_SAVED = "Not saved, try again"
 PICK_MAIN = "! Pick main skill"
 _ROW_ORDER = {"later": 2, "extra": 3}  # after the rest
@@ -206,7 +206,7 @@ class SkillsPage(QWidget):
         box.addStretch(1)
         self.msg_title = v4_label("", Role.FIGURE)
         self.msg_body = v4_label("", Role.BODY, "text2")
-        self.add_button = QPushButton("Add a pair")
+        self.add_button = QPushButton("Choose")
         self.add_button.setObjectName("msgbutton")  # theme.py keeps these 28 px
         set_props(self.add_button, compact=True)
         self.add_button.setFixedHeight(28)
@@ -317,7 +317,7 @@ class SkillsPage(QWidget):
         self._level = None
         if pair is None:
             if status == "none_saved":
-                self.plate.set_prompt("No pair yet", "Add one in Settings")
+                self.plate.set_prompt("No character yet", "Choose one on the Character tab")
             else:
                 self.plate.set_prompt("Choose a pair", "On the Character tab")
             return
@@ -371,7 +371,7 @@ class SkillsPage(QWidget):
         if missing == "no_guide":
             note = "No guide chosen"
         elif missing == "no_build":
-            note, tip = "No gems read yet\nImport your PoB build", NO_GEMS_TIP
+            note, tip = "No gems read yet\nSee the Character tab", NO_GEMS_TIP
         elif missing is None and not now:
             if any(_unsure(r, self._level) for r in skills.rows):
                 note, tip = DASH, "Some gems cannot be compared"
@@ -405,10 +405,14 @@ class SkillsPage(QWidget):
     def _render_main(self, skills: SkillsData | None, status: str) -> None:
         title, body = "", ""
         if status in ("none_active", "none_saved"):
-            title = "No pair yet" if status == "none_saved" else "Choose a pair"
-            body = "Add one in Settings" if status == "none_saved" else "On the Character tab"
+            title = "No character yet" if status == "none_saved" else "Choose a pair"
+            body = (
+                "Choose one on the Character tab"
+                if status == "none_saved"
+                else "On the Character tab"
+            )
         elif skills is not None and skills.missing == "neither":
-            title, body = "No skills yet", "Import your PoB build"
+            title, body = "No skills yet", "See the Character tab"
         self.msg_title.setText(title)
         self.msg_body.setText(body)
         self.add_button.setVisible(status == "none_saved")

@@ -70,7 +70,7 @@ def strip_text(panel: GuidePanel | None) -> StripText | None:
     if panel.status != "ok" or panel.stage is None:
         return None
     if panel.steps:
-        verbs = panel.numbers != "no_build"
+        verbs = panel.compared
         return StripText("guide", tuple(_step_line(s, verbs) for s in panel.steps[:2]), True)
     if panel.finished:
         return StripText("ok", ("Guide complete",))

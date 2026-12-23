@@ -251,7 +251,7 @@ def test_only_guide_files_can_be_dropped(window):
 def test_without_a_character_a_dropped_guide_is_only_added(qtbot, services, window):
     services.pairs, services.state = [], PairState("none_saved", None, None, ())
     window.choose_guide()
-    assert window._picker is None and window.tabs.currentWidget() is window.settings
+    assert window._picker is None and window.tabs.currentWidget() is window.character
     services.described = waiting()
     services.guides = (known(),)
     window.choose_guide(files=[ZIP])

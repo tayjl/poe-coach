@@ -590,7 +590,7 @@ class ProgressPage(QWidget):
         for row in self.slot_rows:
             row.hide()
         if status == "none_saved":
-            self.plate.set_prompt("No pair yet", "Add one in Settings")
+            self.plate.set_prompt("No character yet", "Choose one on the Character tab")
             return
         self.plate.set_prompt("Choose a pair", "")
         # listing stats the save files: off the GUI thread

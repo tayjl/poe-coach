@@ -22,10 +22,12 @@ overlay over the game. The numbers come from Path of Building Community (PoE2), 
 
 ## First steps
 
-1. Start the app and open Settings. Under Engine, press Download (about 5 MB, once).
-2. Add a pair: your character, your build (a Path of Building save or code) and your guide (a
-   `.build` file from the game's BuildPlanner folder, or a Path of Building code).
-3. Set the game to Windowed Fullscreen and play. Copy an item with Ctrl+C.
+1. Set the game to Windowed Fullscreen and start the app. It asks who you are playing and which
+   guide you follow (a guide's zip or `.build` file, or a Path of Building code). Meanwhile it
+   downloads its calculator, once, about 5 MB.
+2. Copy the gear you wear with Ctrl+C in the game; the overlay shows what is left. Then tick your
+   gems. Or paste a Path of Building code, which has all of it.
+3. Play. Copy an item with Ctrl+C to check it.
 
 ## Safety
 
@@ -38,7 +40,7 @@ packets, inject code, or send keys or mouse input. Its only inputs are:
 - PoB codes and XML
 - public price APIs, called with an honest User-Agent and their rate limits followed
 
-It goes online only to download the engine when you ask for it, to fetch public price lists (you can
+It goes online only to download the engine during setup or from Settings, to fetch public price lists (you can
 turn that off in Settings), and to send a question to the AI you set up, if you did. Your items and
 characters are not sent with the price requests. Everything else stays on your PC.
 

@@ -65,7 +65,15 @@ from poecoach.core.models import (
 )
 from poecoach.core.models import EngineStatus as EngineLiveStatus
 from poecoach.core.next_steps import NextStep, next_steps
-from poecoach.core.ownbuild import OwnBuild, OwnGems, gems_now, own_build, without_guess
+from poecoach.core.ownbuild import (
+    OwnBuild,
+    OwnGems,
+    gem_level,
+    gems_now,
+    levelled,
+    own_build,
+    without_guess,
+)
 from poecoach.core.pairs import (
     DetectedCharacter,
     Pair,
@@ -76,6 +84,7 @@ from poecoach.core.pairs import (
     SourceInfo,
 )
 from poecoach.core.playing import Playing
+from poecoach.core.setup import BODY_SLOTS, STEPS, Setup, likeliest, next_step
 from poecoach.core.skillspage import SkillsPage, skills_page
 from poecoach.core.treepage import (
     TreeEditResult,
@@ -94,6 +103,7 @@ from poecoach.guide import download
 from poecoach.guide import quests as quests_mod
 from poecoach.guide.download import AddedGuide, GuideDownload
 from poecoach.guide.lines import check_priorities, gem_name, is_skill_gem, priorities
+from poecoach.guide.lines import gems as gem_table
 from poecoach.guide.lookup import guide_place, guide_status
 from poecoach.guide.pobguide import choose_guide, pob_guide_family
 from poecoach.guide.stages import (
@@ -109,12 +119,13 @@ from poecoach.ingest.buildfile import Slot, scan_folder
 from poecoach.ingest.clientlog import Tailer
 from poecoach.ingest.configini import read_active_builds, read_display_mode
 from poecoach.ingest.gearsource import GearXml, PobCodeSource, list_saves
-from poecoach.ingest.itemtext import ParsedItem, parse_item, priority_stat_keys
+from poecoach.ingest.itemtext import ParsedItem, is_foreign, parse_item, priority_stat_keys
 from poecoach.ingest.pobcode import PobCodeError
 from poecoach.ingest.pobitem import normalise_pob_item
 from poecoach.ingest.pobsaves import file_date, read_save, save_mtime
 from poecoach.ingest.pobxml import (
     PobGem,
+    PobSkill,
     SpecData,
     active_spec,
     parse_root,
@@ -177,6 +188,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "ui.main_geometry": None,
     "ui.native_title_bar": True,  # until S7b (frameless) lands; it flips this default to False
     "calibration.nudged_session": None,  # the session that was last asked to calibrate
+    "setup.engine_asked": False,  # setup started the engine's download by itself, once
 }
 
 # defaults of an earlier design: a database that stored one gets today's default
@@ -300,7 +312,6 @@ _WEAPON_SET = {
     "Weapon 2 Set 3": 3,
 }
 # Worn by every build, so a comparison without one of them is about another character
-_BODY_SLOTS = ("Helmet", "Body Armour", "Gloves", "Boots", "Amulet", "Ring 1", "Ring 2", "Belt")
 _ONE_HANDS_TWO_HANDERS = "passive_keystone_giants_blood"
 TWO_HANDED_CLASSES = frozenset(
     {
@@ -1263,6 +1274,7 @@ class Services:
                 self._gear_gen += 1  # until now the old gear counted as not copied
             if clear:
                 self._capture_skipped.clear()
+                self.setup_again()
                 # not _pair_gen: that would refuse open pages and a capture walk
                 self._cleared_gen += 1
                 self._stats = self._stats_error = None  # computed with the hidden gear
@@ -1637,7 +1649,7 @@ class Services:
         if xml is None:  # "incomplete": copied gear, but no tree or level to put it on
             no_build = code in ("no_build", "incomplete")
             check = Check(refusal="no_build" if no_build else "bad_build")
-        elif unseen := tuple(s for s in _BODY_SLOTS if s in missing):
+        elif unseen := tuple(s for s in BODY_SLOTS if s in missing):
             hands = candidate_slots("Wands", 1)
             check = Check(
                 refusal="not_copied", unseen=(*(s for s in hands if s in missing), *unseen)
@@ -1801,7 +1813,7 @@ class Services:
             unsure = own is not None and (
                 own.assumed.passives > 0
                 or own.too_little
-                or not self._not_copied(own).isdisjoint(_BODY_SLOTS)
+                or not self._not_copied(own).isdisjoint(BODY_SLOTS)
             )
         if xml is None or not text or level is None or unsure:
             return None
@@ -1870,7 +1882,7 @@ class Services:
         if xml is None:
             return (
                 None,
-                "no gear synced yet. Import your character in Path of Building 2, "
+                "no gear known yet. Finish setup on the Character tab, "
                 "or paste a PoB code (Settings → Pairs).",
                 "no_build",
             )
@@ -2600,6 +2612,7 @@ class Services:
             slots=slots,
             items={v.slot: i for v in slots if v.item_text and (i := _shown(v.item_text))},
             has_build=self._mine is not None,
+            own_gear=self._own_gear_known(),
             engine_state=self.engine_status().state,
             stats_error=self.build_stats_error(),
             stats=stats,
@@ -2622,6 +2635,7 @@ class Services:
                 return None, None
             xml = self._mine_xml()
             build_at = self._mine["taken_at"] if self._mine else None
+            own = self._own_skills()
             found = self._current_family_stage(self._live)
             stage = found[1] if found else None
             nxt = next_stage(*found) if found else None
@@ -2642,6 +2656,8 @@ class Services:
             except PobCodeError as e:
                 log.warning("stored PoB build unreadable: %s", e)
 
+        if xml is None:
+            mine = own
         if mine is not None and main is not None:  # the resolved choice, not the save's mark
             group = main.main.group if main.main else None
             mine = tuple(dataclasses.replace(g, main=n == group) for n, g in enumerate(mine, 1))
@@ -3070,10 +3086,15 @@ class Services:
         self._refresh_pair_state()
         return True
 
-    def find_client_log(self) -> bool:
-        """Without a log yet, look for it again: the game may have been started since. Off the UI
+    def find_client_log(self, game: Path | None = None) -> bool:
+        """Without a log yet, look for it again: the game may have been started since. `game` is
+        the running game's program, whose folder has it wherever it is installed. Off the UI
         thread, as set_client_log()."""
-        if self._closed or self._tailer is not None or (log := find_client_log()) is None:
+        if self._closed:
+            return False
+        if self._config_ini is None:  # made by the game's first start, too
+            self._config_ini = config_ini_path()
+        if self._tailer is not None or (log := find_client_log(game=game)) is None:
             return False
         return self._read_log(log, None, only_first=True)
 
@@ -3532,22 +3553,9 @@ class Services:
                 pair_gen is not None and pair_gen != self._pair_gen
             ):
                 raise PairError("stale_card", "Gear was for another pair")
-            if refusal := self._record_refusal():
-                return CaptureResult(ok=False, reason_code=refusal.code, message=str(refusal))
-            if not isinstance(item, ParsedItem):
-                return self._refuse("not_item", "That isn't an item. Copy it in game with Ctrl+C.")
-            item_class = (item.item_class or "").lower()
-            if item.rarity.lower() == "gem" or "gem" in item_class:
-                return self._capture_gem(text, item)
-            if item_class.startswith("jewel"):
-                return self._capture_jewel(text, slot)
-            cands = tuple(
-                s
-                for b in ITEM_SLOT_BUILD_IDS.get(item.slot or "", ())
-                if (s := pob_slot(b)) is not None
-            )
-            if not cands:
-                return self._refuse("not_gear", "That doesn't go in a worn slot.")
+            cands = self._worn_slots_for(text, item, slot)
+            if isinstance(cands, CaptureResult):
+                return cands
             worn = self._worn_items()
             wanted = slot or (n.slot if (n := self._next_needed()) else None)
             if wanted is not None and wanted not in cands:
@@ -3565,6 +3573,53 @@ class Services:
                     )
             self._set_captured(target, text)
             return self._captured_result(target, f"Captured your {_label(target)}.")
+
+    def _worn_slots_for(
+        self, text: str, item: Any, slot: str | None
+    ) -> tuple[str, ...] | CaptureResult:
+        """The slots `item` can be worn in, or what came of it when it isn't worn gear. Call with
+        the lock held."""
+        if refusal := self._record_refusal():
+            return CaptureResult(ok=False, reason_code=refusal.code, message=str(refusal))
+        if not isinstance(item, ParsedItem):
+            if is_foreign(text):
+                return self._refuse("not_english", "Set the game to English to read its items.")
+            return self._refuse("not_item", "That isn't an item. Copy it in game with Ctrl+C.")
+        item_class = (item.item_class or "").lower()
+        if item.rarity.lower() == "gem" or "gem" in item_class:
+            return self._capture_gem(text, item)
+        if item_class.startswith("jewel"):
+            return self._capture_jewel(text, slot)
+        ids = ITEM_SLOT_BUILD_IDS.get(item.slot or "", ())
+        cands = {s: None for b in ids if (s := pob_slot(b)) is not None}
+        if item.slot == "weapon":  # a one-hander goes in the off hand too
+            cands |= {s: None for n in (1, 2, 3) for s in candidate_slots(item.item_class, n)}
+        return tuple(cands) or self._refuse("not_gear", "That doesn't go in a worn slot.")
+
+    def capture_worn(
+        self, text: str, pair_gen: int | None = None, *, twin: bool = False
+    ) -> CaptureResult:
+        """A copy made during setup, where the player goes through what they wear in any order. It
+        goes in the first slot for it that nobody has said anything about and never replaces an
+        item, so an item copied to look at can't take a known one's place. `twin`: the player
+        does wear two of the same. `pair_gen` as for clear_captured."""
+        item = parse_item(text)
+        with self._lock:
+            if pair_gen is not None and pair_gen != self._pair_gen:
+                raise PairError("stale_card", "Gear was for another pair")
+            cands = self._worn_slots_for(text, item, None)
+            if isinstance(cands, CaptureResult):
+                return cands
+            free = [s.slot for s in self._setup_slots() if s.state == "needed"]
+            slot = next((s for s in free if s in cands), None)
+            if not twin and match_worn(text, self._worn_items()).kind == "exact":
+                return self._refuse("duplicate", "You copied that one already.", slot)
+            if slot is None:
+                return self._refuse(
+                    "no_open_slot", "Nothing is missing there. Click a slot to change it."
+                )
+            self._set_captured(slot, text)
+            return self._captured_result(slot, f"Got {item.name or item.base}.")
 
     def _capture_jewel(self, text: str, slot: str | None) -> CaptureResult:
         if slot is not None and not slot.startswith("Jewel:"):
@@ -3644,6 +3699,25 @@ class Services:
             self._own = (layout, known, build)
         return self._own[2]
 
+    def _own_skills(self) -> tuple[PobSkill, ...] | None:
+        """The gems the player confirmed, as the socket groups of a build; None before that, and
+        with a PoB build, which has them. Call with the lock held."""
+        if self._pair is None or self._mine is not None:
+            return None
+        gems, confirmed = ownstore.gems(self._db, self._pair["character_id"])
+        if not confirmed:
+            return None
+        level = self._live.level
+        groups = levelled(gems, level) if level is not None else gems
+        return tuple(PobSkill(tuple(g), False, True) for g in groups if g and g[0].enabled)
+
+    def _own_gear_known(self) -> bool:
+        """Has the player told in setup what the character wears, and its gems?"""
+        with self._lock:
+            return self._own_skills() is not None and all(
+                s.state != "needed" for s in self._setup_slots()
+            )
+
     def own_gems(self) -> OwnGems | None:
         """The gems a character without a PoB build is judged with, for the player to correct;
         None when there is a PoB build (it has them) or nothing to start from."""
@@ -3652,8 +3726,19 @@ class Services:
                 return None
             held, confirmed = ownstore.gems(self._db, self._pair["character_id"])
             found = self._current_family_stage(self._live)
-            groups = gems_now(found[1] if found else None, self._live.level or 1, held, confirmed)
-            return OwnGems(groups, confirmed) if groups or confirmed else None
+            level = self._live.level or 1
+            groups = gems_now(found[1] if found else None, level, held, confirmed)
+            return OwnGems(groups, confirmed, gem_level(level)) if groups or confirmed else None
+
+    @staticmethod
+    def gems_to_add(support: bool) -> tuple[PobGem, ...]:
+        """Every skill or support gem there is, by name, for the player to add to theirs."""
+        found = {
+            name: PobGem(name, f"Metadata/Items/Gems/{key}", 1 if support else None, True, 0)
+            for key, (name, type_, _) in gem_table().items()
+            if (type_ == "Support" if support else key.startswith("SkillGem"))
+        }
+        return tuple(sorted(found.values(), key=lambda g: g.name))
 
     def set_own_gems(
         self, groups: Sequence[Sequence[PobGem]] | None, pair_gen: int | None = None
@@ -3680,7 +3765,7 @@ class Services:
             xml, _why, _code = self._build_for_engine()
             if own is None or stats is None or xml is None or self._stats_sha != _sha(xml):
                 raise PairError("not_ready", "Your numbers aren't ready yet.")
-            if not self._not_copied(own).isdisjoint((*_BODY_SLOTS, *candidate_slots("Wands", 1))):
+            if not self._not_copied(own).isdisjoint((*BODY_SLOTS, *candidate_slots("Wands", 1))):
                 raise PairError("not_ready", "Copy all the gear you wear first.")
             app = {"str": stats.str_, "dex": stats.dex, "int": stats.int_}
             guessed = {a: len(ns) for a, ns in own.spec.attributes.items()}
@@ -3741,16 +3826,106 @@ class Services:
         worn = {s: raw for s, raw in self._captured().items() if s not in old}
         empty = ownstore.empty_slots(self._db, cid)
         out = {s for s in POB_GEAR_SLOTS if s not in worn and s not in empty}
-        # a two-hander leaves no room for more, unless one hand is enough for it
-        nodes = self.tree_layout().nodes
-        giant = any(nodes[n].get("sid") == _ONE_HANDS_TWO_HANDERS for n in own.spec.nodes)
         for n in (1, 2, 3):
             main, off = candidate_slots("Wands", n)
-            held = parse_item(worn[main]) if off in out and main in worn else None
-            class_ = held.item_class if isinstance(held, ParsedItem) else None
-            if class_ in TWO_HANDED_CLASSES and class_ != "Bows" and not giant:
+            if off in out and self._fills_both_hands(worn.get(main), own):
                 out.discard(off)
         return frozenset(out)
+
+    def _fills_both_hands(self, raw: str | None, own: OwnBuild | None) -> bool:
+        """Does this main hand leave no room for more? Not a bow, nor with the passive that makes
+        one hand enough."""
+        held = parse_item(raw) if raw else None
+        class_ = held.item_class if isinstance(held, ParsedItem) else None
+        if class_ not in TWO_HANDED_CLASSES or class_ == "Bows":
+            return False
+        nodes = self.tree_layout().nodes if own is not None else {}
+        taken = own.spec.nodes if own is not None else ()
+        return not any(nodes[n].get("sid") == _ONE_HANDS_TWO_HANDERS for n in taken)
+
+    # -- setup: what is still to ask -----------------------------------------------------
+
+    def setup_state(self) -> Setup:
+        """What to ask next about the active pair, or whom to follow without one. Reads only the
+        engine's own small files and, once, the tree layout."""
+        with self._lock:
+            gen = self._pair_gen
+            if self._pair is None:
+                found = pairs.detected_characters(self._db, self._roster, self._playing.current)
+                return Setup("who", characters=likeliest(found), gen=gen)
+            later = frozenset(self._put_off().get(str(self._pair["character_id"]), ()))
+            needs, family = set(), self._current_family()
+            if family is None and self._pair["guide_kind"] is None:
+                needs.add("guide")  # a chosen guide whose file is gone is said elsewhere
+            if self._engine.status().state not in ("ready", "update_available"):
+                needs.add("engine")
+            slots = ()
+            if self._mine is None:
+                slots = self._setup_slots()
+                if any(s.state == "needed" for s in slots):
+                    needs.add("gear")
+                if not ownstore.gems(self._db, self._pair["character_id"])[1]:
+                    needs.add("gems")
+                own = self._own_build()
+                # the three numbers say nothing while some gear isn't known, or without any
+                worn = "gear" not in needs and any(s.state == "captured" for s in slots)
+                if worn and own is not None and own.assumed.attributes:
+                    needs.add("attributes")
+            return Setup(
+                next_step(needs, later),
+                slots=slots,
+                later=later & needs,
+                guide=download.guide_title(family) if family is not None else "",
+                has_build=self._mine is not None,
+                who=self._pair["character"],
+                gen=gen,
+                done=later.issuperset(STEPS),
+            )
+
+    def setup_later(self, step: str) -> None:
+        """The player puts `step` off: it isn't asked again before setup_again()."""
+        if step not in STEPS:
+            raise ValueError(f"Unknown setup step: {step}")
+        self._put_off_steps(lambda had: {*had, step})
+
+    def setup_again(self) -> None:
+        """Ask the active character's put-off steps again."""
+        self._put_off_steps(lambda had: set())
+
+    def setup_done(self) -> None:
+        """Nothing is left to ask. What opens up later (one more Attribute passive, a cleared slot)
+        waits until the player wants it: setup never comes back over the page by itself."""
+        self._put_off_steps(lambda had: set(STEPS))
+
+    def _put_off(self) -> dict[str, list[str]]:
+        """character id -> the setup steps the player put off."""
+        return self.get_setting("setup.later") or {}
+
+    def _put_off_steps(self, change: Callable[[set[str]], set[str]]) -> None:
+        with self._lock:
+            if self._pair is None:
+                raise PairError("no_pair", "Choose a pair first.")
+            held, cid = self._put_off(), str(self._pair["character_id"])
+            steps = change(set(held.pop(cid, ())))
+            self.set_setting("setup.later", held | ({cid: sorted(steps)} if steps else {}))
+
+    def _setup_slots(self) -> tuple[CaptureSlot, ...]:
+        """The ten slots every answer rests on, with what is known of each: a skipped one is still
+        needed. Call with the lock held."""
+        cid = self._character_id()
+        empty = ownstore.empty_slots(self._db, cid) if cid is not None else frozenset()
+        hands = candidate_slots("Wands", 1)
+        out = []
+        for row in self._plan():
+            if row.slot not in (*hands, *BODY_SLOTS):
+                continue
+            if row.state == "skipped" and row.slot not in empty:
+                row = dataclasses.replace(row, state="needed")
+            if row.slot == hands[1] and row.state == "needed":
+                if self._fills_both_hands(self._captured().get(hands[0]), self._own_build()):
+                    continue
+            out.append(row)
+        return tuple(out)
 
     def _has_sockets(self, own: OwnBuild) -> bool:
         """Does the tree have jewel sockets? What is in them isn't in the numbers."""
@@ -4259,8 +4434,8 @@ class Services:
     def _evaluate(self, text: str) -> CardResult:
         item = parse_item(text)
         if not isinstance(item, ParsedItem):
-            starts_like_item = text.lstrip().startswith(("Item Class:", "Rarity:"))
-            return CardResult(CardStatus.UNREADABLE if starts_like_item else CardStatus.NOT_ITEM)
+            item_like = text.lstrip().startswith(("Item Class:", "Rarity:")) or is_foreign(text)
+            return CardResult(CardStatus.UNREADABLE if item_like else CardStatus.NOT_ITEM)
         fields: dict[str, Any] = {
             "item_name": item.name,
             "item_base": item.base,

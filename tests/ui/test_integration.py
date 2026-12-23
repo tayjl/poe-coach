@@ -57,7 +57,7 @@ def test_real_services_drive_window_and_card(qtbot, real_services):
     app.controller.on_clipboard_changed(item)
     qtbot.waitUntil(lambda: bar(app.card) == "? Can't tell", timeout=30_000)
     panel = app.card.panel
-    assert panel.row_a_label.full_text() == "Add your build"  # none yet: no numbers, no guess
+    assert panel.row_a_label.full_text() == "Finish setup first"  # none yet: no numbers, no guess
     assert panel.row_b_label.full_text() == "★ Guide: not listed"
     assert item_name(app.card) == real_services.last_card().item_name
     stage = panel.stage_label

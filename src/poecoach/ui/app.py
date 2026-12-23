@@ -118,6 +118,7 @@ def chord_to_win32(text: str) -> tuple[int, int] | None:
     return None if vk is None else (flags, vk)
 
 
+NOT_IN_FULLSCREEN = "Set the game to Windowed Fullscreen to copy your gear."
 WAITING = ("loading", "too_slow")  # card states that have no answer yet
 
 
@@ -607,6 +608,9 @@ class PoeCoachApp(QObject):
     ) -> None:
         super().__init__()
         self.services = services
+        self._win32, self._looking = win32, False  # looking for the log beside the game
+        self._looked = JobSignals()
+        self._looked.finished.connect(lambda *_: setattr(self, "_looking", False))
         self.hotkeys = hotkeys if hotkeys is not None else HotkeyHub(win32)
         self.card = VerdictCard(
             hotkeys=self.hotkeys,
@@ -684,6 +688,8 @@ class PoeCoachApp(QObject):
         )
         self.tray.overlay_requested.connect(self._open_overlay)
         self.window.page_data_changed.connect(self._feed_overlay)
+        self.window.character.walk_changed.connect(self.overlay.set_walk)
+        self.overlay.walk_paused.connect(self._walk_paused)
         panel = self.overlay.panel
         panel.show_last_requested.connect(lambda: self.controller.show_last(active=False))
         panel.switch_requested.connect(
@@ -694,13 +700,19 @@ class PoeCoachApp(QObject):
         )
         for asked in (panel.add_guide_requested, panel.choose_guide_requested):
             asked.connect(self.window.choose_guide)
-        for asked in (panel.choose_character_requested, panel.add_build_requested):
-            asked.connect(lambda: self.window.show_settings("pairs"))
+        panel.choose_character_requested.connect(self.window.show_pairs)
+        panel.finish_setup_requested.connect(self.window.finish_setup)
         panel.retry_requested.connect(self._retry_numbers)
         panel.find_log_requested.connect(self._show_log_help)
 
     def _feed_overlay(self) -> None:
         self.overlay.panel.set_panel(self.services.page_data().panel)
+
+    def _walk_paused(self, why: str) -> None:
+        key = self.overlay.hotkey
+        how = f"Press {key} in the game" if key else "Open the overlay from the tray icon"
+        said = {"closed": f"{how} to go on.", "fullscreen": NOT_IN_FULLSCREEN}
+        self.window.character.pause_walk(said.get(why, ""))
 
     def _retry_numbers(self) -> None:
         """The panel's "Try again". Without an engine there is nothing to ask again, and only
@@ -743,7 +755,19 @@ class PoeCoachApp(QObject):
         self.upkeep.start()
         self.window.show()
 
+    def _look_beside_the_game(self) -> None:
+        """No log yet and the game is in front: its own folder has one, wherever that is."""
+        if self._looking or self._log_found():
+            return
+        exe = self._win32.foreground_exe()
+        if not self._win32.exe_matches_poe(exe):
+            return
+        self._looking = True
+        work = Job("log", lambda: self.services.find_client_log(Path(exe)), self._looked)
+        QThreadPool.globalInstance().start(work)
+
     def tick(self) -> None:
+        self._look_beside_the_game()
         changed = self.services.tick()
         self.controller.sync_pair()
         self.overlay.tick()
@@ -753,6 +777,7 @@ class PoeCoachApp(QObject):
 
     def _capture(self, text: str) -> bool:
         """The clipboard in capture mode; a handled copy may have stored a worn item."""
+        self.overlay.check_walk()
         handled = self.window.character.on_clipboard_text(text)
         if handled:
             self.window.refresh_gear()

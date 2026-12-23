@@ -76,6 +76,7 @@ class OwnGems:
 
     groups: tuple[tuple[PobGem, ...], ...]
     mine: bool  # False = nobody confirmed them: the guide's, and what was copied
+    top: int = 1  # the level of a gem without one: as high as the character can use
 
 
 def gem_level(level: int) -> int:
@@ -181,7 +182,7 @@ def own_build(
     return OwnBuild(
         level=level,
         spec=spec(nodes),
-        skills=_levelled(gems_now(stage, level, skills, confirmed), level),
+        skills=levelled(gems_now(stage, level, skills, confirmed), level),
         assumed=Assumed(added, unplaced, choices - len(known), not confirmed),
         logged=spec(seen) if nodes != seen else None,
     )
@@ -244,7 +245,7 @@ def _filled(
     return held, max(left(held, False), 0)
 
 
-def _levelled(groups: Sequence[Sequence[PobGem]], level: int) -> tuple[tuple[PobGem, ...], ...]:
+def levelled(groups: Sequence[Sequence[PobGem]], level: int) -> tuple[tuple[PobGem, ...], ...]:
     """A gem without a level is as high as the character can use."""
     top = gem_level(level)
     return tuple(

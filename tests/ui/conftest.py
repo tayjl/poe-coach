@@ -37,7 +37,7 @@ from poecoach.core.pairs import (  # noqa: E402
     PairState,
     SourceInfo,
 )
-from poecoach.core.services import AddedGuide, PageData, PairError  # noqa: E402
+from poecoach.core.services import AddedGuide, PageData, PairError, Setup  # noqa: E402
 from poecoach.ui.card import VerdictCard  # noqa: E402
 
 
@@ -217,7 +217,7 @@ class FakeServices:
         finally:
             conn.close()
 
-    def find_client_log(self) -> bool:
+    def find_client_log(self, game: Path | None = None) -> bool:
         return False
 
     def price_leagues(self) -> tuple[tuple[str, ...], str | None]:
@@ -318,6 +318,22 @@ class FakeServices:
 
     def finish_checks(self, card: CardResult) -> CardResult:
         return self.finished.get(id(card), card)
+
+    # -- setup: nothing left to ask unless a test says so --
+    asks: Setup = Setup("ready", has_build=True)
+    gems: Any = None
+
+    def setup_state(self) -> Setup:
+        return self.asks
+
+    def setup_done(self) -> None:
+        self.calls.append(("setup_done",))
+
+    def own_gems(self) -> Any:
+        return self.gems
+
+    def gems_to_add(self, support: bool) -> tuple[Any, ...]:
+        return ()
 
     # -- page data: what refresh_page_data() finds (`fresh`) becomes the cached `page` --
     page: PageData = PageData()
@@ -460,6 +476,14 @@ class FakeWin32:
         self.exclusive_fullscreen = False
         self.taken: set[tuple[int, int]] = set()  # (modifiers, vk) another app already owns
         self.registered: dict[int, tuple[int, int]] = {}
+
+    exe: str | None = None  # the program in front
+
+    def foreground_exe(self) -> str | None:
+        return self.exe
+
+    def exe_matches_poe(self, exe: str | None) -> bool:
+        return bool(exe) and "PathOfExile" in exe
 
     def is_poe_foreground(self) -> bool:
         return self.poe_foreground

@@ -164,6 +164,8 @@ class SettingsPanel(QWidget):
 
     settings_changed = Signal()
     engine_changed = Signal(object)  # the facade's EngineStatus after any refresh
+    engine_download = Signal(bool, int, int)  # running, done, total
+    engine_failed = Signal(str)
     native_title_bar_changed = Signal(bool)
 
     def __init__(
@@ -626,13 +628,22 @@ class SettingsPanel(QWidget):
                 self.legacy_remove if self.legacy_remove.isVisibleTo(self) else self.legacy_install
             ).setFocus()
 
+    def start_engine(self) -> None:
+        """Setup asks for the download, from another page: the keyboard stays there."""
+        if self._engine_primary_ok and not (self._engine_busy or self._legacy_busy):
+            self._install_engine()
+
     def _on_engine_install(self) -> None:
+        self._install_engine()
+        self.engine_bar.setFocus()  # not Cancel: a second Space on Download must not cancel
+
+    def _install_engine(self) -> None:
         self._engine_before = None  # an install has worked when the engine ends up ready
         self._engine_cancel.clear()
         self._set_engine_busy(True)
         self.engine_bar.setRange(0, 0)  # busy until the first progress report
         self.engine_progress_text.setText("")
-        self.engine_bar.setFocus()  # not Cancel: a second Space on Download must not cancel
+        self.engine_download.emit(True, 0, self.engine_status.download_bytes)
         sig, cancel, s = self._engine_signals, self._engine_cancel, self._services
         self._start_engine_job(
             lambda: s.install_engine(lambda done, total: sig.progress.emit(done, total), cancel)
@@ -664,16 +675,21 @@ class SettingsPanel(QWidget):
             self.engine_bar.setRange(0, total)
             self.engine_bar.setValue(min(done, total))
             self.engine_progress_text.setText(f"{done / MIB:.0f} / {total / MIB:.0f} MiB")
+            self.engine_download.emit(True, done, total)
 
     def _on_engine_done(self, status: Any) -> None:
+        self.engine_download.emit(False, 0, 0)
         had_focus = self.engine_cancel.hasFocus() or self.engine_bar.hasFocus()
         self._set_engine_busy(False)
         if status is None:
             self.refresh_engine()
             self._show_engine_note(ENGINE_FAILED, True)
+            self.engine_failed.emit(ENGINE_FAILED)
         elif self._engine_before is None:
             failed = status.state != "ready" and not self._engine_cancel.is_set()
             self.refresh_engine(status, failed)
+            if failed:
+                self.engine_failed.emit(status.message)
         else:
             self.refresh_engine(status, status.active_version == self._engine_before)
         if had_focus:
@@ -793,6 +809,10 @@ class MainWindow(QMainWindow):
         self.setAcceptDrops(True)  # a guide zip
         self._picker: GuidePicker | None = None
         self.settings.engine_changed.connect(self.character.set_engine)
+        self.settings.engine_download.connect(self.character.set_download)
+        self.settings.engine_failed.connect(self.character.download_failed)
+        self.character.engine_wanted.connect(self.settings.start_engine)
+        self.character.choose_guide.connect(self.choose_guide)
         self.character.set_engine(services.engine_status())
         self._pages = pages
         for page in pages:
@@ -889,7 +909,7 @@ class MainWindow(QMainWindow):
 
     def shutdown(self) -> None:
         """App quit: late page results are dropped and running downloads stop."""
-        self._closed = True
+        self._closed = self.character.closing = True
         if self._picker is not None:
             self._picker.done(0)  # also while it is writing: it would keep the app from quitting
         for page in self._pages:
@@ -898,12 +918,23 @@ class MainWindow(QMainWindow):
         self.settings.shutdown()
 
     def show_pairs(self, target: Any = None) -> None:
-        """Settings → Pairs: a pair id edits it, a string adds a pair for that character."""
+        """Settings → Pairs: a pair id edits it, a string adds a pair for that character. The
+        first one is asked for on the Character page."""
+        if not target and self._services.pair_state().status == "none_saved":
+            self.tabs.setCurrentWidget(self.character)
+            self._to_front()
+            return
         self.show_settings("pairs")
         if isinstance(target, str):
             self.settings.pairs.new_pair(target)
         elif isinstance(target, int):
             self.settings.pairs.edit(target)
+
+    def finish_setup(self) -> None:
+        """The overlay's button: the Character page, asking for what is still open."""
+        self.tabs.setCurrentWidget(self.character)
+        self.character.finish_setup()
+        self._to_front()
 
     def show_settings(self, section: str = "pairs") -> None:
         self.tabs.setCurrentWidget(self.settings)

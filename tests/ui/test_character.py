@@ -1045,24 +1045,6 @@ def test_ending_a_capture_on_a_locked_database_still_resets_the_page(view, svc):
     assert not any(c.awaiting for c in view.doll.cells.values())
 
 
-def test_no_saved_pair_offers_add_a_pair_in_the_empty_stats_block(view, svc):
-    svc.state = PairState("none_saved", None, None, ())
-    view.update_state(live())
-    button = view.stats.add_button
-    assert button.isVisibleTo(view) and button.text() == "Add a pair"
-    assert button.mapTo(view.stats.ledger, button.rect().topLeft()).x() == 11
-    assert not view.stats.msg_title.isVisibleTo(view)
-    assert not view.engine_button.isVisibleTo(view)
-    asked: list[Any] = []
-    view.open_pairs.connect(asked.append)
-    button.click()
-    assert asked == [""]
-    svc.state = CharServices().state
-    view.update_state(live())
-    view.set_engine(FakeEngineStatus(state="not_installed"))
-    assert not button.isVisibleTo(view) and view.stats.msg_title.isVisibleTo(view)
-
-
 def test_the_message_buttons_are_shown_28_px_high(styled, svc, qtbot):
     stats_ = styled.stats
 
@@ -1075,8 +1057,7 @@ def test_the_message_buttons_are_shown_28_px_high(styled, svc, qtbot):
     assert heights(stats_.engine_button, stats_.retry_button) == [28, 28]
     stats_.engine_button.setFocus(Qt.FocusReason.TabFocusReason)  # a thicker border
     assert heights(stats_.engine_button) == [28]
-    stats_.blank(add=True)
-    assert heights(stats_.add_button, styled.copy_gear) == [28, 28]
+    assert heights(styled.copy_gear) == [28]
 
 
 def test_compare_with_game_keeps_its_width_beside_the_cue(styled, qtbot):

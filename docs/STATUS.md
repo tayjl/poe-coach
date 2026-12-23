@@ -2,7 +2,7 @@
 
 Last updated: 2026-12-23. Plan: [docs/design/architecture.md](design/architecture.md) §6.
 
-**Git:** `main` is pushed to `origin` up to S1 to S3 of [the easier plan](design/easier-plan.md) (2026-12-23). Commit, push and deletion each need the owner's yes.
+**Git:** `main` is pushed to `origin` up to S1 to S4 of [the easier plan](design/easier-plan.md) (2026-12-23). Commit, push and deletion each need the owner's yes.
 
 **Goal:** a public Mobalytics replacement for PoE2: a Windows app plus an in-game overlay, for players with one monitor. The decision engine ("better or worse?") is the core.
 
@@ -38,7 +38,8 @@ Decided by the agent, open to a no:
 | Guide fixes (2026-12-23), tried on a real Mobalytics and a real Maxroll guide: every flask and charm slot, all listed stats, uniques first in Next, "Ready for Endgame? Change stage", Maxroll's markup, "Uniques" on the Progress page | `ingest/buildfile.py`, `guide/stages.py`, `core/guidepanel.py`, `ui/uniques.py` |
 | S1: add a downloaded guide zip to the game on a click; updates ask first and keep the old files | `guide/download.py`, `ui/guidepicker.py` |
 | S2: the engine is a 5.3 MiB download, each file checked against a pinned hash; the full zip is the way back | `engine/manager.py`, `engine/engine_files.json` |
-| S3: item answers without a PoB build, from the log, the guide and copied gear. No screens yet for the player's gems and attributes | `core/ownbuild.py`, `core/ownstore.py`, `Services.check_item` |
+| S3: item answers without a PoB build, from the log, the guide and copied gear | `core/ownbuild.py`, `core/ownstore.py`, `Services.check_item` |
+| S4: setup on the Character page, one question at a time: who, guide, gear, gems, calculator, attributes. The overlay shows which gear to copy ([as built](design/easier-plan.md)) | `core/setup.py`, `ui/setup.py`, `CharacterView._sync_setup` |
 | Prices from poe2scout, "Search on trade" opens the browser | `pricing/`, `ui/prices.py` |
 | Ask tab: the player's own AI program or API key ([docs/ai.md](ai.md)) | `ai/`, `ui/ask.py`, `ui/ai_settings.py` |
 | CLI, MCP server and OpenCode skill ([docs/opencode.md](opencode.md)) | `cli/`, `tools.py`, `integrations/` |
@@ -53,7 +54,7 @@ Not built on purpose: the labelled rare estimate (2.11), the `oauth_ggg` stub (G
 
 | Command | Result |
 |---|---|
-| `uv run pytest -q` (all of it, `pob` and the benchmark included; 15 to 20 min) | 5227 passed, 34 skipped, 1 expected failure |
+| `uv run pytest -q` (all of it, `pob` and the benchmark included; 15 to 20 min) | 5293 passed, 34 skipped, 1 expected failure |
 | `uv run ruff check .` and `uv run ruff format --check .` | pass |
 | `packaging\build.ps1 -Engine ...` (packaged app as a made-up player, with a check on PoB) | pass; no installer, Inno Setup isn't on this PC |
 
@@ -78,13 +79,14 @@ The last row can't be called met or missed: the two runs differ by more than the
 
 ## Waiting on the owner
 
-1. **Try the overlay in the real game** (lists in the [build plan](design/overlay/build-plan.md), O0 and §9). The first question is whether the game ignores clicks on the panel. Trial copy: `C:\poe-trial\try-poe-coach-6.ps1`.
+1. **Try the overlay in the real game** (lists in the [build plan](design/overlay/build-plan.md), O0 and §9). The first question is whether the game ignores clicks on the panel. Trial copy: `C:\poe-trial\try-poe-coach-7.ps1`; with `-Fresh` it starts without data, which shows the setup.
 2. Trial answers still open: Skills marks, tree smoothness, main skill pick, card speed, level 11 stage, "Real database unchanged".
 
 ## Not verified
 
 In the real game:
 
+- Setup with the game running: the overlay opening by itself, copies while it shows, and what an item in another language looks like.
 - Clicks on the panel and through the strip, the card above the strip, the message in exclusive fullscreen, focus staying in the game, Esc.
 - Act 5/6 and Cruel zone data (from web notes, not real logs); whether the tree directions match what the game draws.
 - Real weapon set 2, quiver and dual-wield saves (no fixtures); minions with a real limit.
@@ -112,7 +114,8 @@ With outside services:
 - Guide websites (Maxroll, Mobalytics) are not fetched. Use their `.build` export or a PoB code.
 - The CLI "database is busy" message also covers other SQLite errors.
 - Engine status checks that files exist but does not re-hash them.
-- Without a PoB build, from the review of S3: the stats on the Character page also show while gear is missing, so resistances look too low (S4 asks for gear first); a late log and a guide that both lack Giant's Blood take an off hand that wasn't copied for empty; with only weapon set 2 copied, nobody asks for set 1.
+- Without a PoB build, from the review of S3: the stats on the Character page also show when the player puts setup's gear step off, so resistances look too low; a late log and a guide that both lack Giant's Blood take an off hand that wasn't copied for empty; with only weapon set 2 copied, nobody asks for set 1.
+- Setup asks for weapon set 1 only. Gear for set 2 is copied with "Copy your gear" or by clicking the slot.
 - After a remake, the first new thing said (a gem, an empty slot, an attribute count) drops all that was said about the old character, so "keep" then brings back only its gear.
 - A passive taken right after a restart, before the log names anyone, keeps the "some passives" note for good, although it is counted. With two characters of one class, a respec at that moment also puts a doubt on the other one.
 - An update of a guide without a link that renames one stage leaves the old stage file there, and the guide then splits into single files.

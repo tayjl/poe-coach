@@ -152,7 +152,7 @@ def test_a_log_chosen_while_one_is_being_found_is_kept(env, tmp_path, monkeypatc
         return read(tailer)
 
     monkeypatch.setattr(services_module.Tailer, "poll", poll)
-    monkeypatch.setattr(services_module, "find_client_log", lambda: found)
+    monkeypatch.setattr(services_module, "find_client_log", lambda **_: found)
     try:
         assert not s.find_client_log()
         assert s.log_path == chosen and s.get_setting("log.path") == str(chosen)
@@ -187,7 +187,7 @@ def test_a_log_the_game_makes_later_is_found_without_a_restart(env, tmp_path, mo
         log = tmp_path / "game" / "Client.txt"
         log.parent.mkdir()
         shutil.copy(FIX / "clientlog" / "campaign.txt", log)
-        monkeypatch.setattr("poecoach.core.services.find_client_log", lambda: log)
+        monkeypatch.setattr("poecoach.core.services.find_client_log", lambda **_: log)
         assert s.find_client_log() and s.log_found and s.log_path == log
         assert not s.find_client_log(), "looked again with a log in use"
         assert s.get_setting("log.path") is None  # found, not chosen
@@ -850,7 +850,7 @@ def test_check_item_without_a_build_cant_tell_and_says_why(svc):
     card = svc.check_item(_item("20"), fast)
     v = card.verdict
     assert _refused(v) == "no_build"
-    assert v.kind is VerdictKind.UNKNOWN and v.reason.startswith("No gear synced yet.")
+    assert v.kind is VerdictKind.UNKNOWN and v.reason.startswith("No gear known yet.")
     assert svc.last_card() is card
     assert svc.recent_cards()[0].verdict == v  # the fast card's row got the answer
 

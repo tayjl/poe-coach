@@ -1618,12 +1618,14 @@ def test_overlay_requests_reach_their_targets(qtbot, services, win32, hotkeys, m
         assert app.window.isVisible() and app.window._picker.isVisible()
         app.window._picker.reject()
         assert app.window._picker is None
-    for signal in (panel.choose_character_requested, panel.add_build_requested):
-        app.window.hide()
-        app.window.tabs.setCurrentWidget(app.window.character)
-        signal.emit()
-        assert app.window.isVisible()
-        assert app.window.tabs.currentWidget() is app.window.settings
+    app.window.hide()
+    panel.choose_character_requested.emit()
+    assert app.window.isVisible()
+    assert app.window.tabs.currentWidget() is app.window.settings
+    app.window.hide()
+    panel.finish_setup_requested.emit()
+    assert app.window.isVisible()
+    assert app.window.tabs.currentWidget() is app.window.character
     app.window.tabs.setCurrentWidget(app.window.character)
     panel.find_log_requested.emit()
     assert app.window.tabs.currentWidget() is app.window.settings

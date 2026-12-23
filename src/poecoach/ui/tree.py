@@ -723,7 +723,7 @@ class TreePage(QWidget):
         self._live = (live.character, live.level, live.stage_label, live.zone)
         if pair is None:
             if status == "none_saved":
-                self.plate.set_prompt("No pair yet", "Add one in Settings")
+                self.plate.set_prompt("No character yet", "Choose one on the Character tab")
             else:
                 self.plate.set_prompt("Choose a pair", "On the Character tab")
             return None
@@ -872,9 +872,13 @@ class TreePage(QWidget):
 
         title, body, button = "", "", ""
         if status in ("none_active", "none_saved"):
-            title = "No pair yet" if status == "none_saved" else "Choose a pair"
-            body = "Add one in Settings" if status == "none_saved" else "On the Character tab"
-            button = "Add a pair" if status == "none_saved" else ""
+            title = "No character yet" if status == "none_saved" else "Choose a pair"
+            body = (
+                "Choose one on the Character tab"
+                if status == "none_saved"
+                else "On the Character tab"
+            )
+            button = "Choose" if status == "none_saved" else ""
         elif tree is None:
             title = "Checking…"
         elif tree.read_only == "old_tree":

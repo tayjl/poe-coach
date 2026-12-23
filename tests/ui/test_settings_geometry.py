@@ -129,7 +129,7 @@ def prepare_pairs(services, state: str) -> None:
 def open_pairs(qtbot, services, size, state, native=True) -> MainWindow:
     prepare_pairs(services, state)
     w = make_window(qtbot, services, size, native)
-    w.show_pairs()
+    w.show_settings("pairs")
     page = w.settings.pairs
     QThreadPool.globalInstance().waitForDone()
     QApplication.processEvents()  # the loaded pairs arrive as a queued signal

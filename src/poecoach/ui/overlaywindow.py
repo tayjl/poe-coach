@@ -20,6 +20,7 @@ from PySide6.QtWidgets import QApplication, QWidget
 
 from poecoach.platform import win32
 from poecoach.ui.card import clamp_to_screen
+from poecoach.ui.character import Walk
 from poecoach.ui.overlay import OverlayPanel
 from poecoach.ui.overlaystrip import FLAGS, GuideStrip, hint_text, strip_text
 
@@ -116,6 +117,8 @@ class OverlayWindow(QWidget):
     visibility_changed = Signal(bool)  # the panel
     strip_shown = Signal()  # the strip or the hint appeared: a card on screen belongs above it
     hint_shown = Signal()  # the one-time hint has been used up
+    # why gear isn't being copied for setup: "closed" by the player, "fullscreen", or "" when it is
+    walk_paused = Signal(str)
     blocked = Signal(str)  # a hotkey was pressed in exclusive fullscreen: what to tell the player
 
     def __init__(
@@ -156,6 +159,12 @@ class OverlayWindow(QWidget):
         self._hint_due = hint
         self._places = _saved_places(geometry)
         self._wanted = False  # the player has it open
+        self._walking = False  # setup has it open, to show which gear to copy
+        self._walk: str | None = None  # the `key` of the list setup has now
+        self._walk_shut: str | None = None  # of the one the player closed: it stays closed
+        self._walk_unseen = False  # the game is in exclusive fullscreen
+        self._walk_told = ""  # as last sent by `walk_paused`
+        self._game_front = False
         self._allowed = False  # the game, or poe-coach after it, is in front
         self._corner: tuple[int, int] | None = None  # of the game's monitor
         self._key = ""
@@ -200,27 +209,67 @@ class OverlayWindow(QWidget):
 
     def open(self) -> None:
         """Shows now if the game is in front, else as soon as it is."""
-        self._wanted = True
+        self._wanted, self._walk_shut = True, None
         self.tick()
+        self._tell_walk()
+
+    @property
+    def _open(self) -> bool:
+        return self._wanted or (self._walking and not self._walk_unseen)
+
+    def set_walk(self, walk: Walk | None) -> None:
+        """Setup copies gear: the overlay opens by itself for it and goes with it. A list the
+        player closed stays closed until they open the overlay again."""
+        self._walk = walk.key if walk is not None else None
+        self._walking = walk is not None and walk.key != self._walk_shut
+        self.panel.set_walk(walk)
+        self.tick()
+        self._tell_walk()
+        self._show(self.isVisible() and self._open)
+
+    def check_walk(self) -> None:
+        """Before a copy counts as worn: can the player see that it does?"""
+        if self._walk is not None:
+            self._look_at_front()
+            self._tell_walk()
+
+    def _tell_walk(self) -> None:
+        if self._walk is not None and self._game_front:  # else it says nothing about the game
+            self._walk_unseen = self._fullscreen()
+        why = ""
+        if self._walk is not None:
+            why = "" if self._open else "fullscreen" if self._walking else "closed"
+        if why != self._walk_told:
+            self._walk_told = why
+            self.walk_paused.emit(why)
 
     def dismiss(self) -> None:
         """Closed by the player: stays closed, and ends a look and any pop-up."""
-        self._wanted = False
+        self._wanted = self._walking = False
+        self._walk_shut = self._walk or self._walk_shut
+        self._tell_walk()
         self.panel.reset()
         self._show(False)
         self._sync_strip()
 
     def _watching(self) -> bool:
-        return self._wanted or self._strip_on or self._hint_due or self.hint_timer.isActive()
+        return (
+            self._wanted
+            or self._walking
+            or self._strip_on
+            or self._hint_due
+            or self.hint_timer.isActive()
+        )
 
     def tick(self) -> None:
         if not self._watching():
             return
         if self._look_at_front():
+            self._tell_walk()
             if self._drag is None:
                 self._place()
             self.panel.set_running(self._game is not None and self._exists(self._game))
-            self._show(self._wanted)
+            self._show(self._open)
             self._start_hint()
         else:
             self._show(False)
@@ -238,6 +287,7 @@ class OverlayWindow(QWidget):
         if now is not None:
             # our own window keeps it up only if the game was in front just before
             self._allowed = now.game or (now.own and self._allowed)
+            self._game_front = now.game
             self._corner = now.corner or self._corner
             self._game = now.hwnd or self._game
         return self._allowed
@@ -262,7 +312,7 @@ class OverlayWindow(QWidget):
 
     def _start_hint(self) -> None:
         # in exclusive fullscreen it would be used up unseen
-        if self._hint_due and self.hotkey and not self._wanted and not self._fullscreen():
+        if self._hint_due and self.hotkey and not self._open and not self._fullscreen():
             self._use_up_hint()
             self.hint_timer.start()
 
@@ -275,7 +325,7 @@ class OverlayWindow(QWidget):
     def _sync_strip(self) -> None:
         """The hint or the strip, where the panel would be, while the panel isn't there."""
         said = None
-        if self._allowed and not self._wanted:
+        if self._allowed and not self._open:
             if self.hint_timer.isActive():
                 said = hint_text(self.hotkey or "")
             elif self._strip_on:

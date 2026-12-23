@@ -3,8 +3,9 @@ the selected slot, capture mode and the two dialogs behind `Quests` and `Compare
 
 from __future__ import annotations
 
+import re
 import sqlite3
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import partial
 from typing import Any
 
@@ -36,7 +37,6 @@ from PySide6.QtWidgets import (
     QAbstractButton,
     QButtonGroup,
     QFrame,
-    QGridLayout,
     QHBoxLayout,
     QLabel,
     QPushButton,
@@ -51,7 +51,7 @@ from PySide6.QtWidgets import (
 )
 from shiboken6 import isValid
 
-from poecoach.core.services import MainSkill, PairError, SkillDps, SlotView
+from poecoach.core.services import MainSkill, PairError, Setup, SkillDps, SlotView
 from poecoach.ui import art
 from poecoach.ui.beststats import BestStats
 from poecoach.ui.calibrate import CalibrateDialog
@@ -67,9 +67,7 @@ from poecoach.ui.ledger import (
 from poecoach.ui.ornament import (
     FocusVisible,
     paint_focus_ring,
-    paint_gouge,
     plate_path,
-    stone_edges,
 )
 from poecoach.ui.pairs_page import NO_POB, SYNC_MESSAGES, ctl_button, describe_build
 from poecoach.ui.paperdoll import PAPERDOLL, WEAPON_SETS, PaperDoll
@@ -85,8 +83,9 @@ from poecoach.ui.picker import (
 )
 from poecoach.ui.quests import QuestsDialog
 from poecoach.ui.rail import NextRail
+from poecoach.ui.setup import AskBar, GemsPanel, slot_words
+from poecoach.ui.stones import BlockHead, Stone
 from poecoach.ui.theme import (
-    BLOCK,
     BLOCK_TOP,
     BONE,
     BONE_2,
@@ -124,10 +123,7 @@ WAITING = (
     "Waiting for Path of Exile 2",
     "Play a character and poe-coach picks it up from the game log. Nothing to set up.",
 )
-NO_GEAR = (
-    "No gear yet",
-    "Import your character in Path of Building 2 and save, or paste a PoB code.",
-)
+NO_GEAR = ("No gear yet", "Copy the gear you wear, or paste a PoB code.")
 NO_NUMBERS = ("No numbers yet", "Add your gear and they appear here.")
 ENGINE_OFF = "◆ No PoB numbers"
 ENGINE_OFF_TIP = "Exact numbers are off. Go to Settings → Engine to download."
@@ -137,6 +133,10 @@ MAX_HIT_TIP = "Biggest single hit you survive. PoB, your build's settings."
 NUDGE = "Numbers look off? Compare with your character panel (1 min)"
 OLD_TREE = "Old 0.5 tree"
 CHECKING = "Checking with PoB…"
+NO_LEVEL = "Level not known yet. Enter an area in the game."
+FULLSCREEN = "Set the game to Windowed Fullscreen, or poe-coach can't show over it."
+NO_MATCH = "Those don't fit your gear. Check the three numbers."
+_GEM_TEXT = re.compile(r"^Rarity: Gem", re.MULTILINE)
 NOT_SAVED = "Not saved, try again"
 
 
@@ -145,6 +145,18 @@ class Marker:
     text: str
     tone: str  # good | warn | text2 | muted
     spoken: str
+
+
+@dataclass(frozen=True)
+class Walk:
+    """The gear being copied during setup, for the overlay: slot -> known."""
+
+    key: str  # the same as long as it is one list: a character's, until they want setup again
+    slots: tuple[tuple[str, bool], ...]
+    next: str | None  # the slot to copy now; None when all are known
+    words: str = ""  # how it is called
+    note: str = ""  # what came of the last copy
+    error: bool = False
 
 
 GEAR_BLOCKED = "Choose the pair for this character first."
@@ -248,78 +260,6 @@ def _chip(text: str = "") -> QLabel:
         f" color: {BONE}; }}"
     )
     return lab
-
-
-class Stone(QWidget):
-    """A BLOCK slab with the light top and left edge; `body` lays out inside 11/7/11/7 px."""
-
-    def __init__(self) -> None:
-        super().__init__()
-        self.body = QVBoxLayout(self)
-        self.body.setContentsMargins(11, 7, 11, 7)
-        self.body.setSpacing(0)
-
-    def paintEvent(self, event: QPaintEvent) -> None:
-        p = QPainter(self)
-        p.fillRect(self.rect(), QColor(BLOCK))
-        stone_edges(p, self.rect())
-
-
-class _Gouge(QWidget):
-    def __init__(self) -> None:
-        super().__init__()
-        self.setFixedHeight(2)
-        self.setMinimumWidth(6)
-
-    def paintEvent(self, event: QPaintEvent) -> None:
-        p = QPainter(self)
-        paint_gouge(p, QRectF(self.rect()))
-
-
-class BlockHead(QWidget):
-    """Heading, gouge rule, then an aside that wraps under the heading when it does not fit."""
-
-    def __init__(self, title: str, aside: str = "") -> None:
-        super().__init__()
-        self.title = _label(title, Role.HEADING, height=22)
-        self.gouge = _Gouge()
-        self.aside = _label("", Role.SMALL, "muted", elide=True, height=16)
-        self._grid = QGridLayout(self)
-        self._grid.setContentsMargins(0, 0, 0, 4)
-        self._grid.setHorizontalSpacing(6)
-        self._grid.setVerticalSpacing(0)
-        self._grid.setColumnStretch(1, 1)
-        self._wide: bool | None = None
-        self.set_aside(aside)
-
-    def set_aside(self, text: str) -> None:
-        self.aside.setText(text)
-        self.aside.setVisible(bool(text))
-        self._flow()
-
-    def _flow(self) -> None:
-        full = self.aside.full_text()
-        need = (
-            self.title.sizeHint().width() + 3 * 6 + self.aside.fontMetrics().horizontalAdvance(full)
-        )
-        wide = self.width() >= need
-        if wide == self._wide:
-            return
-        self._wide = wide
-        for w in (self.title, self.gouge, self.aside):
-            self._grid.removeWidget(w)
-        mid = Qt.AlignmentFlag.AlignVCenter
-        self._grid.addWidget(self.title, 0, 0)
-        if wide:
-            self._grid.addWidget(self.gouge, 0, 1, mid)
-            self._grid.addWidget(self.aside, 0, 2)
-        else:
-            self._grid.addWidget(self.gouge, 0, 1, 1, 2, mid)
-            self._grid.addWidget(self.aside, 1, 0, 1, 3)
-
-    def resizeEvent(self, event: QResizeEvent) -> None:
-        super().resizeEvent(event)
-        self._flow()
 
 
 class NamePlate(FocusVisible, QAbstractButton):
@@ -499,23 +439,17 @@ class Ledger(Stone):
         self.msg_title.setWordWrap(True)
         self.msg_body = _label("", Role.BODY, "text2")
         self.msg_body.setWordWrap(True)
-        self.add_button = QPushButton("Add a pair")
         self.engine_button = QPushButton("Open Engine settings")
         self.retry_button = QPushButton("Try again")
         ml.addWidget(self.msg_title)
         ml.addWidget(self.msg_body)
-        for b in (self.add_button, self.engine_button, self.retry_button):
-            b.setObjectName("msgbutton")  # theme.py keeps these 28 px
         for b in (self.engine_button, self.retry_button):
+            b.setObjectName("msgbutton")  # theme.py keeps these 28 px
             set_props(b, compact=True)
             b.setFixedHeight(28)
             ml.addSpacing(6)
             ml.addWidget(b, 0, Qt.AlignmentFlag.AlignLeft)
         ml.addStretch(1)
-        # first, with no spacing: alone in the block it sits at the top left
-        set_props(self.add_button, compact=True)
-        self.add_button.setFixedHeight(28)
-        ml.insertWidget(0, self.add_button, 0, Qt.AlignmentFlag.AlignLeft)
         self.body.addWidget(self.nums)
         self.body.addWidget(self.message)
         self.body.addStretch(1)
@@ -549,7 +483,6 @@ class StatsPanel(QWidget):
     open_engine_settings = Signal()
     try_again = Signal()
     compare = Signal()
-    add_pair = Signal()
 
     def __init__(self) -> None:
         super().__init__()
@@ -604,8 +537,6 @@ class StatsPanel(QWidget):
             outer.addWidget(w)
 
         self.engine_button.clicked.connect(self.open_engine_settings)
-        self.ledger.add_button.clicked.connect(self.add_pair)
-        self.add_button = self.ledger.add_button
         self.retry_button.clicked.connect(self.try_again)
         self.compare_button.clicked.connect(self.compare)
         self.compare_button.clicked.connect(lambda: self.offer(False))  # taken up
@@ -667,21 +598,19 @@ class StatsPanel(QWidget):
         self.hero.set_stats(None, why, working=self.working)  # the focused line must not hide
         self.pools.set_stats(None, why)
 
-    def blank(self, add: bool = False) -> None:
-        """No pair chosen: dashes and an empty ledger. `add`: none saved, so offer to add one."""
+    def blank(self) -> None:
+        """No pair chosen: dashes and an empty ledger."""
         self._no_numbers("Choose a pair first")
         self._note, self._behind, self._build_state = "", 0, "ok"
         self.ledger.nums.hide()
         for w in (self.msg_title, self.msg_body, self.engine_button, self.retry_button):
             w.hide()
-        self.add_button.setVisible(add)
-        self.ledger.message.setVisible(add)
+        self.ledger.message.hide()
         self._sync_foot()
 
     def show_message(self, title: str, body: str, *, engine: bool = False, error: bool = False,
                      retry: bool = False) -> None:  # fmt: skip
         self._no_numbers(title.lstrip("◆ ").rstrip("…."))
-        self.add_button.hide()
         self.msg_title.show()
         self.msg_title.setText(title)
         self.msg_title.setToolTip(ENGINE_OFF_TIP if engine else "")
@@ -733,6 +662,9 @@ class CharacterView(QWidget):
     open_tree = Signal()
     capture_changed = Signal(bool)  # a capture walk started (True) or ended (False)
     data_stale = Signal()  # something the page data is made from was written here
+    choose_guide = Signal()
+    engine_wanted = Signal()  # setup has begun: get the calculator meanwhile
+    walk_changed = Signal(object)  # Walk | None: what the overlay shows during setup
 
     def __init__(self, services: Any) -> None:
         super().__init__()
@@ -760,6 +692,21 @@ class CharacterView(QWidget):
         self._set = 1
         self._pick_error = ""  # a failed pick while no pair is chosen
         self._cap: dict[str, Any] | None = None  # capture mode: {order, i, got, who, gen}
+        self._asks: Setup | None = None  # what setup still needs; None = not its turn
+        self._asks_who = ""  # whom the page last asked about
+        self.closing = False  # the app is quitting: the services are about to go
+        self._resume = False  # the player wants what was put off
+        self._walks = 0  # how often they did
+        self._answers: set[str] = set()  # "who" | "attributes" being written: no second click
+        self._setup_on = False  # the page is laid out for setup
+        self._ready = False  # setup has just ended: say so until the player has seen it
+        self._editing = False  # the player opened their gems
+        self._engine_state = ""
+        self._downloading = False
+        self._twin = ""  # the copy that may be a second one of the same
+        self._walk: Walk | None = None
+        self._walk_paused = ""  # the player closed it on the overlay: how to go on
+        self._exclusive = False  # the game is in exclusive fullscreen
         self._compact = False
         self._said_no_stage = False  # what the doll's markers say now
         self._nudged = False
@@ -789,9 +736,14 @@ class CharacterView(QWidget):
         el.addStretch(1)
 
         page = QWidget()
-        cols = QHBoxLayout(page)
-        cols.setContentsMargins(8, 8, 8, 8)  # the masonry's outer margin; joints are 4 px
+        rows = QVBoxLayout(page)
+        rows.setContentsMargins(8, 8, 8, 8)  # the masonry's outer margin; joints are 4 px
+        rows.setSpacing(4)
+        cols = QHBoxLayout()
         cols.setSpacing(4)
+        rows.addLayout(cols, 1)
+        self.ask = AskBar()
+        rows.addWidget(self.ask)
         left, self._left = self._column()
         right, self._right = self._column()
         self.left_scroll, self.right_scroll = left, right
@@ -870,13 +822,23 @@ class CharacterView(QWidget):
             seg.addWidget(b)
         self.tally = _label("", Role.STATUS, "text2")
         self.copy_gear = QPushButton("Copy your gear")
-        set_props(self.copy_gear, compact=True)
-        self.copy_gear.setFixedHeight(28)
+        self.guide_button = QPushButton()  # setup only: the guide in use, to change it
+        self.paste_code = QPushButton("Paste a PoB code")  # setup only
+        self.paste_code.setToolTip("Copy the code first. It has your gear, gems and passives.")
+        self.finish_button = QPushButton("Finish setup")  # something is still open
+        self.gems_button = QPushButton("Gems")  # after setup: change them
+        ours = (self.guide_button, self.paste_code, self.finish_button, self.gems_button)
+        for b in (*ours, self.copy_gear):
+            set_props(b, compact=True)
+            b.setFixedHeight(28)
+        for b in ours:
+            b.hide()
         bar.addWidget(seg_box)
         bar.addWidget(self.mismatch_box, 100)  # takes the spare width while it shows
         bar.addStretch(1)
         bar.addWidget(self.tally)
-        bar.addWidget(self.copy_gear)
+        for b in (*ours, self.copy_gear):
+            bar.addWidget(b)
         self.no_gear = QFrame()
         ng = QVBoxLayout(self.no_gear)
         ng.setContentsMargins(0, 0, 0, 0)
@@ -896,6 +858,9 @@ class CharacterView(QWidget):
         self.tip = ItemTip(self.doll, self._tip_context)
         self.stats = StatsPanel()
         self._left.addWidget(self.stats)
+        self.gems = GemsPanel(self._services.gems_to_add)
+        self.gems.hide()
+        self._left.addWidget(self.gems)
         self._left.addStretch(1)
         self._right.addWidget(self.toolbar)
         self._right.addWidget(self.no_gear)
@@ -916,7 +881,6 @@ class CharacterView(QWidget):
         self.engine_button = self.stats.engine_button
         self.stats.try_again.connect(lambda: self.recompute(force=True))
         self.stats.compare.connect(self.open_calibration)
-        self.stats.add_pair.connect(lambda: self.open_pairs.emit(""))
         self.stats.hero.line.clicked.connect(self._open_skills)
         for b in (self.open_build_button, self.paste_button):
             b.clicked.connect(lambda: self.open_pairs.emit(self._pair_id()))
@@ -940,6 +904,11 @@ class CharacterView(QWidget):
         esc.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
         esc.activated.connect(self._escape)
         self.rail.go.connect(self._go)
+        self.ask.answered.connect(self._answered)
+        self.guide_button.clicked.connect(self.choose_guide)
+        self.paste_code.clicked.connect(self._paste)
+        self.gems_button.clicked.connect(self._open_gems)
+        self.finish_button.clicked.connect(self.finish_setup)
 
     # -- state in ---------------------------------------------------------------------------
 
@@ -960,7 +929,9 @@ class CharacterView(QWidget):
                     self._cap["gen"] = self._pair_gen()
             self.stats.set_sync_note("")
             self.reload_pairs()
-        if not self._render_pair(state) and log_found:  # a missing log is still said
+        paired = self._render_pair(state)
+        self._sync_setup()
+        if not paired and log_found:  # a missing log is still said
             return
         if not log_found:
             self._empty(*NO_LOG)
@@ -1040,19 +1011,19 @@ class CharacterView(QWidget):
         if self._cap is not None:
             self.end_capture()
         self.stack.setCurrentIndex(0)
-        self._blank(add=state.status == "none_saved")
+        self._blank()
         if state.status == "none_saved":
-            self.plate.set_prompt("No pair yet", "Add one in Settings")
+            self.plate.set_prompt("No character yet", "Choose one below")
         else:
             self._prompt_choice()
         return False
 
-    def _blank(self, add: bool = False) -> None:
+    def _blank(self) -> None:
         """No pair: dashes and empty wells, never another pair's numbers."""
         self._key = self._sig = None
         self._views, self._guide = {}, None
         self._picked = self.stats.working = None
-        self.stats.blank(add)
+        self.stats.blank()
         self.no_gear.hide()
         self.tally.hide()
         self.doll.unpin()
@@ -1068,6 +1039,7 @@ class CharacterView(QWidget):
     def refresh(self) -> None:
         """The window calls this when the page data changed; reads the cached value only."""
         self._show_steps()
+        self._sync_setup()
         if self._live is not None and self._views and self._no_stage() != self._said_no_stage:
             self.render_doll()
         if self._live is not None and self._services.page_data().main_skill != self._shown_skill:
@@ -1131,7 +1103,7 @@ class CharacterView(QWidget):
         if getattr(self._live, "gear", None) is not None:
             # a slot the loaded build has no item for is known empty, as on the doll
             steps = tuple(s for s in steps if s.kind != "unread")
-        self.rail.set_steps(steps)
+        self.rail.set_steps(() if self._setup_on else steps)
 
     def _go(self, target: str) -> None:
         kind, _, key = target.partition(":")
@@ -1169,7 +1141,7 @@ class CharacterView(QWidget):
         if state is None:
             return
         if state.status == "none_saved":
-            self.open_pairs.emit("")
+            self.ask.name.setFocus()
             return
         menu = self.pair_menu = PairMenu(self, self.plate.width())
         characters = [p.character for p in self._pair_list]
@@ -1229,9 +1201,23 @@ class CharacterView(QWidget):
     def _fit_toolbar(self) -> None:
         """A warning needs the row: the slot count waits (unknown slots still show on the doll),
         and so does the copy button while it is blocked anyway, or in a narrow window."""
-        warned = not self.mismatch_box.isHidden()
-        self.tally.setVisible(not warned and self.no_gear.isHidden())
-        self.copy_gear.setVisible(not (warned and (self._blocked or self._compact)))
+        warned, asks = not self.mismatch_box.isHidden(), self._asks
+        self.tally.setVisible(not (warned or self._setup_on) and self.no_gear.isHidden())
+        self.copy_gear.setVisible(
+            not self._setup_on and not (warned and (self._blocked or self._compact))
+        )
+        paired = asks is not None and asks.step != "who"
+        self.guide_button.setVisible(self._setup_on and paired and "guide" != asks.step)
+        self.paste_code.setVisible(self._setup_on and paired and not asks.has_build)
+        plain = paired and not (self._setup_on or warned)
+        self.finish_button.setVisible(plain and bool(asks.later))
+        if plain and asks.later:
+            only = asks.later == {"attributes"}
+            self.finish_button.setText("Attributes" if only else "Finish setup")
+        # with a PoB build the gems are its own; not confirmed, they are part of the setup
+        self.gems_button.setVisible(
+            plain and not asks.has_build and not asks.later & {"gear", "gems"}
+        )
 
     def _write_pair(self, fn: Any, tag: str = "pair_write") -> None:
         self._pick_error = ""
@@ -1246,12 +1232,15 @@ class CharacterView(QWidget):
     def set_engine(self, status: Any) -> None:
         """The engine line comes only from the facade's engine_status, never the live tick."""
         was = (self._engine_ready, self._engine_version)
+        moved, self._engine_state = status.state != self._engine_state, status.state
         self._engine_ready = status.state in ("ready", "update_available")
         self._engine_version = status.active_version
         if self._live is not None:
             self.render_stats()
             if self._engine_ready and was != (True, self._engine_version):
                 self.recompute()
+        if moved and self._pair_state is not None:
+            self._sync_setup()
 
     # -- slots ------------------------------------------------------------------------------
 
@@ -1274,6 +1263,7 @@ class CharacterView(QWidget):
             return
         self._key = key
         self._views, self._guide = views, guide
+        self._sync_setup()
         if any(v.weapon_set == 3 for v in self._views.values()):
             self.set_buttons[3].show()
         else:
@@ -1307,7 +1297,8 @@ class CharacterView(QWidget):
     def render_doll(self) -> None:
         level = self._live.level if self._live else None
         self.no_gear.setVisible(
-            all(v.source == "unknown" for v in self._views.values()) and not self._cap
+            all(v.source == "unknown" for v in self._views.values())
+            and not (self._cap or self._setup_on)
         )
         views = self._doll_views()
         markers = {}
@@ -1316,9 +1307,15 @@ class CharacterView(QWidget):
             m = marker_for(sv, self._guide, level, self._said_no_stage)
             markers[slot] = (m.tone, m.spoken)
         self.doll.set_gear(views, self._set, markers)
+        # no answer rests on a flask or a charm: without a build they are only the guide's business
+        quiet = set()
+        if getattr(self._live, "gear", None) is None:
+            wanted = () if self._setup_on else SMALL_SLOTS
+            quiet = set(SMALL_SLOTS) - {s for s in wanted if _target(self._guide, s, level)}
+        self.doll.set_quiet(quiet)
         for n, b in self.set_buttons.items():
             b.setChecked(n == self._set)
-        cells = self.doll.cells.values()
+        cells = [c for c in self.doll.cells.values() if not (c.quiet and c.unknown)]
         known = sum(c.ghost or c.view.source != "unknown" for c in cells)
         self.tally.setText(f"{known}/{len(cells)} known")
         self.tally.setToolTip(f"{known} of {len(cells)} slots known")
@@ -1408,6 +1405,8 @@ class CharacterView(QWidget):
         """Ask the engine for fresh numbers, off the UI thread. Only when something changed."""
         if self._live is None or not self._engine_ready:
             return
+        if self._setup_on and self._asks is not None and self._asks.step in ("guide", "gear"):
+            return  # half a character: its numbers would be nobody's
         sig = self._signature()
         if self._computing:
             self._dirty = self._dirty or force or sig != self._sig
@@ -1441,6 +1440,7 @@ class CharacterView(QWidget):
                 return
             self._picked = None
             self.render_stats()
+        self._answers.discard({"pair_write": "who"}.get(tag, tag))
         if tag in ("pair_write", "remade", "main_skill"):
             if tag == "remade":
                 cleared, self._answering = self._answering, None
@@ -1456,7 +1456,7 @@ class CharacterView(QWidget):
                 if isinstance(error, sqlite3.OperationalError):
                     text = NOT_SAVED
                 self.stats.set_sync_note(f"✕ {text}")
-                self._announce(text)
+                self._announce(text, error=True)
                 if getattr(self._pair_state, "status", "") == "none_active":
                     self._pick_error = f"✕ {text}"
                     self._prompt_choice()
@@ -1471,12 +1471,16 @@ class CharacterView(QWidget):
             self.reload(force=True)
             self.pairs_changed_here.emit()
             return
+        if tag == "attributes":
+            self._attributes_done(result, error)
+            return
         self._computing = False
         if self._dirty:
             self._dirty = False
             self._sig = None
             self.recompute()
         self.render_stats()
+        self._sync_setup()
         self.tip.values_landed()
         if self._picked is not None:
             self.data_stale.emit()  # the page still names the old skill
@@ -1616,11 +1620,18 @@ class CharacterView(QWidget):
 
     def _paint_capture(self) -> None:
         """The cell the walk is waiting on shows a dashed ember frame and "Copy now"."""
-        self.doll.set_awaiting([self._current()] if self._cap else [])
+        asks, slot = self._asks, None
+        if self._cap is not None:
+            slot = self._current()
+        elif self._setup_on and asks is not None and asks.step == "gear" and asks.next:
+            slot = asks.next.slot
+        self.doll.set_awaiting([slot] if slot else [])
 
     def on_clipboard_text(self, text: str) -> bool:
         """Capture mode owns the clipboard: returns True when the text was handled here."""
-        if self._cap is None or not self.isVisible():  # a hidden window must not eat copies
+        if self._cap is None:
+            return self._setup_copy(text)
+        if not self.isVisible():  # a hidden window must not eat copies
             return False
         if not text.strip():
             return True
@@ -1724,6 +1735,289 @@ class CharacterView(QWidget):
         self.data_stale.emit()
         self.reload(force=True)
 
-    def _announce(self, text: str) -> None:
+    def _announce(self, text: str, error: bool = False) -> None:
+        if self._setup_on and text:
+            self.ask.say(text, error)
+            return
         self.announce.setText(text)
         self.announce.setVisible(bool(text))
+
+    # -- setup (docs/design/easier-plan.md, S4) -----------------------------------------------
+
+    def _sync_setup(self) -> None:
+        """What the page asks for now. Called whenever something it depends on may have changed;
+        with nothing left to ask, the page is the plain Character page."""
+        if self.closing:
+            return
+        state = self._pair_state
+        status = getattr(state, "status", "")
+        asks = None
+        if status == "none_saved" or (status == "ok" and not state.remade):
+            asks = self._services.setup_state()
+        before, self._asks = self._asks, asks
+        # made again, it is another character too
+        who = asks.who if asks is not None else "" if status == "ok" else self._asks_who
+        if who != self._asks_who:
+            self._asks_who, self._twin, self._editing = who, "", False
+            self.ask.reset()
+            self.gems.load(None, False)
+            if self._walk is not None:
+                self._walk = replace(self._walk, note="", error=False)
+        self._editing = self._editing and asks is not None and not asks.has_build
+        open_ = asks is not None and asks.step != "ready"
+        # a PoB build has nearly all of it: then only a setup that has begun goes on
+        started = self._setup_on or self._resume
+        on = self._editing or (open_ and (started or not asks.has_build))
+        self._resume = False
+        if asks is None or open_:
+            self._ready = False
+        elif self._setup_on and not on and before is not None and before.step != "ready":
+            self._ready = True
+        if asks is not None and not (open_ or asks.done or asks.has_build):
+            try:
+                self._services.setup_done()
+            except (PairError, sqlite3.OperationalError):
+                pass  # it is asked once more than needed
+        if on != self._setup_on:
+            self._setup_on = on
+            self.stats.setVisible(not on)
+            self.gems.setVisible(on)
+            self.announce.hide()
+            self._show_steps()
+            if self._views:
+                self.render_doll()
+        self._fit_toolbar()
+        self._paint_capture()
+        if on:
+            self._show_question(asks)
+        elif self._ready:
+            self.ask.ask("ready", asks)
+        else:
+            self.ask.hide()
+        self._show_walk(before)
+        if before is not None and asks is not None and before.step != asks.step:
+            self.recompute()  # it waited for the gear
+
+    def _show_question(self, asks: Setup) -> None:
+        step = "gems" if self._editing else asks.step
+        paired = asks.step != "who"
+        self.gems.load(self._services.own_gems() if paired else None, paired, asks.who)
+        busy, failed = step == "engine" and self._downloading, ""
+        if step == "attributes":
+            busy = self._computing or self._services.build_stats() is None
+            busy = busy or "attributes" in self._answers
+            failed = "" if self._computing else self._services.build_stats_error() or ""
+        moved = step != self.ask.step or self.ask.isHidden()
+        paused = self._walk_paused if step == "gear" else ""
+        self.ask.ask(step, asks, editing=self._editing, busy=busy, paused=paused, failed=failed)
+        self.ask.setVisible(self._cap is None)
+        panel = self._services.page_data().panel
+        if moved:  # the file is read once a question, not every second
+            self._exclusive = self._services.game_display_mode() == "fullscreen"
+        level = getattr(self._live, "level", None)
+        self.ask.set_warning(
+            FULLSCREEN if self._exclusive else NO_LEVEL if paired and level is None else ""
+        )
+        self.ask.set_next(self._next_in_guide(panel) if paired else "")
+        self.guide_button.setText(
+            self.guide_button.fontMetrics().elidedText(
+                asks.guide or "Choose a guide", Qt.TextElideMode.ElideRight, 200
+            )
+        )
+        self.guide_button.setToolTip(f"Guide: {asks.guide}" if asks.guide else "")
+
+    @staticmethod
+    def _next_in_guide(panel: Any) -> str:
+        from poecoach.ui.overlay import step_words  # it is built from this module
+
+        return step_words(panel)
+
+    def _show_walk(self, before: Setup | None) -> None:
+        """Tell the overlay which slot to copy, and once that all are."""
+        asks, walk = self._asks, None
+        step = asks.step if asks is not None and self._setup_on and not self._editing else ""
+        if step == "gear" or (self._walk is not None and step == "gems"):
+            slots = tuple((s.slot, s.state != "needed") for s in asks.slots)
+            slot = asks.next if step == "gear" else None
+            said = self._walk
+            note, error = (said.note, said.error) if said is not None else ("", False)
+            words = slot_words(slot) if slot else ""
+            key = f"{asks.who} {self._walks}"
+            walk = Walk(key, slots, slot and slot.slot, words, note, error)
+        if walk != self._walk:
+            self._walk = walk
+            self.walk_changed.emit(walk)
+
+    def _answered(self, step: str, answer: Any) -> None:
+        """The player pressed something on the bar."""
+        if step != "engine":
+            self._fetch_engine(step != "later")
+        if step == "who":
+            self._follow(answer)
+        elif step == "guide":
+            self.choose_guide.emit()
+        elif step == "engine":
+            self.engine_wanted.emit()
+        elif step == "ready":
+            self._ready = False
+            self._sync_setup()
+        elif step == "attributes" and answer is None:
+            self.recompute(force=True)
+            self._sync_setup()
+        elif step == "attributes" and "attributes" not in self._answers:
+            self._answers.add("attributes")
+            gen = self._asks.gen if self._asks is not None else None
+            self._write_pair(
+                lambda: self._services.set_attributes(answer, pair_gen=gen), "attributes"
+            )
+        elif step == "later" and self._editing:
+            self._editing = False
+            self.gems.forget()
+            self._sync_setup()
+        else:
+            self._write_setup(step, answer)
+
+    def _fetch_engine(self, start: bool) -> None:
+        """The calculator's download starts by itself after the first answer, never when the app
+        does, and once: a Cancel or a "Later" stands, also after a restart."""
+        s = self._services
+        if self._engine_state != "not_installed" or s.get_setting("setup.engine_asked"):
+            return
+        try:
+            s.set_setting("setup.engine_asked", True)
+        except sqlite3.OperationalError:
+            return  # another process holds the database: with the next answer
+        if start:
+            self.engine_wanted.emit()
+
+    def _follow(self, name: str) -> None:
+        """Follow `name`: the pair it has, else a new one. Once, however often it is clicked."""
+        if "who" in self._answers:
+            return
+        self._answers.add("who")
+        s = self._services
+
+        def follow() -> None:
+            known = next((p for p in s.list_pairs() if p.character == name), None)
+            if known is None:
+                s.create_pair(name, activate=True)
+            elif not known.active:
+                s.activate_pair(known.id)
+
+        self._write_pair(follow)
+
+    def _write_setup(self, step: str, answer: Any) -> None:
+        """The answers that are one small write."""
+        s, asks = self._services, self._asks
+        if asks is None:
+            return
+        gen = asks.gen
+        if step == "gear" and answer == "twin":
+            if self._twin:
+                self._setup_copy(self._twin, twin=True)
+            self.data_stale.emit()
+            return
+        try:
+            if step == "later":
+                s.setup_later(answer)
+            elif step == "gems":
+                s.set_own_gems(self.gems.value(), pair_gen=gen)
+                self._editing = False
+            elif asks.next is not None:
+                s.nothing_worn(asks.next.slot, pair_gen=gen)
+        except PairError as e:
+            self._announce(str(e), error=True)
+            return
+        except sqlite3.OperationalError:
+            self._announce(NOT_SAVED, error=True)
+            return
+        self._sync_setup()
+        if step == "gems":
+            self.recompute(force=True)
+        self.data_stale.emit()
+
+    def _setup_copy(self, text: str, twin: bool = False) -> bool:
+        """A copy in the game while setup asks for gear, or for gems: is it one of those?"""
+        asks = self._asks
+        if not self._setup_on or asks is None or self.stack.currentIndex() != 0:
+            return False
+        # The overlay says that a copy counts as worn, so this page may be hidden behind the game.
+        # Closed there, or not to be seen, it doesn't count.
+        gear = asks.step == "gear" and not self._editing and not self._walk_paused
+        gems = self.isVisible() and (self._editing or asks.step == "gems")
+        if not (gear or twin or (gems and _GEM_TEXT.search(text))):
+            return False
+        if not text.strip():
+            return True
+        self._twin = ""
+        try:
+            result = self._services.capture_worn(text, asks.gen, twin=twin)
+        except PairError as e:
+            self._say_copy(str(e), error=True)
+            return True
+        except sqlite3.OperationalError:
+            self._say_copy(NOT_SAVED, error=True)
+            return True
+        if result.reason_code == "duplicate" and result.slot is not None:
+            self._twin = text
+        self._say_copy(result.message, error=not result.ok)
+        if result.ok:
+            self.reload(force=True)
+            self._sync_setup()
+        self.ask.offer_twin(bool(self._twin))
+        return True
+
+    def pause_walk(self, how: str) -> None:
+        """The player closed the gear list on the overlay; `how` to go on, "" when it is back."""
+        self._walk_paused = how
+        if self._asks is not None:
+            self._sync_setup()
+
+    def _say_copy(self, text: str, error: bool) -> None:
+        self.ask.say(text, error)
+        if self._walk is not None:
+            self._walk = replace(self._walk, note=text, error=error)
+            self.walk_changed.emit(self._walk)
+
+    def _attributes_done(self, fits: bool | None, error: Exception | None) -> None:
+        if error is not None:
+            known = isinstance(error, PairError)
+            self.ask.say(str(error) if known else "Something went wrong.", error=True)
+        elif not fits:
+            self.ask.say(NO_MATCH, error=True)
+        else:
+            self.recompute(force=True)
+            self._sync_setup()
+            self.data_stale.emit()
+
+    def _paste(self) -> None:
+        """The PoB code on the clipboard: the player pressed the button for it."""
+        text = QGuiApplication.clipboard().text()
+        self._write_pair(lambda: self._services.paste_pob_code(text))
+
+    def _open_gems(self) -> None:
+        self._editing = True
+        self._sync_setup()
+
+    def finish_setup(self) -> None:
+        """Ask the steps that were put off again."""
+        if self._asks is None or not self._asks.later:
+            return
+        try:
+            self._services.setup_again()
+        except sqlite3.OperationalError:
+            self._say_not_saved()
+            return
+        self._resume, self._walks = True, self._walks + 1
+        self._sync_setup()
+
+    def set_download(self, running: bool, done: int = 0, total: int = 0) -> None:
+        """The calculator is on its way, from the window that fetches it."""
+        moved, self._downloading = running != self._downloading, running
+        self.ask.set_download(running, done, total)
+        if moved:
+            self._sync_setup()
+
+    def download_failed(self, text: str) -> None:
+        if self._setup_on:
+            self.ask.say(text, error=True)

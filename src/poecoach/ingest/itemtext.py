@@ -159,6 +159,14 @@ def _num(s: str) -> float | int:
     return int(f) if f.is_integer() else f
 
 
+def is_foreign(text: str) -> bool:
+    """An item the game wrote in another language: its sections, without an English header."""
+    lines = [line.strip() for line in text.splitlines()]
+    return SECTION_SEP in lines and not any(
+        line.startswith(("Item Class:", "Rarity:")) for line in lines
+    )
+
+
 def parse_item(text: str) -> ParsedItem | ParseError:
     """Parse clipboard text. Never raises: anything that is not an item gives a ParseError."""
     if not isinstance(text, str) or "Rarity:" not in text:

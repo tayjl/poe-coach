@@ -109,6 +109,35 @@ Worse. The same answer on at least 21 with a full log, 20 without the last 15% o
 half the log or none. The two real guides (a Duelist and an Infernalist, four stages, borrowed gear) were compared with
 their own full log, not with a PoB save, so they show that a late log is safe, not that the numbers match PoB.
 
+## S4: as built (2026-12-23)
+
+`core/setup.py` says what to ask, `ui/setup.py` has the bar and the gems, `CharacterView._sync_setup` puts them on the page.
+
+- **One question at a time,** in a bar along the bottom of the Character page: who, guide, gear, gems, calculator, attributes.
+  The gems take the place of the stats until setup is over. Each question but the first can wait ("Later"). "Paste a PoB
+  code" ends most of it at once. With a PoB build nothing opens by itself.
+- **The first next step shows after two answers,** who and guide, also while the calculator is still loading. Its download starts
+  after the first answer, never at app start, and by itself only once, also over restarts: after Cancel, "Later" or a failure
+  there is a button.
+- **Gear:** the ten main slots in any order. A copy goes in the first slot that nobody has said anything about and never replaces
+  a known item. A second copy of the same ring asks "I wear two of these". Flasks and charms aren't asked: no answer rests
+  on them.
+- **A copy counts as worn only while the overlay says so.** It opens by itself with what is left to copy, also when the app's page
+  is hidden. Closed by the player, or with the game in exclusive fullscreen, copies are checked as loot again and the bar
+  says how to go on. Otherwise loot could become worn gear unseen. A closed list stays closed.
+- **Nothing goes over to another character:** unsaved ticks, a copied ring and typed numbers are dropped on a switch and on a
+  remake.
+- **Gems** start as the guide's. Untick what isn't there, change a level, add a skill or a support by name. A level that isn't touched
+  follows the character. "Gems" in the toolbar opens them again at any time.
+- **Attributes** are asked last, once all gear is known and the numbers are in. Three that don't fit the gear are refused. If the
+  numbers fail, the bar says why and offers "Try again".
+- **Setup never comes back by itself.** What opens up later (another Attribute passive, a cleared slot) shows as "Finish setup" or
+  "Attributes" in the toolbar. A character made again starts over.
+- **With gear and gems told, the guide compares:** "Add X" for what is missing, as with a PoB build. Before that it only names
+  what it lists. Weapon set 2, flasks and charms stay "not checked", as nobody asked for them.
+- Also: a game in exclusive fullscreen is said, an item in another language says so, and the game's log is found through Steam's own
+  setting or beside the running game.
+
 ## What stays weak
 
 - Guides and trading open in the browser: the sites' terms rule out fetching, and trade search was dropped (2026-12-23).

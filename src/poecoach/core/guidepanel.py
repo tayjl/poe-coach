@@ -23,6 +23,7 @@ from poecoach.core.models import (
     StageView,
     Verdict,
 )
+from poecoach.core.setup import SLOTS as SETUP_SLOTS
 from poecoach.core.skillspage import SkillsPage
 from poecoach.core.treepage import TreePage
 from poecoach.guide.lines import check_priorities, priorities, top_priorities
@@ -180,6 +181,7 @@ class GuidePanel:
     numbers: str = "no_build"  # ready | loading | failed | no_build
     # no_build only. True: numbers from the log and copied gear; False: the engine failed at them
     own_numbers: bool | None = None
+    own_gear: bool = False  # no_build only: the player told the gear and gems in setup
     gear: tuple[GearRow, ...] = ()
     open_slots: tuple[OpenSlot, ...] = ()
     skills: SkillsPage | None = None
@@ -199,6 +201,11 @@ class GuidePanel:
         """Can an item be judged now?"""
         return self.numbers == "ready" or bool(self.own_numbers)
 
+    @property
+    def compared(self) -> bool:
+        """Is it known what the character has? Then a step can say what to add."""
+        return self.numbers != "no_build" or self.own_gear
+
 
 def build_guide_panel(
     *,
@@ -215,6 +222,7 @@ def build_guide_panel(
     slots: Sequence[SlotView],
     items: Mapping[str, ParsedItem],
     has_build: bool,
+    own_gear: bool = False,
     engine_state: str,
     stats_error: str | None,
     stats: BuildStats | None,
@@ -293,6 +301,7 @@ def build_guide_panel(
         level=level,
         numbers=numbers,
         own_numbers=own_numbers,
+        own_gear=own_gear and not has_build,
         last=last,
         character=pair.character if pair and family else None,  # only stages need it
         uniques=_uniques(shown, items),
@@ -309,7 +318,8 @@ def build_guide_panel(
         if found and found.ordinal != stage.ordinal and not told_apart_by_hand(found, stage):
             auto = found.label
     by_hand_next = next_stage and told_apart_by_hand(stage, next_stage)
-    gear = _gear(stage, view, slots, items, level, has_build)
+    known = has_build or own_gear
+    gear = _gear(stage, view, slots, items, level, has_build, known)
     judged = last_verdict if last_card_name and numbers == "ready" else None
     answer = judged.answer if judged else None
     advice = []
@@ -341,8 +351,8 @@ def build_guide_panel(
         gear_count = None
 
     changes = []
-    # without a build there is nothing to compare with: no changes and no points to spend
-    compared = has_build and skills is not None and not skills.missing
+    # nothing to compare with: no changes and no points to spend
+    compared = known and skills is not None and not skills.missing
     if compared:
         # a gem that unlocks later is not asked for yet
         changes = [c for c in skills.changes if c.stage is None and not _later(c.from_level, level)]
@@ -350,7 +360,7 @@ def build_guide_panel(
     tree_count, run = _tree_now(tree) if has_build else (None, None)
 
     steps = []
-    if not has_build:  # names only: the UI drops the verb
+    if not known:  # names only: the UI drops the verb
         wanted = [r for r in gear if r.state not in ("worn", "later", "open")]
     # uniques, then empty slots, then items that lack a stat; the guide's order within each.
     # Plain flasks and charms last: a belt may not have the slot.
@@ -369,7 +379,7 @@ def build_guide_panel(
         c = changes[0]
         where = None if c.kind == "add_skill" else c.skill
         steps.append(PanelStep("skills", _CHANGE_KINDS[c.kind], c.gem, where, None, c.skill))
-    elif not has_build and skills is not None:
+    elif not known and skills is not None:
         if first := next((r for r in skills.rows if not _later(r.from_level, level)), None):
             steps.append(PanelStep("skills", "add_skill", first.name, None, None, first.name))
     if run is not None and tree_count:
@@ -433,6 +443,7 @@ def _gear(
     items: Mapping[str, ParsedItem],
     level: int | None,
     has_build: bool,
+    known: bool,
 ) -> tuple[GearRow, ...]:
     named: dict[str, list[Slot]] = {}
     for s in stage.build.slots:
@@ -451,8 +462,10 @@ def _gear(
         mods: tuple[ModMark, ...] = ()
         more: tuple[ModMark, ...] = ()
         hit = total = 0
-        # nothing known for the slot: a build would list what is worn there
-        empty = "get" if has_build else "unknown"
+        # nothing known for the slot: a build would list what is worn there, and so would setup for
+        # those it asks for
+        told = has_build or (known and slot in SETUP_SLOTS)
+        empty = "get" if told else "unknown"
         if gs.unique_name:
             match = None if later else _wearing(gs, worn, items)
             if later:

@@ -187,8 +187,8 @@ def test_no_build_shows_the_guide(make):
     rows = (SkillRow("Earthshatter", None, (GemRow("Heft", None),), main=True),)
     page = make(page_of(rows=rows, changes=(), build_at=None, missing="no_build"))
     assert numbers(page) == (DASH, DASH)
-    assert page.next_note.text() == "No gems read yet\nImport your PoB build"
-    assert "Import it again" in page.next_note.toolTip()
+    assert page.next_note.text() == "No gems read yet\nSee the Character tab"
+    assert "in setup" in page.next_note.toolTip()
     row = page.list.rows[0]
     assert (row.state_pip.kind, row.pips[0].kind, row.level.text()) == ("hollow", "hollow", DASH)
     assert page.head.aside.full_text() == "Guide" and not shown_changes(page)
@@ -198,13 +198,13 @@ def test_neither(make):
     page = make(SkillsPage(missing="neither"))
     assert page.message.isVisible() and not page.list.isVisible()
     assert page.msg_title.text() == "No skills yet"
-    assert page.msg_body.text() == "Import your PoB build"
+    assert page.msg_body.text() == "See the Character tab"
     assert numbers(page) == (DASH, DASH) and not page.next_note.isVisible()
 
 
 @pytest.mark.parametrize(
     ("status", "title", "button"),
-    [("none_saved", "No pair yet", True), ("none_active", "Choose a pair", False)],
+    [("none_saved", "No character yet", True), ("none_active", "Choose a pair", False)],
 )
 def test_no_pair(make, services, status, title, button):
     services.state = PairState(status, None, None, ())

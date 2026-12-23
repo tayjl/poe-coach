@@ -362,6 +362,18 @@ def test_three_numbers_settle_the_attribute_passives(dressed):
     assert dressed._own_build().assumed.attributes == 22
 
 
+def test_setup_ends_with_the_three_numbers(dressed):
+    """With all gear and gems told, the attributes are the last thing to ask."""
+    assert dressed.setup_state().step == "gems"
+    dressed.set_own_gems(dressed.own_gems().groups)
+    assert dressed.setup_state().step == "attributes"
+    dressed._loaded = None
+    dressed.refresh_build_stats()
+    stats = dressed.build_stats()
+    assert dressed.set_attributes({"str": stats.str_, "dex": stats.dex, "int": stats.int_})
+    assert dressed.setup_state().step == "ready"
+
+
 def test_the_players_own_gems_count(dressed):
     def dps():
         dressed._loaded, dressed._listing = None, {}

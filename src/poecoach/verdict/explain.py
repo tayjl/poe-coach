@@ -13,7 +13,7 @@ ATTRIBUTES = {"str": "Strength", "dex": "Dexterity", "int": "Intelligence"}
 # Every refusal code -> why there is no answer and what to do about it. {} = Finding.subject.
 REFUSALS = {
     "unidentified": "Identify it first; its mods are hidden.",
-    "no_build": "No gear synced yet. Import your character in Path of Building 2, "
+    "no_build": "No gear known yet. Finish setup on the Character tab, "
     "or paste a PoB code (Settings → Pairs).",
     "bad_build": "Path of Building can't load your build.",
     "tree_version": "Path of Building doesn't have your build's passive tree version.",
