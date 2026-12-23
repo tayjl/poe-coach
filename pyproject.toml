@@ -10,6 +10,7 @@ authors = [
 ]
 requires-python = ">=3.11"
 dependencies = [
+    "keyring>=25.7.0",
     "pyside6>=6.12.1",
 ]
 
@@ -22,6 +23,11 @@ poecoach = "poecoach.cli.main:main"
 [project.gui-scripts]
 poecoach-app = "poecoach.ui.app:main"
 
+[project.optional-dependencies]
+mcp = [
+    "mcp>=2.4.1",
+]
+
 [build-system]
 requires = ["uv_build>=0.12.9,<0.13.0"]
 build-backend = "uv_build"
@@ -32,6 +38,9 @@ dev = [
     "pytest-qt>=4.5.0",
     "ruff>=0.17.8",
 ]
+package = [
+    "pyinstaller>=6.22.3",
+]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
@@ -41,7 +50,7 @@ markers = ["pob: needs the managed PoB2 engine"]
 target-version = "py311"
 line-length = 100
 # Design-time probe scripts are kept as records, not app code.
-extend-exclude = ["docs/design", ".hermes-handoff"]
+extend-exclude = ["docs/design", ".handoff"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B"]

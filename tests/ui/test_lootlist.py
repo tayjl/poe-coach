@@ -3,21 +3,37 @@ from __future__ import annotations
 from datetime import UTC, datetime, timedelta
 
 import pytest
+from conftest import KINDS, verdict
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QAccessible, QColor, QIcon
 
 from poecoach.core.services import CardHistoryRow, Method, VerdictKind
-from poecoach.ui.lootlist import LootFilter, LootList, fmt_age, fmt_delta
+from poecoach.ui.lootlist import (
+    FILTERS,
+    NO_ANSWER_TIP,
+    OLD_TIP,
+    LootFilter,
+    LootList,
+    fmt_age,
+    fmt_delta,
+    row_key,
+)
 from poecoach.ui.theme import BAD, BONE, BONE_2, BONE_3, GOOD, IRON, IRON_DIM, QSS
 
 NOW = datetime(2026, 12, 22, 12, 0, tzinfo=UTC)
 
 
-def row(i: int, kind: str = "upgrade", **kw) -> CardHistoryRow:
+def old(i: int, kind: str = "upgrade", **kw) -> CardHistoryRow:
+    """A check from before there were answers."""
     kw.setdefault("at", (NOW - timedelta(minutes=5 * i)).isoformat())
     kw.setdefault("item_name", f"Item {i}")
     kw.setdefault("method", Method.POB)
     return CardHistoryRow(id=1000 - i, kind=VerdictKind(kind), **kw)
+
+
+def row(i: int, outcome: str = "better", lead: str = "build", **kw) -> CardHistoryRow:
+    kind = KINDS.get(outcome, "sidegrade")
+    return old(i, kind, verdict=verdict(outcome, lead=lead), **kw)
 
 
 def rows(n: int) -> list[CardHistoryRow]:
@@ -42,6 +58,8 @@ def make(qtbot, data, size=(788, 652), compact=False) -> LootList:
         (-0.2, False, ("0%", BONE_2)),
         (1.0, True, ("~+1%", GOOD)),
         (None, True, ("–", BONE_2)),
+        (-8.5, False, ("−9%", BAD)),  # as on the card
+        (1200.0, False, (">999%", GOOD)),
     ],
 )
 def test_delta(pct, rough, want):
@@ -115,9 +133,9 @@ def test_refresh_keeps_an_older_row_and_follows_the_newest(qtbot):
 
 
 def test_filter_narrows_and_selects_the_newest(qtbot):
-    w = make(qtbot, [row(0), row(1, "skip"), row(2, "fix_resists"), row(3, "sidegrade")])
+    w = make(qtbot, [row(0), row(1, "worse"), old(2, "fix_resists"), row(3, "trade_off")])
     qtbot.keyClick(w.view, Qt.Key.Key_End)
-    w.set_filter("sidegrade")
+    w.set_filter("trade_off")
     assert [r.id for r in w.view.rows] == [998, 997]
     assert w.current().id == 998
 
@@ -128,10 +146,18 @@ def test_empty(qtbot):
 
 
 def test_row_accessible_name(qtbot):
-    data = [row(1, "guide_pick", method=Method.ROUGH, dps_pct=12, item_name="Dire Knot")]
+    data = [
+        row(1, dps_pct=12, item_name="Dire Knot"),
+        row(2, "worse", "guide_keep"),
+        old(3, "guide_pick", method=Method.ROUGH, dps_pct=12),
+    ]
     w = make(qtbot, data)
-    child = QAccessible.queryAccessibleInterface(w.view).child(0)
-    assert child.text(QAccessible.Text.Name) == "Guide pick: Dire Knot, DPS ~+12%, EHP –, 5m"
+    view = QAccessible.queryAccessibleInterface(w.view)
+    assert [view.child(i).text(QAccessible.Text.Name) for i in range(3)] == [
+        "Better, likely: Dire Knot, DPS +12%, EHP –, 5m",
+        "Keep your guide pick: Item 2, DPS –, EHP –, 10m",  # the build's certainty is not its own
+        "Guide pick, older check: Item 3, DPS ~+12%, EHP –, 15m",
+    ]
 
 
 def test_tooltips(qtbot):
@@ -141,21 +167,40 @@ def test_tooltips(qtbot):
     assert "Dec 2026" in w.view.tip_at(w.view.viewport().width() - 20, 20)
 
 
+def test_an_old_row_is_outlined_and_says_how_to_get_an_answer(qtbot):
+    data = [row(0), old(1), old(2, "unknown"), row(3, "cant_tell")]
+    w = make(qtbot, data)
+    tips = [w.view.tip_at(12, 20 + 42 * i) for i in range(4)]
+    assert tips == ["Better · Likely", OLD_TIP, NO_ANSWER_TIP, "Can't tell"]
+    image = w.view.viewport().grab().toImage()
+    middle = [image.pixelColor(18, 42 * i + 24).name().upper() for i in range(2)]
+    assert middle[0] == GOOD and middle[1] != GOOD
+
+
+@pytest.mark.parametrize("kind", VerdictKind)
+def test_every_old_kind_has_its_filter(qtbot, kind):
+    key = row_key(old(0, kind))
+    assert key == "cant_tell" or sum(key in keys for _, _, keys in FILTERS) == 1
+
+
 def test_filter_counts_and_disabled(qtbot):
     f = LootFilter()
     qtbot.addWidget(f)
     assert f.buttons["all"].text() == "All 0" and f.buttons["all"].isChecked()
     assert not any(b.isEnabled() for k, b in f.buttons.items() if k != "all")
-    f.set_rows([row(0), row(1, "fix_resists"), row(2, "sidegrade"), row(3, "unknown")])
+    leads = (row(4, "worse", "guide_pick"), row(5, "better", "guide_keep"))
+    rows = [row(0), old(1, "fix_resists"), row(2, "trade_off"), row(3, "cant_tell"), *leads]
+    f.set_rows(rows)
     assert [b.accessibleName() for b in f.buttons.values()] == [
-        "All: 4",
-        "Upgrade: 1",
-        "Guide pick: 0",
-        "Sidegrade: 2",
-        "Later: 0",
-        "Skip: 0",
+        "All: 6",
+        "Better: 1",
+        "Guide pick: 2",
+        "Trade-off: 2",
+        "About the same: 0",
+        "Not yet: 0",
+        "Worse: 0",
     ]
-    assert not f.buttons["skip"].isEnabled()
+    assert not f.buttons["worse"].isEnabled()
     assert f.accessibleName() == "Show"
 
 
@@ -164,7 +209,7 @@ def test_a_disabled_filter_looks_disabled(qtbot):
     qtbot.addWidget(f)
     f.setStyleSheet(QSS)
     f.show()
-    image = f.buttons["skip"].grab().toImage()
+    image = f.buttons["worse"].grab().toImage()
     colours = {
         image.pixelColor(x, y).name() for x in range(image.width()) for y in range(image.height())
     }
@@ -175,16 +220,16 @@ def test_a_disabled_filter_looks_disabled(qtbot):
 def test_filter_arrows_choose_and_skip_disabled(qtbot):
     f = LootFilter()
     qtbot.addWidget(f)
-    f.set_rows([row(0), row(1, "skip")])
+    f.set_rows([row(0), row(1, "worse")])
     f.show()
     seen = []
     f.changed.connect(seen.append)
     for key in (Qt.Key.Key_Right, Qt.Key.Key_Right, Qt.Key.Key_Right, Qt.Key.Key_Left):
         qtbot.keyClick(f.buttons[f.current()], key)
-    assert seen == ["upgrade", "skip", "all", "skip"]
+    assert seen == ["better", "worse", "all", "worse"]
     stops = [k for k, b in f.buttons.items() if b.focusPolicy() & Qt.FocusPolicy.TabFocus]
-    assert stops == ["skip"]
-    role = QAccessible.queryAccessibleInterface(f.buttons["skip"]).role()
+    assert stops == ["worse"]
+    role = QAccessible.queryAccessibleInterface(f.buttons["worse"]).role()
     assert role == QAccessible.Role.RadioButton
     f.set_rows([row(0)])  # the chosen filter emptied
     assert f.current() == "all" and seen[-1] == "all"
@@ -219,7 +264,7 @@ def test_disabled_filter_marks_are_dim(qtbot):
     widget = LootFilter()
     qtbot.addWidget(widget)
     marked = [b for b in widget.buttons.values() if not b.icon().isNull()]
-    assert len(marked) == 5
+    assert len(marked) == 6
     for button in marked:
         image = button.icon().pixmap(button.iconSize(), 2.0, QIcon.Mode.Disabled).toImage()
         solid = {
@@ -245,6 +290,6 @@ def test_a_named_row_says_its_skills_on_the_dps_cell(qtbot):
         for i in range(2)
     ]
     assert names == [
-        "Upgrade: Item 1, DPS −2% for Ice Shot, EHP +4%, 5m",
-        "Upgrade: Item 2, DPS +4%, EHP –, 10m",
+        "Better, likely: Item 1, DPS −2% for Ice Shot, EHP +4%, 5m",
+        "Better, likely: Item 2, DPS +4%, EHP –, 10m",
     ]

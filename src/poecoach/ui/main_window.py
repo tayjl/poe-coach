@@ -25,8 +25,12 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from poecoach.ui import loot, progress, skills, tree
+from poecoach.platform import autostart
+from poecoach.ui import ask, loot, progress, skills, tree
+from poecoach.ui.ai_settings import AiSettings
 from poecoach.ui.character import CharacterView
+from poecoach.ui.game_settings import GameSettings
+from poecoach.ui.overlay_settings import OverlaySettings
 from poecoach.ui.pairs_page import PairsPage, ctl_button
 from poecoach.ui.strip import TitleStrip
 from poecoach.ui.theme import QSS, Role
@@ -40,6 +44,7 @@ PAGES = (
     ("Tree", tree, tree.TreePage),
     ("Progress", progress, progress.ProgressPage),
     ("Loot", loot, loot.LootPage),
+    ("Ask", ask, ask.AskPage),
 )
 DEFAULT_SIZE = (1180, 760)
 MIN_SIZE = (960, 640)
@@ -156,8 +161,10 @@ class SettingsPanel(QWidget):
         services: Any,
         reload_settings: Callable[[], str | None],
         try_hotkey: Callable[[str], str | None],
+        try_overlay_hotkey: Callable[[str, str], str | None] = lambda kind, text: None,
     ) -> None:
         super().__init__()
+        self.overlay = OverlaySettings(services, try_overlay_hotkey)
         self._services = services
         self._reload = reload_settings
         self._try_hotkey = try_hotkey
@@ -165,6 +172,7 @@ class SettingsPanel(QWidget):
         lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(0)
         self.pairs = PairsPage(services)
+        self.pairs.setMinimumHeight(290)  # four saved pairs before the list scrolls
         lay.addWidget(self._build_page())
 
     def _build_page(self) -> QScrollArea:
@@ -174,7 +182,17 @@ class SettingsPanel(QWidget):
             self._build_window(),
         )
         card.layout().addStretch(1)  # it grows with a taller Engine; its rows stay at the top
-        self.stones = {"pairs": self.pairs.stone, "card": card, "engine": engine, "window": window}
+        self.game = GameSettings(self._services)
+        self.ai = AiSettings(self._services)
+        self.stones = {
+            "pairs": self.pairs.stone,
+            "card": card,
+            "engine": engine,
+            "window": window,
+            "game": self.game,
+            "overlay": self.overlay,
+            "ai": self.ai,
+        }
         host = QWidget()
         host.setMaximumWidth(1180)  # a wider window shows ground; fields stop growing
         outer = QVBoxLayout(host)
@@ -190,6 +208,15 @@ class SettingsPanel(QWidget):
         right.addWidget(window)
         bottom.addLayout(right, 1)
         outer.addLayout(bottom)
+        last = QHBoxLayout()
+        last.setSpacing(4)
+        last.addWidget(self.overlay)
+        right = QVBoxLayout()
+        right.setSpacing(4)
+        right.addWidget(self.game)
+        right.addWidget(self.ai, 1)
+        last.addLayout(right, 1)
+        outer.addLayout(last)
         self.area = _scroll_page(host)
         self.area.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop)
         # keyboard order across the stones; each stone orders its own controls
@@ -200,6 +227,9 @@ class SettingsPanel(QWidget):
             (ed.delete_button, self.copy_radio),
             (self.esc_check, self.engine_primary),
             (self.legacy_cancel, self.native_check),
+            (self.start_check, self.overlay.key_edit),
+            (self.overlay.reset_button, self.game.log_auto),
+            (self.game.prices, self.ai.backend),
         ):
             QWidget.setTabOrder(first, second)
         return self.area
@@ -208,6 +238,7 @@ class SettingsPanel(QWidget):
         super().resizeEvent(event)
         left = max(412, min(480, self.width() - 700))
         self.stones["card"].setFixedWidth(left)
+        self.overlay.setFixedWidth(left)
         self.pairs.set_left(left)
 
     def open_section(self, key: str) -> None:
@@ -219,6 +250,10 @@ class SettingsPanel(QWidget):
         self.area.ensureWidgetVisible(self.stones[key], 0, 8)
         if key == "engine":
             self._focus_engine()
+        elif key == "game":
+            self.game.focus_log()
+        elif key == "ai":
+            self.ai.focus_home()
 
     def _focus_engine(self) -> None:
         """The Engine stone's first button that can be pressed."""
@@ -327,9 +362,27 @@ class SettingsPanel(QWidget):
         self.native_check.setFixedHeight(28)
         self.native_check.setToolTip(f"Use the Windows title bar. {NATIVE_HELP}")
         self.native_check.setChecked(bool(self._services.get_setting("ui.native_title_bar", True)))
-        g.addWidget(self.native_check)
+        self.start_check = QCheckBox("Start with Windows")
+        self.start_check.setFixedHeight(28)
+        self.start_check.setToolTip("Start with Windows. It waits in the tray, without a window.")
+        self.start_check.setChecked(autostart.is_enabled())
+        self.start_check.setVisible(autostart.is_available())
+        self.start_error = v4_label("", Role.SMALL, "bad", elide=True, height=28)
+        row = QHBoxLayout()
+        row.setSpacing(24)
+        row.addWidget(self.native_check)
+        row.addWidget(self.start_check)
+        row.addWidget(self.start_error, 1)
+        g.addLayout(row)
         self.native_check.toggled.connect(self._on_native)
+        self.start_check.clicked.connect(self._on_start)
+        QWidget.setTabOrder(self.native_check, self.start_check)
         return stone
+
+    def _on_start(self, checked: bool) -> None:
+        error = autostart.set_enabled(checked)
+        self.start_error.setText(f"? {error}" if error else "")
+        self.start_check.setChecked(autostart.is_enabled())  # Windows has the last word
 
     def _on_native(self, checked: bool) -> None:
         self._services.set_setting("ui.native_title_bar", checked)
@@ -672,12 +725,14 @@ class SettingsPanel(QWidget):
 class MainWindow(QMainWindow):
     first_hidden_to_tray = Signal()
     page_data_changed = Signal()  # the pages have re-read services.page_data()
+    stage_set = Signal()  # the player chose another guide stage
 
     def __init__(
         self,
         services: Any,
         reload_settings: Callable[[], str | None] = lambda: None,
         try_hotkey: Callable[[str], str | None] = lambda text: None,
+        try_overlay_hotkey: Callable[[str, str], str | None] = lambda kind, text: None,
     ) -> None:
         super().__init__()
         self._services = services
@@ -698,7 +753,7 @@ class MainWindow(QMainWindow):
         self.tabs = QTabWidget()
         self.tabs.setFocusPolicy(Qt.FocusPolicy.NoFocus)  # hidden tab bar: a Tab trap
         self.character = CharacterView(services)
-        self.settings = SettingsPanel(services, reload_settings, try_hotkey)
+        self.settings = SettingsPanel(services, reload_settings, try_hotkey, try_overlay_hotkey)
         self.tabs.addTab(self.character, "Character")
         pages: list[QWidget] = [self.character]
         for title, module, page_class in PAGES:
@@ -720,6 +775,7 @@ class MainWindow(QMainWindow):
         self.setMenuWidget(self.strip)
         self.setCentralWidget(self.tabs)
         self.character.open_engine_settings.connect(lambda: self.show_settings("engine"))
+        self.character.open_log_settings.connect(lambda: self.show_settings("game"))
         self.character.open_pairs.connect(self.show_pairs)
         self.settings.pairs.changed.connect(self._on_pairs_changed)
         self.character.pairs_changed_here.connect(self._on_pairs_changed)
@@ -734,8 +790,12 @@ class MainWindow(QMainWindow):
             if page is not self.character:  # wired above
                 if opens := getattr(page, "open_pairs", None):
                     opens.connect(self.show_pairs)
+                if stage := getattr(page, "stage_set", None):
+                    stage.connect(self.stage_set)
                 if engine := getattr(page, "open_engine_settings", None):
                     engine.connect(lambda: self.show_settings("engine"))
+            if isinstance(page, ask.AskPage):
+                page.open_settings.connect(lambda: self.show_settings("ai"))
             if isinstance(page, tree.TreePage):
                 self.character.open_tree.connect(lambda page=page: self.tabs.setCurrentWidget(page))
         for keys, step in (("Ctrl+Tab", 1), ("Ctrl+Shift+Tab", -1)):
@@ -816,6 +876,9 @@ class MainWindow(QMainWindow):
     def shutdown(self) -> None:
         """App quit: late page results are dropped and running downloads stop."""
         self._closed = True
+        for page in self._pages:
+            if isinstance(page, ask.AskPage):
+                page.shutdown()  # stops and saves a running answer
         self.settings.shutdown()
 
     def show_pairs(self, target: Any = None) -> None:

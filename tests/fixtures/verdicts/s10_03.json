@@ -7,9 +7,6 @@
   "expected": {
     "dps_pct": 0.0,
     "ehp_pct": 13.6,
-    "today": {
-      "kind": "later"
-    },
     "answer": {
       "outcome": "not_yet",
       "certainty": "likely",

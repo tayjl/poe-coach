@@ -253,6 +253,18 @@ def test_selecting_a_slot_shows_its_item_text(view, svc):
     assert view.tip.meta.toolTip() == "From PoB"
 
 
+def test_an_updated_engine_gives_new_numbers(qtbot, view, svc, monkeypatch):
+    asked = []
+    monkeypatch.setattr(svc, "refresh_build_stats", lambda: asked.append(1), raising=False)
+    view.update_state(live())
+    ready(view)
+    qtbot.waitUntil(lambda: len(asked) == 1 and not view._computing)
+    ready(view)  # the same engine, as on every refresh
+    assert not view._computing
+    view.set_engine(FakeEngineStatus(state="ready", active_version="1.0"))
+    qtbot.waitUntil(lambda: len(asked) == 2)
+
+
 def test_engine_off_is_one_line_with_settings_and_keeps_the_gear(view):
     view.update_state(live())
     view.set_engine(FakeEngineStatus(state="not_installed"))

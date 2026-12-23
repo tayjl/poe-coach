@@ -14,7 +14,7 @@ from __future__ import annotations
 import dataclasses
 import math
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from poecoach.core.models import Answer, Certainty, Finding, Lead, Outcome
 
@@ -83,6 +83,8 @@ class SlotFacts:
     stops: tuple[str, ...] = ()  # main or extra skills that had a number and now have none
     # (name, group, index) of the extra ones; the main skill stops when dps_pct is None
     extra_stops: tuple[tuple[str, int, int], ...] = ()
+    # (main skill, weapon set) when the skill can't use the item and runs from that set instead
+    falls_back: tuple[str, int] | None = None
     # Points short (before, after), if the item's own attributes count towards its requirement
     attributes: Mapping[str, tuple[int, int]] | None = None
     attributes_unaided: Mapping[str, tuple[int, int]] | None = None  # and if they don't
@@ -90,6 +92,9 @@ class SlotFacts:
     spirit: tuple[int, int] | None = None  # points short (before, after)
     resists: Mapping[str, Resist] | None = None
     measured: Mapping[str, tuple[float | None, float | None]] | None = None  # MEASURED keys
+    # (before, after); None = PoB has none, as for a skill without a limit
+    mana_cost: tuple[float | None, float | None] | None = None  # per second; higher is worse
+    minion_limit: tuple[float | None, float | None] | None = None
     # chosen skill (name, group, index) -> DPS %; {} = none chosen
     extras: Mapping[tuple[str, int, int], float | None] | None = None
     worn_unread: tuple[str, ...] | None = None
@@ -98,6 +103,10 @@ class SlotFacts:
     lost_grants: tuple[str, ...] | None = None  # granted skills nothing grants after the swap
     emptied: tuple[str, ...] = ()  # slots the swap takes off besides `slot`
     emptied_guide_picks: tuple[str, ...] = ()  # uniques in them that the guide wants now
+    ignored: tuple[str, ...] = ()  # slots whose saved item is in neither side of the numbers
+    # chosen skill -> the weapon set it runs from when it can't use the new item: its number is
+    # that set's, never a gain the item brings
+    extra_falls_back: Mapping[tuple[str, int, int], int] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -114,6 +123,8 @@ class Facts:
     required_attributes: Mapping[str, int] | None = None  # the new item's own; {} = none
     gear_level: int | None = None  # the level the worn gear was read at
     calibration_mismatch: bool | None = None
+    old_tree: bool = False  # PoB has the build on the tree of before the last big patch
+    other_character: str | None = None  # whose build this is, while another character is played
     unidentified: bool = False
     unique: bool = False
     corrupted: bool = False
@@ -263,6 +274,11 @@ def _weigh(scores: list[tuple[str, float, float]]) -> tuple[Outcome, float]:
     return outcome, gain - loss
 
 
+def net_score(stage: str, dps: float, ehp: float, move: float | None) -> float:
+    """Gain minus loss of plan §1.2, to order swaps by."""
+    return _weigh(_scores(stage, dps, ehp, move))[1]
+
+
 def _stable(stage: str, s: SlotFacts, outcome: Outcome) -> bool:
     j = TUNING["jitter_pct"]
     return all(
@@ -371,6 +387,9 @@ def _solid_ground(f: Facts, s: SlotFacts, wanted: bool) -> bool:
         and s.spirit is not None
         and s.spirit[0] == 0
         and not f.calibration_mismatch  # the plan asks for no *known* mismatch
+        and not f.old_tree
+        and f.other_character is None
+        and not s.ignored
         and f.empty_sockets is False
         and f.lower_quality is False
         and f.new_conditions == ()
@@ -382,13 +401,23 @@ def _solid_ground(f: Facts, s: SlotFacts, wanted: bool) -> bool:
     )
 
 
+def _change(before: float | None, after: float | None) -> float | None:
+    if before is None:
+        return None  # unknown, or new: either way not proof of one side
+    if after is None:
+        return -math.inf  # gone counts as a loss
+    if before:
+        return (after - before) / abs(before) * 100
+    return math.copysign(math.inf, after) if after else 0.0
+
+
 def _one_sided(f: Facts, s: SlotFacts, outcome: Outcome) -> bool:
     """Better with nothing measured going down, or Worse with nothing going up."""
     against = -1 if outcome is Outcome.BETTER else 1
     # A skill given up is a loss no number shows
     if outcome is Outcome.BETTER and s.lost_grants != ():
         return False
-    if s.extras is None or s.resists is None or s.measured is None:
+    if s.extras is None or s.resists is None or s.measured is None or s.extra_falls_back:
         return False
     if any(e not in s.resists or s.resists[e].cap is None for e in RESISTS[:3]):
         return False  # without the cap, a need line could not have been checked
@@ -396,33 +425,39 @@ def _one_sided(f: Facts, s: SlotFacts, outcome: Outcome) -> bool:
     changes += [
         s.resists[e].after - s.resists[e].before if e in s.resists else None for e in RESISTS
     ]
-    for key in MEASURED:
-        before, after = s.measured.get(key, (None, None))
-        if before is None:
-            changes.append(None)  # unknown, or new: either way not proof of one side
-        elif after is None:
-            changes.append(-math.inf)  # gone counts as a loss
-        elif before:
-            changes.append((after - before) / abs(before) * 100)
-        else:
-            changes.append(math.copysign(math.inf, after) if after else 0.0)
+    changes += [_change(*s.measured.get(key, (None, None))) for key in MEASURED]
+    for pair, better in ((s.mana_cost, -1), (s.minion_limit, 1)):
+        if pair not in (None, (None, None)):
+            c = _change(*pair)
+            changes.append(None if c is None else c * better)
     return all(c is not None and c * against <= TUNING["rounding"] for c in changes)
 
 
 def _notes(f: Facts, s: SlotFacts) -> list[Finding]:
-    notes = []
+    notes = [Finding("ignored", "note", name) for name in s.ignored]
+    if f.old_tree:
+        notes.append(Finding("old_tree", "note"))
     for key in MEASURED:
         before, after = (s.measured or {}).get(key, (None, None))
         if before is not None and (after is None or after < before):
             code = "mana" if key.startswith("mana") else "side_loss"
             notes.append(Finding(code, "note", key, before, after))
-    for (name, *_), pct in (s.extras or {}).items():
-        if pct is not None and abs(pct) >= TUNING["dead_band_pct"]:
-            notes.append(Finding("extra_skill", "note", name, after=pct))
+    before, after = s.mana_cost or (None, None)
+    if None not in (before, after) and after > before:
+        notes.append(Finding("side_loss", "note", "mana_cost", before, after))
+    before, after = s.minion_limit or (None, None)
+    if before is not None and (after is None or after < before):
+        notes.append(Finding("side_loss", "note", "minion_limit", before, after))
+    for skill, pct in (s.extras or {}).items():
+        if skill in s.extra_falls_back:
+            notes.append(Finding("falls_back", "note", skill[0], after=s.extra_falls_back[skill]))
+        elif pct is not None and abs(pct) >= TUNING["dead_band_pct"]:
+            notes.append(Finding("extra_skill", "note", skill[0], after=pct))
     notes += [Finding("unread", "note", line) for line in (*(f.new_unread or ()),)]
     notes += [Finding("unread", "note", line) for line in (s.worn_unread or ())]
-    conditions = dict.fromkeys((*(f.new_conditions or ()), *(s.worn_conditions or ())))
-    notes += [Finding("condition", "note", name) for name in conditions]
+    new = f.new_conditions or ()
+    notes += [Finding("condition", "note", name) for name in new]
+    notes += [Finding("worn_condition", "note", n) for n in s.worn_conditions or () if n not in new]
     if f.gear_level is not None and f.level is not None:
         if f.level - f.gear_level > TUNING["stale_gear_levels"]:
             notes.append(Finding("old_gear", "note", before=f.gear_level))
@@ -445,6 +480,8 @@ def _judge(f: Facts, s: SlotFacts, wanted: bool) -> tuple[Answer, float]:
     gates, warnings = _shortfalls(f, s)
     warnings += [Finding("grants_lost", "note", name) for name in s.lost_grants or ()]
     warnings += [Finding("comes_off", "note", name) for name in s.emptied]
+    if f.other_character is not None:
+        warnings.insert(0, Finding("other_character", "note", f.other_character))
     weighed: list[Finding] = []
     changed: list[Finding] = []  # what overruled the weighing
     notes: list[Finding] = []
@@ -465,6 +502,13 @@ def _judge(f: Facts, s: SlotFacts, wanted: bool) -> tuple[Answer, float]:
             and _solid_ground(f, s, wanted)
             and _one_sided(f, s, outcome)
         )
+        if s.falls_back:
+            back = Finding("falls_back", "note", s.falls_back[0], after=s.falls_back[1])
+            warnings.append(back)
+            if outcome is not Outcome.WORSE:  # a gain of the other weapon set, not of the item
+                outcome, net, sure = Outcome.WORSE, -math.inf, False
+                changed = [dataclasses.replace(back, role="gate")]
+                warnings.remove(back)
         sign = -1 if outcome is Outcome.WORSE else 1
         weighed = [
             Finding(name, "weighed", after=p)

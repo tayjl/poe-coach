@@ -1,0 +1,95 @@
+{
+ "CurrentPage": 1,
+ "Pages": 1,
+ "Total": 2,
+ "Items": [
+  {
+   "CurrencyItemId": 424,
+   "ItemId": 4593,
+   "CurrencyCategoryId": 34,
+   "ApiId": "uncut-skill-gem-20",
+   "BaseItemTypeId": "Metadata/Items/Gems/SkillGemUncut20",
+   "Text": "Uncut Skill Gem (Level 20)",
+   "CategoryApiId": "uncutgems",
+   "PriceLogs": [
+    null,
+    {
+     "Price": 1079.6708,
+     "Time": "2026-12-23T03:00:00.0000000Z",
+     "Quantity": 2072
+    },
+    {
+     "Price": 1090.2705,
+     "Time": "2026-12-23T02:00:00.0000000Z",
+     "Quantity": 2158
+    },
+    {
+     "Price": 1106.8,
+     "Time": "2026-12-23T01:00:00.0000000Z",
+     "Quantity": 2218
+    },
+    {
+     "Price": 1099.1729,
+     "Time": "2026-12-23T00:00:00.0000000Z",
+     "Quantity": 2160
+    },
+    {
+     "Price": 1187.2554,
+     "Time": "2026-12-22T23:00:00.0000000Z",
+     "Quantity": 2366
+    },
+    {
+     "Price": 1191.6548,
+     "Time": "2026-12-22T22:00:00.0000000Z",
+     "Quantity": 2673
+    }
+   ],
+   "CurrentPrice": 1079.6708,
+   "CurrentQuantity": 2072
+  },
+  {
+   "CurrencyItemId": 423,
+   "ItemId": 4591,
+   "CurrencyCategoryId": 34,
+   "ApiId": "uncut-skill-gem-19",
+   "BaseItemTypeId": "Metadata/Items/Gems/SkillGemUncut19",
+   "Text": "Uncut Skill Gem (Level 19)",
+   "CategoryApiId": "uncutgems",
+   "PriceLogs": [
+    null,
+    {
+     "Price": 16.326,
+     "Time": "2026-12-23T03:00:00.0000000Z",
+     "Quantity": 2989
+    },
+    {
+     "Price": 17.259985,
+     "Time": "2026-12-23T02:00:00.0000000Z",
+     "Quantity": 3388
+    },
+    {
+     "Price": 19.998652,
+     "Time": "2026-12-23T01:00:00.0000000Z",
+     "Quantity": 3271
+    },
+    {
+     "Price": 17.785967,
+     "Time": "2026-12-23T00:00:00.0000000Z",
+     "Quantity": 4207
+    },
+    {
+     "Price": 20.459597,
+     "Time": "2026-12-22T23:00:00.0000000Z",
+     "Quantity": 4075
+    },
+    {
+     "Price": 23.276402,
+     "Time": "2026-12-22T22:00:00.0000000Z",
+     "Quantity": 5012
+    }
+   ],
+   "CurrentPrice": 16.326,
+   "CurrentQuantity": 2989
+  }
+ ]
+}

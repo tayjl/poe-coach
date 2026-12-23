@@ -184,7 +184,7 @@ def test_tray_icons(qapp):
 
 
 def test_card_edges(qtbot, services):
-    """The overlay card: normal, waiting (dashed EMBER) and paused, with a chip and long reason."""
+    """The overlay card: normal, waiting (dashed EMBER) and paused."""
     from conftest import ok
 
     from poecoach.ui.card import VerdictCard, view_from_result
@@ -198,16 +198,8 @@ def test_card_edges(qtbot, services):
     try:
         card = VerdictCard()
         qtbot.addWidget(card)
-        reason = (
-            "Matches your guide's priority for this stage, with more life and both resistances. "
-        )
-        card.present(
-            view_from_result(
-                ok("upgrade", slot="Body Armour", reason=reason * 2, warnings=("Low fire res",))
-            ),
-            anchor=card.pos(),
-        )
-        card.pin_button.setChecked(True)  # no timeout while shooting
+        card.present(view_from_result(ok(slot="Body Armour", dps_pct=4.0, ehp_pct=-2.0)))
+        card.panel.pin_button.setChecked(True)  # no timeout while shooting
         for edge in ("normal", "waiting", "paused"):
             card.set_edge(edge)
             assert card.grab().save(str(out / f"card-{edge}.png"))
@@ -227,19 +219,17 @@ def test_ring_card(qtbot):
     try:
         card = ring_card(qtbot)
         assert card.grab().save(str(out / "card-ring2-normal.png"))
-        card.pin_button.setChecked(True)
+        card.panel.pin_button.setChecked(True)
         QApplication.processEvents()
         assert card.grab().save(str(out / "card-ring2-pinned.png"))
     finally:
         app.setStyleSheet(old)
 
 
-def test_worst_case_card(qtbot):
-    """DPS, EHP, two gaps, life, ES, two badges and a warning, unpinned and pinned."""
-    from conftest import ok
-    from test_card import WORST
+def test_guide_led_card(qtbot):
+    """A guide pick with more warnings than fit its row: they open by themselves."""
+    from test_card import GUIDE_LED
 
-    from poecoach.core.models import Method
     from poecoach.ui.card import VerdictCard, view_from_result
 
     out = Path(OUT or "")
@@ -251,15 +241,9 @@ def test_worst_case_card(qtbot):
         app.setStyleSheet(QSS)
         card = VerdictCard()
         qtbot.addWidget(card)
-        result = ok("upgrade", slot="Ring 2", method=Method.POB, **WORST)
-        card.present(view_from_result(result), anchor=card.pos())
+        card.present(view_from_result(GUIDE_LED), anchor=card.pos())
         QApplication.processEvents()
-        assert card.grab().save(str(out / "card-worst-normal.png"))
-        print("worst unpinned", card.width(), card.height())
-        card.pin_button.setChecked(True)
-        QApplication.processEvents()
-        assert card.grab().save(str(out / "card-worst-pinned.png"))
-        print("worst pinned", card.width(), card.height())
+        assert card.grab().save(str(out / "card-guide-led.png"))
     finally:
         app.setStyleSheet(old)
 

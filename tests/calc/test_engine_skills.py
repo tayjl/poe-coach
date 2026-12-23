@@ -6,7 +6,7 @@ from collections import defaultdict
 from pathlib import Path
 
 import pytest
-from pobhelpers import FIXTURES
+from pobhelpers import FIXTURES, without_spare
 
 from poecoach.calc.compare import compare
 from poecoach.calc.engine import ILLEGAL_SLOT, NO_DPS, EngineClient, EngineError
@@ -174,7 +174,7 @@ def test_main_skill_without_a_number_raises_instead_of_zero_percent(pob_client):
 
 
 def test_number_lost_with_the_new_item_is_a_stop_not_a_zero(pob_client):
-    pob_client.load(_xml("titan_2h.xml"))  # Earthshatter needs a mace
+    pob_client.load(without_spare(_xml("titan_2h.xml")))  # Earthshatter needs a mace
     res = pob_client.eval_item("Weapon 1", WAND)
     assert "dps" not in res["delta"] and "dps" not in res["after"]
     assert res["stops"] == ["Earthshatter"]

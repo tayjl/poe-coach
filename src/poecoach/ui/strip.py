@@ -477,23 +477,19 @@ class TitleStrip(QWidget):
     # -- layout --------------------------------------------------------------------------------
 
     def _responsive(self) -> None:
-        """Show optional parts only where they clear the tab row (centred on the window)."""
+        """Centre the tab row on the window, and show optional parts only where they clear it.
+        In a narrow window the row moves left, off the status dot."""
         w, total = self.width(), self.tabs.row_width()
-        tabs_left, tabs_right = (w - total) // 2, (w - total) // 2 + total
+        tabs_left = (w - total) // 2
         buttons = 0 if self._native else BUTTON_WIDTH * len(self.buttons)
         word = self.wordmark.sizeHint().width()
         self.wordmark.setHidden(
             self._native or w < WORDMARK_MIN_WIDTH or STAR_WIDTH + word + CLEAR > tabs_left
         )
-        self.status.set_text_visible(
-            tabs_right + CLEAR <= w - buttons - COG_SIZE - COG_GAP - self.status.width_for(True)
-        )
-        self._place_tabs()
-
-    def _place_tabs(self) -> None:
-        """Centre the tab row on the strip (the window), on whole pixels."""
-        total = self.tabs.row_width()
-        self.tabs.setGeometry((self.width() - total) // 2, 0, total, self.height())
+        room = w - buttons - COG_SIZE - COG_GAP - CLEAR  # where the status must end
+        self.status.set_text_visible(tabs_left + total <= room - self.status.width_for(True))
+        most = room - self.status.width_for(False) - total
+        self.tabs.setGeometry(max(STAR_WIDTH, min(tabs_left, most)), 0, total, self.height())
 
     def resizeEvent(self, event: QResizeEvent) -> None:  # noqa: N802
         super().resizeEvent(event)

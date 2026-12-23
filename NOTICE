@@ -30,6 +30,9 @@ Third-party software and data
   src/poecoach/data/gems.json is derived from the PoB2 v0.26.0 Data/Gems.lua (gem names,
   types and families) by scripts/gen_gems.py, and is distributed under PoB's MIT licence and
   copyright above.
+  The roll values in src/poecoach/pricing/rare.py and the local mod ids in
+  src/poecoach/pricing/tradelink.py are derived from the PoB2 v0.26.0 Data/ModItem.lua, and are
+  distributed under PoB's MIT licence and copyright above.
   The tree layout (tree-<version>.json, written into the app data folder at engine install) and
   tests/fixtures/tree/ hold passive-tree positions, ids, names, stat texts and links read from the
   engine's 1_0 tree by its worker; data only, no GGG art is read, shipped or drawn.
@@ -39,7 +42,16 @@ Third-party software and data
   Copyright (c) 2020 Alexander Drozdov
   The item-text fixtures in tests/fixtures/items/ (01, 03, 07, 09, 13, 16, 20-25, 27, 28;
   see tests/fixtures/items/SOURCES.md) are adapted from its parser tests, and the item
-  parser (src/poecoach/ingest/itemtext.py) draws on its parsing ideas.
+  parser (src/poecoach/ingest/itemtext.py) draws on its parsing ideas. The trade site link format,
+  category ids and API shapes in src/poecoach/pricing/ were learned from its source.
+
+- poe2scout, https://poe2scout.com (source: https://github.com/poe2scout/poe2scout, MIT licence).
+  Bulk prices are fetched from its public API while the app runs. tests/fixtures/prices/ holds
+  trimmed answers from that API.
+
+- Qt 6 and PySide6 (Qt for Python), LGPL 3.0. https://www.qt.io, https://doc.qt.io/qtforpython-6/
+  Copyright (c) The Qt Company Ltd. and other contributors. Used unmodified, as separate DLLs
+  that can be replaced; the installed app has the licence texts in its `licences` folder.
 
 - Vollkorn (Regular, Medium, SemiBold), SIL Open Font License 1.1, bundled in
   src/poecoach/ui/fonts/ with its licence text (OFL-vollkorn.txt). Copyright 2017 The

@@ -9,9 +9,9 @@ from __future__ import annotations
 import math
 from collections.abc import Sequence
 from dataclasses import dataclass, field
-from enum import StrEnum
+from typing import Any
 
-from poecoach.calc.engine import ILLEGAL_SLOT, EngineClient, EngineError
+from poecoach.calc.engine import ILLEGAL_SLOT, WORN_UNKNOWN, EngineClient, EngineError
 from poecoach.calc.slots import ITEM_SLOT_BUILD_IDS, pob_slot
 
 ELEMENTS = ("Fire", "Cold", "Lightning", "Chaos")
@@ -30,19 +30,6 @@ _MEASURED = {
     "leech": "LifeLeechRateTotal",
     "stun_threshold": "StunThreshold",
 }
-
-THRESHOLD_PCT = 3.0  # architecture §1: DPS or EHP moving by this much is a real change
-CLEAR_RATIO = 3.0  # how far one side must outweigh the other to be "clearly" (a judgement)
-
-
-class Weighed(StrEnum):
-    BETTER = "better"
-    TRADE_OFF = "trade_off"
-    SAME = "same"
-    WORSE = "worse"
-
-
-_RANK = {Weighed.BETTER: 3, Weighed.TRADE_OFF: 2, Weighed.SAME: 1, Weighed.WORSE: 0}
 
 # Item Class lines (as the game prints them). One-hand weapons fit both weapon slots of a set;
 # two-handers only the first; off-hands only the second.
@@ -80,7 +67,7 @@ _OFFHAND_CLASSES = frozenset({"Shields", "Bucklers", "Foci", "Quivers"})
 class SlotDelta:
     slot: str
     dps_pct: float | None  # % change of the main skill's DPS; None = the swap leaves no number
-    ehp_pct: float  # % change of TotalEHP
+    ehp_pct: float | None  # % change of TotalEHP; None = PoB has no usable number on a side
     life: float  # absolute change
     es: float  # absolute change
     resists: dict[str, int]  # per element, after the swap (capped by PoB, may be negative)
@@ -95,6 +82,7 @@ class SlotDelta:
     # Everything below is None when PoB did not say. Pairs are (before, after).
     movement_pct: float | None = None
     attributes: dict[str, tuple[int, int]] | None = None  # "str"... -> points short
+    attribute_totals: dict[str, int] | None = None  # "str"... -> what the character has after
     spirit: tuple[int, int] | None = None  # points short
     # math.inf = no hit of that type can kill
     measured: dict[str, tuple[float | None, float | None]] | None = None
@@ -106,6 +94,9 @@ class SlotDelta:
     grants: tuple[str, ...] | None = None
     worn_unread: tuple[str, ...] | None = None
     worn_conditions: tuple[str, ...] | None = None
+    # the same conditions per line that waits for them
+    new_condition_lines: tuple[tuple[str, ...], ...] | None = None
+    worn_condition_lines: tuple[tuple[str, ...], ...] | None = None
     worn_grants: tuple[str, ...] | None = None
     # points short when an item's own attributes don't count for its own requirement
     attributes_unaided: dict[str, tuple[int, int]] | None = None
@@ -113,7 +104,16 @@ class SlotDelta:
     extra_stops: tuple[tuple[str, int, int], ...] = ()
     lost_grants: tuple[str, ...] | None = None  # skills nothing grants after the swap
     emptied: tuple[str, ...] = ()  # slots the swap takes off besides `slot`
-    ignored: tuple[str, ...] = ()  # saved items left out of both sides: can't be held together
+    # Slots whose saved item is in neither side: an off hand that can't be held with the main
+    # hand, or an item whose base PoB doesn't know
+    ignored: tuple[str, ...] = ()
+    # (main skill, weapon set): the skill can't use the new item and runs from that set instead,
+    # so the numbers after the swap are that set's and never a gain the item brings
+    falls_back: tuple[str, int] | None = None
+    # the same for the skills asked about, in the order of `extras`; None = runs where it did
+    extra_falls_back: tuple[int | None, ...] = ()
+    matched: tuple[str, ...] = ()  # "runes", "quality": what the new item was given of the worn one
+    weapon_set: int | None = None  # the main skill's, whose weapon slots are compared
 
 
 def _pob(build_id: str) -> str:
@@ -144,6 +144,11 @@ def _pct(delta: float, before: float) -> float:
     return delta / before * 100 if before else 0.0
 
 
+def _ehp_pct(before: float, after: float) -> float | None:
+    """The worker sends 0 for a missing or infinite EHP, and no real one is 0."""
+    return _pct(after - before, before) if before > 0 and after > 0 else None
+
+
 def _value(stats: dict, key: str) -> float | None:
     return math.inf if key in stats.get("unlimited", ()) else stats.get(key)
 
@@ -155,16 +160,19 @@ def _pair(before: dict, after: dict, key: str) -> tuple[float | None, float | No
 def _facts(res: dict) -> dict:
     """The SlotDelta fields beyond the headline numbers; absent keys stay None."""
     before, after = res["before"], res["after"]
+    own = res.get("own_after") or after  # the set the item goes in: what it asks for shows there
     out: dict = {}
     moved = _pair(before, after, "EffectiveMovementSpeedMod")
     if None not in moved:
         out["movement_pct"] = _pct(moved[1] - moved[0], moved[0])
     short = {}
     for a in ATTRIBUTES:
-        need, have = _pair(before, after, f"Req{a}"), _pair(before, after, a)
+        need, have = _pair(before, own, f"Req{a}"), _pair(before, own, a)
         if None not in (*need, *have):
             short[a.lower()] = tuple(max(0, round(n - h)) for n, h in zip(need, have, strict=True))
     out["attributes"] = short or None
+    totals = {a.lower(): _value(own, a) for a in ATTRIBUTES}
+    out["attribute_totals"] = {a: round(v) for a, v in totals.items() if v is not None} or None
     unaided = {}
     alone = res.get("unaided") or {}
     for a in ATTRIBUTES:
@@ -174,7 +182,7 @@ def _facts(res: dict) -> dict:
                 max(x, round(y)) for x, y in zip(short[a.lower()], more, strict=True)
             )
     out["attributes_unaided"] = unaided or None
-    spirit = _pair(before, after, "SpiritUnreserved")
+    spirit = _pair(before, own, "SpiritUnreserved")
     if None not in spirit:
         out["spirit"] = tuple(max(0, round(-v)) for v in spirit)
     measured = {name: _pair(before, after, key) for name, key in _MEASURED.items()}
@@ -192,7 +200,12 @@ def _facts(res: dict) -> dict:
     if (lost := res.get("lost_grants")) is not None:
         out["lost_grants"] = tuple(lost)
     out["emptied"] = tuple(res.get("emptied") or ())
+    out["extra_falls_back"] = tuple(x.get("falls_back") for x in res.get("extras") or ())
     out["ignored"] = tuple(res.get("ignored") or ())
+    out["matched"] = tuple(res.get("matched") or ())
+    out["weapon_set"] = res.get("weapon_set")
+    if back := res.get("falls_back"):
+        out["falls_back"] = (back["name"], back["set"])
     if item := res.get("item"):
         new, worn = item["new"], item["worn"]
         out["required_level"] = new.get("level")
@@ -203,29 +216,31 @@ def _facts(res: dict) -> dict:
         out["worn_unread"] = tuple(worn["unread"])
         out["worn_conditions"] = tuple(worn["conditions"])
         out["worn_grants"] = tuple(worn["grants"])
+        for side, said in (("new", new), ("worn", worn)):
+            if (lines := said.get("condition_lines")) is not None:
+                out[f"{side}_condition_lines"] = tuple(tuple(names) for names in lines)
     return out
 
 
-def weigh(dps_pct: float, ehp_pct: float) -> tuple[Weighed, float]:
-    """Do the gains outweigh the losses? (answer, net score) from DPS% and EHP%, equal weights.
-
-    The log makes it symmetric: swapping the two items back gives the mirrored answer.
-    """
-    # The floor keeps a total loss (-100%) finite.
-    scores = [
-        math.log(max(1 + p / 100, 1e-9)) for p in (dps_pct, ehp_pct) if abs(p) >= THRESHOLD_PCT
-    ]
-    gain = sum(s for s in scores if s > 0)
-    loss = -sum(s for s in scores if s < 0)
-    if not scores:
-        answer = Weighed.SAME
-    elif gain >= CLEAR_RATIO * loss:
-        answer = Weighed.BETTER
-    elif loss >= CLEAR_RATIO * gain:
-        answer = Weighed.WORSE
-    else:
-        answer = Weighed.TRADE_OFF
-    return answer, gain - loss
+def evaluate(client: EngineClient, slot: str, item_text: str, **how: Any) -> SlotDelta:
+    """One PoB call: `item_text` in `slot`. `how` are `EngineClient.eval_item`'s other arguments
+    (extras, swaps, conditions, match_worn)."""
+    res = client.eval_item(slot, item_text, **{k: v for k, v in how.items() if v})
+    before, after, delta = res["before"], res["after"], res["delta"]
+    return SlotDelta(
+        slot=slot,
+        dps_pct=_pct(delta["dps"], before["dps"]) if "dps" in delta else None,
+        ehp_pct=_ehp_pct(before["TotalEHP"], after["TotalEHP"]),
+        life=delta["Life"],
+        es=delta["EnergyShield"],
+        resists={e: int(after[f"{e}Resist"]) for e in ELEMENTS},
+        resist_gap={e: int(after[f"Missing{e}Resist"]) for e in ELEMENTS},
+        resists_before={e: int(before[f"{e}Resist"]) for e in ELEMENTS},
+        resist_gap_before={e: int(before[f"Missing{e}Resist"]) for e in ELEMENTS},
+        extras=tuple(x["dps_pct"] for x in res.get("extras", ())),
+        stops=tuple(res.get("stops", ())),
+        **_facts(res),
+    )
 
 
 def compare(
@@ -236,7 +251,8 @@ def compare(
 ) -> list[SlotDelta]:
     """One `SlotDelta` per slot, in the order given. Raises `EngineError` if PoB cannot evaluate.
 
-    A slot the game would not allow is left out; if that is every slot, the error is raised.
+    A slot the game would not allow, or whose worn item PoB doesn't know, is left out; if that is
+    every slot, the error is raised.
     A slot where the main skill loses its number (say the swap takes away its weapon) is left
     out too, unless every slot does: then they are all returned with `dps_pct` None.
     """
@@ -244,43 +260,11 @@ def compare(
     refused: EngineError | None = None
     for slot in slots:
         try:
-            res = client.eval_item(slot, item_text, **({"extras": extras} if extras else {}))
+            out.append(evaluate(client, slot, item_text, extras=extras))
         except EngineError as e:
-            if e.code != ILLEGAL_SLOT:
+            if e.code not in (ILLEGAL_SLOT, WORN_UNKNOWN):
                 raise
             refused = e
-            continue
-        before, after, delta = res["before"], res["after"], res["delta"]
-        out.append(
-            SlotDelta(
-                slot=slot,
-                dps_pct=_pct(delta["dps"], before["dps"]) if "dps" in delta else None,
-                ehp_pct=_pct(delta["TotalEHP"], before["TotalEHP"]),
-                life=delta["Life"],
-                es=delta["EnergyShield"],
-                resists={e: int(after[f"{e}Resist"]) for e in ELEMENTS},
-                resist_gap={e: int(after[f"Missing{e}Resist"]) for e in ELEMENTS},
-                resists_before={e: int(before[f"{e}Resist"]) for e in ELEMENTS},
-                resist_gap_before={e: int(before[f"Missing{e}Resist"]) for e in ELEMENTS},
-                extras=tuple(x["dps_pct"] for x in res.get("extras", ())),
-                stops=tuple(res.get("stops", ())),
-                **_facts(res),
-            )
-        )
     if refused is not None and not out:
         raise refused
     return [d for d in out if d.dps_pct is not None] or out
-
-
-def best(deltas: Sequence[SlotDelta]) -> SlotDelta | None:
-    """The slot with the best answer from `weigh`, then the largest net gain; a slot where a
-    skill stops comes after every slot where none does.
-
-    Ties keep the earlier slot (so Ring 1 over Ring 2). None for an empty list.
-    """
-
-    def key(d: SlotDelta) -> tuple[bool, int, float]:
-        answer, net = weigh(-100.0 if d.dps_pct is None else d.dps_pct, d.ehp_pct)
-        return d.dps_pct is not None and not d.stops, _RANK[answer], net
-
-    return max(deltas, key=key, default=None)

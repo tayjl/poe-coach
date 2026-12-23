@@ -19,7 +19,7 @@ from poecoach.ui.strip import (
 )
 from poecoach.ui.theme import EMBER, MOLTEN, QSS
 
-NAMES = ("Character", "Tree", "Guide", "Items", "Settings")
+NAMES = ("Character", "Skills", "Tree", "Progress", "Loot", "Ask")
 STATUSES = [status_for(paused, problem) for paused in (False, True) for problem in (False, True)]
 
 
@@ -74,7 +74,7 @@ def test_tabs_are_whole_pixels_and_do_not_overlap(qtbot, pages, width):
     assert all(r.y() == 0 for r in rects)
 
 
-@pytest.mark.parametrize("width", [960, 1039, 1180, 1301])
+@pytest.mark.parametrize("width", [1039, 1180, 1301])
 def test_tab_row_is_centred_on_the_window(qtbot, pages, width):
     s = make(qtbot, pages, width)
     first = s.tabs.mapTo(s, s.tabs.tabRect(0).topLeft()).x()
@@ -116,11 +116,11 @@ def test_keys_move_and_wrap(qtbot, pages):
     s.tabs.setFocus()
     key = lambda k: QTest.keyClick(s.tabs, k)  # noqa: E731
     key(Qt.Key.Key_End)
-    assert pages.currentIndex() == 4
+    assert pages.currentIndex() == 5
     key(Qt.Key.Key_Right)
     assert pages.currentIndex() == 0
     key(Qt.Key.Key_Left)
-    assert pages.currentIndex() == 4
+    assert pages.currentIndex() == 5
     key(Qt.Key.Key_Home)
     assert pages.currentIndex() == 0
 
@@ -131,7 +131,7 @@ def test_tabs_and_pages_sync_both_ways(qtbot, pages):
     assert s.tabs.currentIndex() == 3
     s.tabs.setCurrentIndex(1)
     assert pages.currentIndex() == 1
-    assert [s.tabs.accessibleTabName(i) for i in range(5)] == list(NAMES)
+    assert [s.tabs.accessibleTabName(i) for i in range(6)] == list(NAMES)
 
 
 def test_mouse_focus_draws_no_ring_and_tab_focus_does(qtbot, pages):
@@ -190,7 +190,7 @@ def test_status_text_follows_the_room_beside_the_tabs(qtbot, pages):
     assert (
         make(qtbot, pages, 1000).status.text_visible is False
     )  # custom: tabs + buttons are in the way
-    assert make(qtbot, pages, 1200).status.text_visible is True
+    assert make(qtbot, pages, 1300).status.text_visible is True
     narrow = make(qtbot, pages, 960)
     narrow.set_native(True)
     assert narrow.status.text_visible is True  # no buttons, so the text fits

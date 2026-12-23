@@ -1,283 +1,214 @@
+"""The card's window: what it shows for each result, where it sits, how long it stays. The rows of
+an answer are tested in test_answerview.py."""
+
 from __future__ import annotations
 
 import pytest
-from conftest import CardResult, ok
+from conftest import CardResult, bar, fast, item_name, ok
 from PySide6.QtCore import QPoint, QRect, QSize, Qt
 from PySide6.QtGui import QGuiApplication, QScreen
-from PySide6.QtWidgets import QAbstractButton, QApplication, QLabel, QWidget
+from PySide6.QtWidgets import QApplication
 
-from poecoach.core.models import Method
+from poecoach.core.models import Finding, GuideRef, WornConflict, WornRef
+from poecoach.core.services import NO_STAGE
 from poecoach.ui import theme
+from poecoach.ui.answerview import NO_STAGE_INFO
 from poecoach.ui.card import (
-    EDGE,
     ESC_HOTKEY_ID,
-    FALLBACK_REASONS,
-    NO_GUIDE_INFO,
+    LOADING,
+    PLAIN_STATES,
     CardView,
     _zones,
     clamp_to_screen,
+    expired,
     place_card,
     view_from_result,
 )
-
-KINDS = {
-    "upgrade": ("▲ Upgrade", theme.GOOD),
-    "sidegrade": ("◆ Sidegrade", theme.WARN),
-    "fix_resists": ("◆ Fix resists", theme.WARN),
-    "skip": ("▼ Skip", theme.BAD),
-}
 
 
 def show(card, result, **kw):
     card.present(view_from_result(result), **kw)
 
 
-def full_reason(card):
-    """The reason text. The headless test platform has no fonts, so long ones get elided."""
-    return card.reason_label.toolTip() or card.reason_label.text()
+def rows(card):
+    return card.panel.row_a_label.full_text(), card.panel.row_b_label.full_text()
 
 
-def full_stage(card):
-    """The footer stage text as drawn: elided text counts as wrong, so a tooltip can't hide it."""
-    assert not card.stage_label.text().endswith("…"), card.stage_label.text()
-    assert card.stage_label.width() >= card.stage_label.fontMetrics().horizontalAdvance(
-        card.stage_label.text()
+def worn(changed: bool = False) -> CardResult:
+    conflict = WornConflict(slot="Ring 2", worn_name="Doom Loop", text="Replace?")
+    return CardResult(
+        "worn",
+        item_name="Doom Loop",
+        rarity="RARE",
+        worn_slot="Ring 2",
+        worn_conflict=conflict if changed else None,
+        candidate_slots=("Ring 1", "Ring 2"),
     )
-    return card.stage_label.text()
 
 
-@pytest.mark.parametrize("kind", KINDS)
-def test_each_verdict_kind_renders_bar_word_colour_slot_and_method(card, kind):
-    show(card, ok(kind, slot="Ring", reason="Because."))
-    word, colour = KINDS[kind]
-    assert card.verdict_label.text() == word
-    assert card.bar.property("tone") == kind
-    assert theme.BAR_COLOURS[kind] == colour
-    assert colour in card.styleSheet()
-    assert card.slot_label.text() == "Ring" and card.slot_label.isVisibleTo(card)
-    assert card.method_label.text() == "Rough"
-    assert full_stage(card) == "Act 3"
-    assert card.pin_button.isVisibleTo(card)
+# -- from a result to the card -------------------------------------------------------------------
 
 
-def test_slot_hidden_when_none(card):
-    show(card, ok("skip", slot=None))
-    assert not card.slot_label.isVisibleTo(card)
-
-
-@pytest.mark.parametrize("given", [0, 1, 3, 5])
-def test_warnings_are_never_dropped(card, given):
-    show(card, ok(warnings=tuple(f"warning {i}" for i in range(given))))
-    chips = card.chips()
-    assert len(chips) == given
-    assert all(c.text().startswith("⚠ ") for c in chips)
-
-
-def test_warnings_are_not_pushed_out_by_the_badges(card):
-    show(card, ok(chips=("Corrupted", "Needs level 70"), warnings=("Cold res 0",)))
-    assert [c.text() for c in card.chips()] == ["Corrupted", "Needs level 70", "⚠ Cold res 0"]
-
-
-def test_chips_use_the_mapped_font(card):
-    show(card, ok(warnings=("warning one",)))
-    want = theme.font(theme.Role.STATUS)
-    for chip in card.chips():
-        assert chip.font().pixelSize() == want.pixelSize()
-        assert chip.font().pointSizeF() == want.pointSizeF()
-
-
-def test_long_reason_is_elided_with_full_text_in_tooltip(card):
-    long = "Matches guide priority one two three four five six seven eight nine ten " * 4
-    show(card, ok(reason=long))
-    assert card.reason_label.text().endswith("…")
-    assert len(card.reason_label.text()) < len(long)
-    assert card.reason_label.toolTip() == long
-    assert card.height() <= 240
-
-
-def test_short_reason_has_no_tooltip(card):
-    show(card, ok(reason="Short."))
-    assert card.reason_label.text() == "Short."
-    assert card.reason_label.toolTip() == ""
-
-
-def test_worth_hidden_and_reason_shown_without_numbers(card):
-    show(card, ok())
-    assert not card.worth.isVisibleTo(card)
-    assert card.reason_label.isVisibleTo(card)
-
-
-def test_delta_chips_replace_the_reason(card):
-    show(card, ok(dps_pct=12.0, ehp_pct=-4.0, life=0))
-    texts = [
-        lab.text() for lab in card.findChildren(QLabel) if lab.parent().objectName() == "delta"
-    ]
-    assert texts == ["▲", "+12%", "DPS", "▼", "−4%", "EHP"]  # life 0 is left out
-    assert not card.reason_label.isVisibleTo(card)
-
-
-def delta_chips_of(card):
-    """The delta chips on the card, row by row (a replaced chip lingers as a child)."""
-    rows = card._delta_rows
-    return [r.itemAt(i).widget() for r in rows for i in range(r.count()) if r.itemAt(i).widget()]
-
-
-def delta_texts(card):
-    return [
-        "".join(lab.text() for lab in chip.findChildren(QLabel)) for chip in delta_chips_of(card)
-    ]
-
-
-def test_gap_chip_uses_the_real_cap_before_the_swap(card):
-    # a raised max resist: the gap before is 12 although after-minus-delta says 7 against 75
-    show(
-        card,
-        ok(
-            res_after={"fire": 80.0},
-            res_deltas={"fire": 12.0},
-            res_gaps={},
-            res_gaps_before={"fire": 12},
-        ),
+def test_a_verdict_fills_the_card(card):
+    result = ok(
+        "better",
+        slot="Ring 2",
+        slots=("Ring 2", "Ring 1"),
+        dps_pct=22.1,
+        ehp_pct=-0.3,
+        main_skill="Earthshatter",
+        compared_to=WornRef("Ring 2", "Doom Knot", "rare"),
+        guide_match=(3, 4),
     )
-    assert delta_texts(card) == ["◆12→0fire gap"]
+    show(card, result)
+    panel = card.panel
+    assert (bar(card), item_name(card)) == ("▲ Better", "Eagle Loop")
+    assert theme.R_RARE in panel.name_label.styleSheet()  # core says "RARE"
+    assert (panel.dps_cell.text(), panel.ehp_cell.text()) == ("▲ +22% DPS", "0% EHP")
+    assert panel.slot_cell.toolTip() == "Compared with your Ring 2: Doom Knot (Rare)"
+    assert rows(card) == ("", "★ Guide: matches 3 of 4")
+    assert (panel.stage_label.text(), panel.tag_label.text()) == ("Act 3", "PoB · Earthshatter")
+    assert [b.text() for b in panel.save_buttons] == ["Ring 2", "Ring 1"]
+    assert card.accessibleDescription() == panel.accessibleDescription()
 
 
-def test_gap_chip_without_the_before_gap_shows_only_the_after_state(card):
-    show(card, ok(res_after={"fire": 80.0}, res_deltas={"fire": 12.0}, res_gaps={"fire": 3.0}))
-    assert delta_texts(card) == ["◆3fire gap"]
+def test_an_item_without_a_name_of_its_own_shows_its_base(card):
+    result = ok()
+    result.item_name = None
+    show(card, result)
+    assert item_name(card) == "Ruby Ring"
 
 
-def test_gap_chip_is_left_out_when_nothing_moved(card):
-    show(card, ok(res_deltas={"fire": 0.0}, res_gaps={}, res_gaps_before={"fire": 0}))
-    assert delta_texts(card) == []
+def test_until_pob_answers_the_card_says_checking(card):
+    ref = GuideRef("later", "Ring1", "Death Rush", "ACT 3", "ACT 4", 34)
+    card.present(view_from_result(fast("Death Rush", guide=ref), checking=True))
+    assert card.view.checking and bar(card) == "⋯ Checking"
+    assert card.panel.tag_label.text() == "Checking…"
+    assert rows(card) == ("", "★ Guide: from Act 4, keep it")  # known without PoB
 
 
-WORST = dict(
-    dps_pct=14.0,
-    ehp_pct=16.0,
-    life=122,
-    es=134,
-    res_after={"fire": 75.0, "cold": 70.0},
-    res_deltas={"fire": 42.0, "cold": 30.0},
-    res_gaps={"cold": 5.0},
-    res_gaps_before={"fire": 12, "cold": 35},
-    chips=("Corrupted", "Needs level 70"),
-    warnings=("Lightning res 12% under cap",),
+def test_a_check_that_failed_is_an_answer_not_an_endless_wait(card):
+    show(card, fast())
+    assert not card.view.checking and bar(card) == "? Can't tell"
+    assert rows(card)[0] == "No PoB numbers"
+
+
+@pytest.mark.parametrize(
+    ("ref", "words"),
+    [
+        (GuideRef("now", "Ring1", "X", "ACT 3"), "★ Guide pick"),
+        (GuideRef("later", "Ring1", "X", "ACT 3", "ACT 3", 34), "★ Guide: from level 34, keep it"),
+        (GuideRef("earlier", "Ring1", "X", "ACT 3", "ACT 2"), "★ Guide: replaced after Act 2"),
+        (GuideRef("earlier", "Ring1", "X", "ACT 3", "ACT 3"), "★ Guide: already replaced"),
+        (GuideRef("not_listed", "Ring1", "X", "ACT 3"), "★ Guide: not listed"),
+    ],
 )
+def test_the_guides_line_before_the_answer(card, ref, words):
+    card.present(view_from_result(fast(guide=ref), checking=True))
+    assert rows(card)[1] == words
 
 
-@pytest.mark.parametrize("pinned", [False, True])
-def test_worst_case_chips_stay_inside_the_card_content(card, pinned):
-    show(card, ok(slot="Ring 2", lines=("vs your Ring 2: A (Rare)",), **WORST))
-    card.pin_button.setChecked(pinned)
-    card.grab()  # forces the layout pass
-    content = QRect(EDGE + 12, 0, card.width() - 2 * (EDGE + 12), card.height())
-    chips = delta_chips_of(card) + card.chips()
-    assert len(chips) >= 4  # numbers, the gap and the badges are not all dropped
-    for chip in chips:
-        rect = QRect(chip.mapTo(card, QPoint(0, 0)), chip.size())
-        assert content.left() <= rect.left() and rect.right() <= content.right(), chip
-    assert card.height() <= card.maximumHeight()
+def test_no_guide_and_no_stage_are_told_apart(card):
+    show(card, ok(stage_label=None))
+    assert card.panel.stage_label.text() == "No guide"
+    result = ok(stage_label=None)
+    result.lines = (NO_STAGE,)
+    show(card, result)
+    assert card.panel.stage_label.text() == NO_STAGE
+    assert card.panel.stage_label.toolTip() == NO_STAGE_INFO
 
 
-def test_stage_reads_in_full_beside_pin_and_close(card):
-    show(card, ok(slot="Ring 2"))
-    assert full_stage(card) == "Act 3"
-    card.pin_button.setChecked(True)  # "Pinned" is the wider button
-    assert full_stage(card) == "Act 3"
+def test_a_stage_set_by_hand_says_so(card):
+    result = ok()
+    result.hand_stage = "ACT 3"
+    show(card, result)
+    assert card.panel.stage_label.text() == "Set by you · Act 3"
 
 
-@pytest.mark.parametrize("kind", ["upgrade", "sidegrade", "fix_resists", "skip"])
-def test_empty_reason_uses_fallback(card, kind):
-    show(card, ok(kind, reason=""))
-    assert full_reason(card) == FALLBACK_REASONS[kind]
+def test_worn_and_changed_worn_items(card, qtbot):
+    show(card, worn())
+    assert bar(card) == "✓ You're wearing this"
+    assert card.panel.slot_cell.text() == "in Ring 2" and card.panel.save_buttons == []
+    show(card, worn(changed=True), anchor=QPoint(10, 10))
+    assert bar(card) == "? Changed worn item"
+    assert [b.text() for b in card.panel.save_buttons] == ["Replace"]
+    card.close_card()
+    show(card, worn(changed=True))
+    with qtbot.waitSignal(card.replace_requested) as got:
+        card.panel.save_buttons[0].click()
+    assert got.args == ["Ring 2"]
 
 
-def test_unknown_with_empty_reason_is_cant_read(card):
-    show(card, ok("unknown", reason=""))
-    assert card.verdict_label.text() == "? Can't read item"
-    assert card.bar.property("tone") == "neutral"
-    assert "couldn't read this item" in full_reason(card)
-    assert not card.method_label.isVisibleTo(card)
-    assert not card.stage_label.isVisibleTo(card)
-    assert card.pin_button.isVisibleTo(card)
+def test_the_save_buttons_say_which_slot(card, qtbot):
+    show(card, ok(slots=("Ring 1", "Ring 2")))
+    with qtbot.waitSignal(card.equip_requested) as got:
+        card.panel.save_buttons[1].click()
+    assert got.args == ["Ring 2"]
 
 
-def test_unreadable_status_without_verdict_is_cant_read(card):
-    show(card, CardResult("unreadable"))
-    assert card.verdict_label.text() == "? Can't read item"
-
-
-def test_not_gear(card):
-    show(card, CardResult("not_gear"))
-    assert card.verdict_label.text() == "? No verdict"
-    assert full_reason(card) == "Only gear gets a verdict for now."
-    assert not card.pin_button.isVisibleTo(card)
-    assert card.close_button.isVisibleTo(card)
-
-
-def test_not_item_shows_no_card():
+def test_not_an_item_shows_no_card():
     assert view_from_result(CardResult("not_item")) is None
 
 
-def test_no_guide_shows_info_and_no_guide_stage(card):
-    show(card, ok("fix_resists", slot="Helmet", stage_label=None))
-    assert card.stage_label.text() == "No guide"
-    assert card.stage_label.toolTip() == NO_GUIDE_INFO
-    assert card.method_label.text() == "Rough"
-    assert card.verdict_label.text() == "◆ Fix resists"
-
-
-def test_no_guide_status_with_stage_label_still_no_guide(card):
-    r = ok("upgrade")
-    show(card, CardResult("no_guide", r.verdict))
-    assert card.stage_label.text() == "No guide"
-
-
 @pytest.mark.parametrize(
-    ("lines", "text"),
-    [((), "No guide"), (("No stage for your level",), "No stage for your level")],
-)
-def test_a_card_without_a_verdict_says_why(card, lines, text):
-    show(card, CardResult("no_guide", lines=lines))
-    assert card.verdict_label.text() == "? No verdict"
-    assert full_reason(card) == text
-    assert card.reason_label.text() == text  # one line, not cut
-
-
-@pytest.mark.parametrize(
-    ("state", "word", "text", "pin"),
+    ("result", "state"),
     [
-        ("loading", "⋯ Checking", "", False),
-        ("too_slow", "? Can't read item", "Checking took too long. Copy the item again.", False),
-        ("no_item", "? No item", "Copy an item in the game first (Ctrl+C).", False),
+        (CardResult("not_gear"), "not_gear"),
+        (CardResult("unreadable"), "parse_error"),
+        (CardResult("verdict"), "parse_error"),
     ],
 )
-def test_plain_states(card, state, word, text, pin):
+def test_results_without_an_item_card(result, state):
+    assert view_from_result(result) == CardView(state)
+
+
+@pytest.mark.parametrize("state", PLAIN_STATES)
+def test_plain_cards_say_one_line_in_full(card, state):
     card.present(CardView(state))
-    assert card.verdict_label.text() == word
-    assert full_reason(card) == text
-    assert card.pin_button.isVisibleTo(card) is pin
-    assert not card.method_label.isVisibleTo(card)
+    word, reason = PLAIN_STATES[state]
+    assert bar(card) == word and card.plain.reason_label.text() == reason
+    assert not card.panel.isVisible() and card.plain.close_button.isVisible()
+    label = card.plain.reason_label
+    assert label.height() >= label.heightForWidth(label.width())
+    assert label.geometry().bottom() < card.height() < 180
+    assert card.accessibleDescription().startswith(word.removeprefix("? "))
+
+
+@pytest.mark.parametrize("state", ["outdated", "stale"])
+def test_an_expired_card_keeps_its_item_and_place(card, state):
+    show(card, ok(slots=("Ring 1", "Ring 2"), dps_pct=4.0), anchor=QPoint(100, 100))
+    before = card.geometry()
+    card.expire(state)
+    assert card.view.state == state and card.geometry() == before
+    assert item_name(card) == "Eagle Loop"
+    assert bar(card) == {"outdated": "? Not checked", "stale": "? Not saved"}[state]
+    assert not any(b.isEnabled() for b in card.panel.save_buttons)
+
+
+def test_the_card_never_changes_size_while_it_is_worked_out(card):
+    views = [
+        LOADING,
+        view_from_result(fast(), checking=True),
+        view_from_result(ok("worse", dps_pct=-3.0, ehp_pct=1.0)),
+        view_from_result(ok("cant_tell", Finding("no_build", "refuse"))),
+        view_from_result(worn()),
+        expired(view_from_result(ok()), "outdated"),
+    ]
+    sizes = []
+    for view in views:
+        card.present(view, anchor=QPoint(100, 100))
+        sizes.append((card.pos().toTuple(), card.size().toTuple()))
+    assert set(sizes) == {(sizes[0][0], (300, 180))}
 
 
 def test_accessible_names(card):
-    show(
-        card,
-        ok(
-            "upgrade",
-            slot="Ring",
-            reason="Matches guide priorities 1, 2 and 4",
-            warnings=("Lightning res 12% under cap",),
-        ),
-    )
+    show(card, ok("worse", slot="Ring 1", dps_pct=-9.0, ehp_pct=4.0))
     assert card.accessibleName() == "Item verdict"
-    assert card.accessibleDescription() == (
-        "Upgrade. Ring. Matches guide priorities 1, 2 and 4. "
-        "Warning: Lightning res 12% under cap. Rough check, ACT 3."
-    )
-    assert card.pin_button.accessibleName() == "Keep card open"
-    assert card.close_button.accessibleName() == "Close card"
+    assert card.accessibleDescription().startswith("Eagle Loop. Rare. Worse. Likely. vs Ring 1.")
+    assert card.panel.close_button.accessibleName() == "Close card"
+
+
+# -- the window ----------------------------------------------------------------------------------
 
 
 def test_passive_show_does_not_take_focus(card):
@@ -295,15 +226,15 @@ def test_active_mode_clears_does_not_accept_focus(card):
     assert card.active_mode
 
 
-def test_tab_cycles_pin_then_close_with_visible_focus_style(card, qtbot):
-    show(card, ok(), active=True)
-    card.pin_button.setFocus()
-    assert card.focusWidget() is card.pin_button
-    assert card.focusNextChild()
-    assert card.focusWidget() is card.close_button
-    # the shared QSS draws a 2 px focus ring on buttons
-    assert f"border: 2px solid {theme.FOCUS}" in card.styleSheet()
-    assert "QToolButton:focus" in card.styleSheet()
+def test_opening_focuses_no_button_and_tab_reaches_them(card, qtbot):
+    show(card, ok(slots=("Ring 1",)), active=True)
+    assert card.focusWidget() is card.panel
+    order = [*card.panel.save_buttons, card.panel.pin_button, card.panel.close_button]
+    for button in order:
+        assert card.focusNextChild() and card.focusWidget() is button
+    card.present(CardView("not_gear"), active=True)
+    assert card.focusWidget() is card.plain
+    assert card.focusNextChild() and card.focusWidget() is card.plain.close_button
 
 
 def test_esc_key_closes_in_active_mode(card, qtbot):
@@ -314,7 +245,7 @@ def test_esc_key_closes_in_active_mode(card, qtbot):
 
 def test_close_button_closes(card, qtbot):
     show(card, ok())
-    qtbot.mouseClick(card.close_button, Qt.MouseButton.LeftButton)
+    qtbot.mouseClick(card.panel.close_button, Qt.MouseButton.LeftButton)
     assert not card.isVisible()
 
 
@@ -325,9 +256,9 @@ def test_esc_registered_only_while_unpinned_card_visible(card, hotkeys):
     assert ESC_HOTKEY_ID not in hotkeys.callbacks
     show(card, ok())
     assert hotkeys.chords[ESC_HOTKEY_ID] == (0, 0x1B)
-    card.pin_button.setChecked(True)
+    card.panel.pin_button.setChecked(True)
     assert ESC_HOTKEY_ID not in hotkeys.callbacks
-    card.pin_button.setChecked(False)
+    card.panel.pin_button.setChecked(False)
     assert ESC_HOTKEY_ID in hotkeys.callbacks
     card.close_card()
     assert ESC_HOTKEY_ID not in hotkeys.callbacks
@@ -420,8 +351,8 @@ def test_returning_to_keep_zone_cancels_mouse_away(card, cursor, clock):
 def test_pinned_stays_when_cursor_leaves_and_after_timeout(card, cursor, clock):
     cursor.pos = QPoint(500, 400)
     show(card, ok())
-    card.pin_button.setChecked(True)
-    assert card.pin_button.text() == "Pinned"
+    card.panel.pin_button.setChecked(True)
+    assert card.panel.pin_button.text() == "Pinned"
     cursor.pos = QPoint(1500, 900)
     clock.now += 60_000
     card._tick()
@@ -485,24 +416,22 @@ def test_active_card_ignores_mouse_and_timeout(card, cursor, clock):
 # -- replace / position -------------------------------------------------------------------------
 
 
-def test_new_copy_replaces_content_and_moves(card, cursor):
-    cursor.pos = QPoint(300, 200)
-    card.present(view_from_result(ok("upgrade", slot="Ring")), anchor=cursor())
+def test_new_copy_replaces_content_and_moves(card):
+    show(card, ok("better", item="A"), anchor=QPoint(300, 200))
     first = card.pos()
-    card.present(view_from_result(ok("skip", slot="Amulet")), anchor=QPoint(800, 500))
-    assert card.verdict_label.text() == "▼ Skip"
-    assert card.slot_label.text() == "Amulet"
+    show(card, ok("worse", item="B"), anchor=QPoint(800, 500))
+    assert (bar(card), item_name(card)) == ("▼ Worse", "B")
     assert card.pos() != first
 
 
 def test_pinned_card_keeps_position_on_new_copy(card):
-    card.present(view_from_result(ok("upgrade")), anchor=QPoint(300, 200))
-    card.pin_button.setChecked(True)
+    show(card, ok("better", item="A"), anchor=QPoint(300, 200))
+    card.panel.pin_button.setChecked(True)
     pos = card.pos()
-    card.present(view_from_result(ok("skip", slot="Amulet")), anchor=QPoint(800, 500))
-    assert card.pos() == pos
-    assert card.verdict_label.text() == "▼ Skip"
-    assert card.isVisible()
+    show(card, ok("worse", item="B"), anchor=QPoint(800, 500))
+    assert card.pos() == pos and item_name(card) == "B" and card.isVisible()
+    card.present(CardView("not_gear"), anchor=QPoint(800, 500))
+    assert card.pos() == pos and card.pinned
 
 
 # -- placement ----------------------------------------------------------------------------------
@@ -541,94 +470,16 @@ def test_clamp_to_screen():
     assert clamp_to_screen(QPoint(-50, -50), QSize(300, 100), SCREEN) == QPoint(0, 0)
 
 
-def test_footer_buttons_fit_inside_footer(qtbot, card):
-    show(card, ok("upgrade", slot="Ring"))
-    qtbot.waitUntil(card.isVisible)
-    for button in (card.pin_button, card.close_button):
-        rect = button.geometry()
-        assert rect.top() >= 0 and rect.bottom() < card.footer.height()
-
-
-# -- one card, many contents in quick succession -----------------------------------------------
-
-CONTENTS = {
-    "loading": CardView("loading"),
-    "verdict": view_from_result(ok(slot="Ring", reason="Because.")),
-    "numbers": view_from_result(
-        ok(slot="Ring", dps_pct=4.0, ehp_pct=-3.0, life=20, chips=("Corrupted",), warnings=("w",))
-    ),
-    "wear one": view_from_result(
-        CardResult("worn", worn_slot="Ring 1", candidate_slots=("Ring 1",))
-    ),
-    "wear two": view_from_result(
-        CardResult("worn", worn_slot="Ring 2", candidate_slots=("Ring 1", "Ring 2"))
-    ),
-    "not checked": CardView("outdated"),
-    "details": view_from_result(ok(slot="Ring", lines=("Adds 40 life", "Loses 12 spirit"))),
-    "long warnings": view_from_result(
-        ok(slot="Ring", lines=("Adds 40 life",), warnings=("w " * 60, "x " * 60))
-    ),
-}
-
-
-def assert_laid_out(card):
-    """Real geometry once Qt has delivered what is posted (deferred deletes stay pending)."""
-    height = card.height()  # as set by present(): the card was placed on screen by this
-    QApplication.processEvents()
-    layout = card.layout()
-    need = layout.totalHeightForWidth(card.width())
-    need = need if need > 0 else layout.sizeHint().height()
-    assert (height, card.height()) == (need, need)
-    for child in card.findChildren(QWidget):
-        if child.isVisibleTo(card):
-            rect = QRect(child.mapTo(card, QPoint(0, 0)), child.size())
-            assert card.rect().contains(rect), (child, rect, card.size())
-            if isinstance(child, QLabel) and child.wordWrap():
-                assert child.height() >= child.heightForWidth(child.width()), child.text()
-    buttons = [b for b in card.findChildren(QAbstractButton) if b.isVisibleTo(card)]
-    assert set(card.equip_buttons()) <= set(buttons)
-    for i, a in enumerate(buttons):
-        assert a.height() >= a.sizeHint().height() or a.parent() is card.footer, a.text()
-        for b in buttons[i + 1 :]:
-            first = QRect(a.mapTo(card, QPoint(0, 0)), a.size())
-            assert not first.intersects(QRect(b.mapTo(card, QPoint(0, 0)), b.size())), (
-                a.text(),
-                b.text(),
-            )
-
-
-@pytest.mark.parametrize("pinned", [False, True], ids=["unpinned", "pinned"])
-@pytest.mark.parametrize("events", [False, True], ids=["at once", "events between"])
-@pytest.mark.parametrize("first", CONTENTS)
-def test_quick_content_changes_never_squash_the_card(card, first, events, pinned):
-    card.present(CONTENTS["verdict"])
-    card.pin_button.setChecked(pinned)
-    for second in CONTENTS:
-        card.present(CONTENTS[first])
-        if events:
-            QApplication.processEvents()
-        card.present(CONTENTS[second])
-        assert_laid_out(card)
-
-
-@pytest.mark.parametrize("name", CONTENTS)
-def test_a_newly_opened_card_is_as_high_as_its_content(card, name):
-    card.present(CONTENTS[name])
-    assert_laid_out(card)
-
-
-DETAILS = tuple(f"Detail line {i}" for i in range(4))
-FULLEST = view_from_result(
-    CardResult(
-        "verdict",
-        ok(
-            lines=DETAILS,
-            chips=("Corrupted", "Needs level 70"),
-            warnings=tuple(f"warning {i} " + "and more " * 6 for i in range(3)),
-            **{k: v for k, v in WORST.items() if k not in ("chips", "warnings")},
-        ).verdict,
-        candidate_slots=("Ring 1", "Ring 2"),
-    )
+MANY = tuple(
+    Finding("side_loss", "note", key, 2, 1)
+    for key in ("mana", "leech", "life_regen", "es_recharge", "stun_threshold", "mana_regen")
+)
+GUIDE_LED = ok(
+    "worse",
+    Finding("skill_stops", "gate", "Earthshatter"),
+    *(Finding("resist_below_need", "note", e, 75, 40, 75) for e in ("fire", "cold", "lightning")),
+    Finding("unread", "note", "Gain Arcane Surge when you use a Mana Flask"),
+    lead="guide_pick",
 )
 
 
@@ -638,89 +489,38 @@ def screen_area(monkeypatch, width, height):
     return area
 
 
-@pytest.mark.parametrize("size", [(800, 800), (960, 540)], ids=["800x800", "960x540"])
-def test_the_fullest_pinned_card_is_not_squashed(card, monkeypatch, size):
-    area = screen_area(monkeypatch, *size)
-    card.present(FULLEST, anchor=QPoint(100, 100))
-    card.pin_button.setChecked(True)
-    assert card.lines_label.isVisibleTo(card) and len(card.equip_buttons()) == 2
-    assert_laid_out(card)
-    assert area.contains(card.geometry()), card.geometry()
-
-
 def test_pinning_a_low_card_keeps_it_on_screen(card, monkeypatch):
     area = screen_area(monkeypatch, 800, 800)
-    card.present(view_from_result(ok(lines=DETAILS)), anchor=QPoint(100, 100))
+    show(card, ok("better", *MANY), anchor=QPoint(100, 100))
     card.move(100, area.height() - card.height() - 16)
     before = card.height()
-    card.pin_button.setChecked(True)
+    card.panel.pin_button.setChecked(True)
     assert card.height() > before + 16  # it outgrew the room below
     assert card.pos() == QPoint(100, area.height() - card.height())
 
 
 def test_pinning_a_card_that_fits_does_not_move_it(card, monkeypatch):
     screen_area(monkeypatch, 800, 800)
-    card.present(view_from_result(ok(lines=DETAILS)), anchor=QPoint(100, 100))
+    show(card, ok("better", *MANY), anchor=QPoint(100, 100))
     pos = card.pos()
-    card.pin_button.setChecked(True)
+    card.panel.pin_button.setChecked(True)
     assert card.pos() == pos
-    card.pin_button.setChecked(False)
-    assert card.pos() == pos
+    card.panel.pin_button.setChecked(False)
+    assert card.pos() == pos and card.height() == 180
 
 
-def test_a_pinned_card_that_grows_stays_on_screen(card, monkeypatch):
+def test_warnings_that_open_by_themselves_stay_on_screen(card, monkeypatch):
     area = screen_area(monkeypatch, 800, 800)
-    card.present(view_from_result(ok()), anchor=QPoint(100, 100))
-    card.pin_button.setChecked(True)
+    show(card, ok(item="A"), anchor=QPoint(100, 100))
+    card.panel.pin_button.setChecked(True)
     card.move(100, area.height() - card.height())
-    card.present(FULLEST, anchor=QPoint(100, 100))
+    show(card, GUIDE_LED, anchor=QPoint(100, 100))
+    assert card.height() > 180 and card.panel.height() == card.height()
     assert area.contains(card.geometry()), card.geometry()
 
 
-@pytest.mark.parametrize(("old", "new"), [(1200, 300), (300, 1200)], ids=["shorter", "taller"])
-def test_the_height_limit_is_that_of_the_screen_it_will_show_on(card, monkeypatch, old, new):
-    def screen(height):
-        area = QRect(0, 0, 800, height)
-        return type("Screen", (), {"availableGeometry": lambda _: area})()
-
-    monkeypatch.setattr(card, "screen", lambda: screen(old))  # where the card still is
-    monkeypatch.setattr(QGuiApplication, "screenAt", lambda _: screen(new))
-    card.present(FULLEST, anchor=QPoint(100, 100))
-    natural = card.layout().totalHeightForWidth(card.width())
-    assert 300 < natural < 1200
-    assert card.height() == min(new, natural)
-
-
-def worn(*slots):
-    return view_from_result(CardResult("worn", worn_slot=slots[0], candidate_slots=slots))
-
-
-@pytest.mark.parametrize(
-    "first, second, moved",
-    [
-        (worn("Ring 1"), worn("Ring 1"), 0),
-        (worn("Ring 1"), worn("Ring 2"), 1),  # same shape, the button saves another slot
-        (worn("Ring 1"), worn("Ring 1", "Ring 2"), 1),
-        (CardView("loading"), worn("Ring 1"), 1),
-    ],
-    ids=["same", "other slot", "another button", "buttons appear"],
-)
-def test_an_update_reports_save_buttons_that_changed(card, first, second, moved):
-    said = []
-    card.reshaped.connect(lambda: said.append(1))
-    card.present(first, anchor=QPoint(100, 100))
-    assert said == []  # a newly opened card is clickable at once
-    card.present(second, anchor=QPoint(100, 100))
-    assert len(said) == moved
-
-
-def test_the_save_buttons_have_the_theme_button_font(card):
-    card.present(worn("Ring 1", "Ring 2"))
-    assert [b.property("role") for b in card.equip_buttons()] == ["button", "button"]
-
-
 LEFT = QRect(0, 0, 1920, 1040)
-RIGHT = QRect(1920, 0, 1280, 300)  # lower than the fullest card
+RIGHT = QRect(1920, 0, 1280, 400)
 
 
 def screens(monkeypatch, *areas):
@@ -737,233 +537,85 @@ def screens(monkeypatch, *areas):
 def pinned_on_the_left(card, monkeypatch):
     screens(monkeypatch, LEFT, RIGHT)
     monkeypatch.setattr(card, "screen", lambda: QGuiApplication.screenAt(card.geometry().center()))
-    card.present(view_from_result(ok()), anchor=QPoint(100, 100))
-    card.pin_button.setChecked(True)
+    show(card, ok(), anchor=QPoint(100, 100))
+    card.panel.pin_button.setChecked(True)
     return card.pos()
 
 
 @pytest.mark.parametrize("active", [False, True], ids=["copy", "show last card"])
 def test_a_pinned_card_stays_on_its_own_screen(card, monkeypatch, active):
     pos = pinned_on_the_left(card, monkeypatch)
-    card.present(FULLEST, anchor=QPoint(2500, 100), active=active)
+    show(card, GUIDE_LED, anchor=QPoint(2500, 100), active=active)
     assert card.pos() == pos
-    assert card.height() == card.layout().totalHeightForWidth(card.width()) > RIGHT.height()
 
 
 def test_a_card_pinned_under_show_last_stays_there_for_the_next_copy(card, monkeypatch):
     screens(monkeypatch, LEFT, RIGHT)
-    card.present(view_from_result(ok()), anchor=QPoint(100, 100), active=True)
-    card.pin_button.setChecked(True)
+    show(card, ok(), anchor=QPoint(100, 100), active=True)
+    card.panel.pin_button.setChecked(True)
     pos = card.pos()
-    card.present(view_from_result(ok()), anchor=QPoint(2500, 100))
+    show(card, ok(), anchor=QPoint(2500, 100))
     assert card.pos() == pos
 
 
 def test_a_pinned_card_whose_screen_has_gone_uses_the_cursors(card, monkeypatch):
     pinned_on_the_left(card, monkeypatch)
     screens(monkeypatch, RIGHT)
-    card.present(FULLEST, anchor=QPoint(2500, 100))
+    show(card, GUIDE_LED, anchor=QPoint(2500, 100))
     assert RIGHT.contains(card.geometry()), card.geometry()
 
 
-def test_long_slot_name_is_elided_with_full_tooltip(card):
-    name = "Two-Hand Mace of the Long Name"
-    show(card, ok("upgrade", slot=name))
-    assert card.slot_label.text().endswith("…") and card.slot_label.text() != name
-    assert card.slot_label.toolTip() == name
-    assert card.slot_label.fontMetrics().horizontalAdvance(card.slot_label.text()) <= (
-        card.width() * 0.4
-    )
+# -- clicks: only what the window knows; the rest is in test_answerview.test_save_guard -----------
 
 
-def _all_states():
-    long_slot = "Two-Handed Mace of the Extraordinarily Long Slot Name"
-    for kind in KINDS:
-        yield ok(kind, slot="Ring")
-        yield ok(kind, slot=long_slot, stage_label="ACT 3 · A VERY LONG STAGE LABEL INDEED")
-        yield ok(kind, slot=long_slot, stage_label=None)  # no guide
-        yield ok(kind, warnings=("w " * 60,))
-    for status in ("parse_error", "not_gear", "loading", "too_slow", "no_item"):
-        yield CardResult(status)
+def test_save_buttons_that_come_under_the_pointer_wait_half_a_second(card, clock):
+    saved = []
+    card.equip_requested.connect(saved.append)
+
+    def click():
+        card.panel.save_buttons[0].click()
+        return [saved.pop()] if saved else []
+
+    item = view_from_result(ok(slots=("Ring 1",)))
+    card.present(item, anchor=QPoint(100, 100))
+    assert click() == ["Ring 1"]  # a card that just opened is clickable at once
+    card.present(item, anchor=QPoint(130, 100))  # it moved
+    assert click() == []
+    clock.now += 500
+    assert click() == ["Ring 1"]
+    card.present(CardView("too_slow"), anchor=QPoint(130, 100))
+    card.present(item, anchor=QPoint(130, 100))  # a plain card had no buttons
+    assert click() == []
+    clock.now += 500
+    card.present(item, anchor=QPoint(130, 100))  # nothing changed
+    assert click() == ["Ring 1"]
 
 
-@pytest.mark.parametrize("result", list(_all_states()))
-def test_labels_never_clip_or_elide_with_tooltip(card, result):
-    view = (
-        view_from_result(result)
-        if result.status in ("verdict", "no_guide")
-        else CardView(result.status)
-    )
-    card.present(view)
-    card.grab()  # forces the layout pass
-    assert card.width() == 300
-    v = card.verdict_label
-    assert v.width() >= v.sizeHint().width()
-    if card.stage_label.isVisibleTo(card):
-        s = card.stage_label
-        assert s.width() >= s.fontMetrics().horizontalAdvance(s.text())
-        assert s.text().endswith("…") <= bool(s.toolTip())  # elided text always has a tooltip
-    for chip in card.chips():
-        assert chip.sizeHint().width() <= chip.width()
-        assert chip.toolTip()
+# -- edge ----------------------------------------------------------------------------------------
 
 
-def _top_row(card, y=0):
+def _row(card, y=0):
     img = card.grab().toImage()
     return [img.pixelColor(x, y).name().upper() for x in range(img.width())]
 
 
-def test_stone_is_square_with_an_iron_edge(card):
-    show(card, ok("upgrade"))
-    img = card.grab().toImage()
-    for x, y in ((0, 0), (img.width() - 1, 0), (0, img.height() - 1)):
-        assert img.pixelColor(x, y).name().upper() == theme.IRON
-    assert img.pixelColor(1, 1).name().upper() == theme.IRON  # 2 px thick
-    assert set(_top_row(card)) == {theme.IRON}
-
-
-def test_paused_edge_is_solid_iron(card):
-    show(card, ok("upgrade"))
-    card.set_edge("paused")
-    assert set(_top_row(card)) == {theme.IRON}
-    assert set(_top_row(card, 1)) == {theme.IRON}
-
-
-def test_waiting_edge_is_dashed_ember_along_the_top(card):
-    show(card, ok("upgrade"))
+@pytest.mark.parametrize("view", [view_from_result(ok()), CardView("no_item")])
+def test_the_edge_follows_capture_and_pause(card, view):
+    card.present(view)
+    assert set(_row(card)) == set(_row(card, 1)) == {theme.IRON}
     card.set_edge("waiting")
-    row = _top_row(card)
-    assert set(row) == {theme.EMBER, theme.BLOCK}
-    assert row[0] == theme.EMBER and row[5] == theme.BLOCK  # 4 on, 3 off
-    card.set_edge("normal")
-    assert set(_top_row(card)) == {theme.IRON}
+    row = _row(card)
+    assert theme.EMBER in row and row[0] == theme.EMBER and row[5] != theme.EMBER  # 4 on, 3 off
+    card.set_edge("paused")
+    assert set(_row(card)) == {theme.IRON}
 
 
 def test_poll_timer_runs_only_while_the_card_is_shown(card):
     assert not card._timer.isActive()
-    show(card, ok("upgrade"))
+    show(card, ok())
     assert card._timer.isActive()
     card.close_card()
     assert not card._timer.isActive()
-
-
-# -- main skill -----------------------------------------------------------------------------------
-
-SKILL = {"method": Method.POB, "dps_pct": -2.0, "ehp_pct": 4.0, "main_skill": "Ice Shot"}
-LONG = "Lightning Conduit of the Endlessly Drowned Choir and Its Echoes"
-
-
-def test_the_foot_names_the_main_skill(card):
-    show(card, ok(**SKILL))
-    assert card.method_label.text() == "PoB · Ice Shot"
-    assert card.method_label.toolTip() == "Checked with Path of Building for Ice Shot"
-    assert "PoB-checked for Ice Shot" in card.accessibleDescription()
-    assert full_stage(card) == "Act 3"
-
-
-def test_a_very_long_skill_name_is_elided_never_wrapped(card):
-    show(card, ok(**{**SKILL, "main_skill": None}))
-    height, foot = card.height(), card.footer.height()
-    show(card, ok(**{**SKILL, "main_skill": LONG}))
-    text = card.method_label.text()
-    assert text.startswith("Lightning") and text.endswith("…") and "\n" not in text
-    assert card.method_label.toolTip() == f"Checked with Path of Building for {LONG}"
-    assert (card.height(), card.footer.height()) == (height, foot)
-    assert full_stage(card) == "Act 3"
-    card.layout().activate()
-    assert card.method_label.geometry().right() < card.stage_label.x()
-    assert card.stage_label.geometry().right() < card.pin_button.x()
-    card.pin_button.setChecked(True)  # a wider button: both still fit
-    assert card.method_label.text().endswith("…")
-
-
-def test_the_card_shows_no_extras(card):
-    show(card, ok(**SKILL))
-    want = delta_texts(card)
-    show(card, ok(**SKILL, extra_dps=(("Snipe", -3.0), ("Spark", None))))
-    assert delta_texts(card) == want
-    assert not any("Snipe" in lab.text() for lab in card.findChildren(QLabel))
-
-
-@pytest.mark.parametrize(
-    "why",
-    [
-        "pick your main skill",
-        "your main skill is gone, pick another",
-        "no damage skill found",
-        "PoB has no DPS number for your main skill",
-    ],
-)
-@pytest.mark.parametrize("lines", [(), ("vs your Ring 2: Doom Knot (rare)",)])
-def test_no_main_skill_is_rough_with_cores_reason_uncut(card, why, lines):
-    show(card, ok(warnings=(f"PoB check unavailable: {why}",), lines=lines))
-    said = why[0].upper() + why[1:]
-    label = card.warnings_label
-    assert card.method_label.text() == "Rough" and card.chips() == []
-    assert label.text() == f"⚠ {said}" and label.isVisibleTo(card)
-    card.layout().activate()
-    assert label.height() >= label.heightForWidth(label.width())
-    assert label.mapTo(card, label.rect().bottomLeft()).y() < card.footer.y()
-    assert f"Warning: {said}." in card.accessibleDescription()
-
-
-def button_widths(card):
-    card.layout().activate()
-    card.footer.layout().activate()
-    return card.pin_button.width(), card.close_button.width()
-
-
-@pytest.mark.parametrize("stage", ["ACT 3", "EARLY ENDGAME", "A VERY LONG LEAGUE START STAGE NAME"])
-def test_a_long_skill_name_never_crushes_the_buttons(card, stage):
-    show(card, ok(**SKILL, stage_label=None))
-    QApplication.processEvents()
-    want = button_widths(card)  # nothing competing for the foot
-    for name in ("Ice Shot", "Hammer of the Gods", LONG):
-        show(card, ok(**{**SKILL, "main_skill": name}, stage_label=stage))
-        QApplication.processEvents()
-        assert button_widths(card) == want, (name, card.method_label.text())
-        assert card.method_label.toolTip() == f"Checked with Path of Building for {name}"
-        assert card.stage_label.geometry().right() < card.pin_button.x()
-
-
-def test_the_longest_reason_wraps_uncut(card):
-    show(card, ok())
-    QApplication.processEvents()
-    want = button_widths(card)
-    why = "PoB check unavailable: PoB has no DPS number for your main skill"
-    card.warnings_label.setContentsMargins(0, 0, 40, 0)  # fonts that run wider: force the wrap
-    show(card, ok(warnings=(why,)))
-    QApplication.processEvents()
-    label = card.warnings_label
-    card.layout().activate()
-    assert label.height() >= label.heightForWidth(label.width())
-    assert label.height() > 1.5 * label.fontMetrics().height()
-    assert label.mapTo(card, label.rect().bottomLeft()).y() < card.footer.y()
-    assert card.footer.geometry().bottom() < card.height()
-    assert button_widths(card) == want
-
-
-@pytest.mark.parametrize(
-    ("name", "stage", "shown"),
-    [
-        ("Ice Shot", "ACT 3", "PoB · Ice Shot"),
-        ("Hammer of the Gods", "ACT 3", "Hammer of the Gods"),
-        ("Hammer of the Gods", "EARLY ENDGAME", "Hammer of"),
-        (LONG, "ACT 3", "Lightning"),
-    ],
-)
-def test_the_foot_gives_the_skill_name_the_room_first(card, name, stage, shown):
-    show(card, ok(**{**SKILL, "main_skill": name}, stage_label=stage))
-    text = card.method_label.text()
-    assert text.startswith(shown), text
-    assert text == shown or shown in ("Hammer of", "Lightning")
-    assert card.method_label.toolTip() == f"Checked with Path of Building for {name}"
-    assert f"PoB-checked for {name}" in card.accessibleDescription()
-    full = stage.capitalize() if stage != "ACT 3" else "Act 3"
-    if stage == "ACT 3":
-        assert full_stage(card) == full
-    else:  # shortened for the name, whole in the tooltip
-        assert card.stage_label.text() == full or card.stage_label.toolTip() == full
 
 
 def test_closing_by_hand_forgets_that_it_once_closed_itself(card, cursor, clock):

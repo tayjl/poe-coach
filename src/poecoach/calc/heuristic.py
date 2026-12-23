@@ -1,20 +1,13 @@
-"""Offline building blocks of the rough verdict (no engine, no I/O, well under 50 ms).
-
-An item is compared with the guide stage's ranked priority lines for the matching slot. Each
-line has weight 1/rank and counts as matched when the item has any mod with one of the line's
-stat keys (``priority_stat_keys``). Lines whose text maps to no known stat are left out of
-the total, so the guide's free-text notes cannot lower a score. Nothing here claims a DPS or
-EHP number.
-"""
+"""What can be read off an item without PoB: which guide slots it fits, its stats, its
+resistances. Nothing here claims a DPS or EHP number."""
 
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
 
 from poecoach.guide.stages import Stage
-from poecoach.ingest.buildfile import PriorityLine, Slot
-from poecoach.ingest.itemtext import ParsedItem, priority_stat_keys
+from poecoach.ingest.buildfile import Slot
+from poecoach.ingest.itemtext import ParsedItem
 
 # ParsedItem.slot -> Build Planner inventory id without its trailing number (Ring1, Ring2 ...).
 SLOT_PREFIX = {
@@ -35,14 +28,6 @@ _RES_MOD = re.compile(
 _ELEMENTAL = ("fire", "cold", "lightning")
 
 
-@dataclass(frozen=True)
-class SlotMatch:
-    slot: str  # the guide's slot id, e.g. "Ring2"
-    coverage: float  # matched weight / total weight of mappable lines, 0..1
-    matched: tuple[PriorityLine, ...]  # in rank order
-    mappable: int  # number of lines that map to a known stat
-
-
 def is_gear(item: ParsedItem) -> bool:
     return item.slot in SLOT_PREFIX
 
@@ -58,30 +43,6 @@ def stage_slots_for(item: ParsedItem, stage: Stage) -> list[Slot]:
 def item_stat_keys(item: ParsedItem) -> set[str]:
     mods = (*item.implicits, *item.enchants, *item.runes, *item.explicits)
     return {m.stat_key for m in mods if m.stat_key}
-
-
-def match_slot(item_keys: set[str], slot: Slot) -> SlotMatch:
-    total = got = 0.0
-    mappable = 0
-    matched: list[PriorityLine] = []
-    for line in slot.priorities:
-        keys = priority_stat_keys(line.text_raw)
-        if not keys:
-            continue
-        weight = 1 / max(line.rank, 1)
-        total += weight
-        mappable += 1
-        if item_keys.intersection(keys):
-            got += weight
-            matched.append(line)
-    return SlotMatch(slot.slot, got / total if total else 0.0, tuple(matched), mappable)
-
-
-def best_match(item: ParsedItem, slots: list[Slot]) -> SlotMatch | None:
-    """The best-covered of the candidate slots (ties keep the first, e.g. Ring1)."""
-    keys = item_stat_keys(item)
-    matches = [match_slot(keys, s) for s in slots]
-    return max(matches, key=lambda m: (m.coverage, len(m.matched)), default=None)
 
 
 def resist_totals(item: ParsedItem) -> dict[str, float]:

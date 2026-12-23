@@ -72,7 +72,6 @@ TEXT2 = BONE_2
 MUTED = BONE_3
 ERROR_TEXT = BAD
 ON_VERDICT = PIT
-NEUTRAL = IRON
 CHIP_BG = BLOCK_TOP
 CHIP_TEXT = BONE
 GEM = BONE_2
@@ -237,17 +236,6 @@ def left_width(w: int) -> int:
     return max(356, min(440, round(0.375 * w - 70.5)))
 
 
-# verdict state -> bar colour
-BAR_COLOURS = {
-    "guide_pick": GOOD,
-    "later": WARN,
-    "upgrade": GOOD,
-    "sidegrade": WARN,
-    "fix_resists": WARN,
-    "skip": BAD,
-    "neutral": NEUTRAL,
-}
-
 # Square corners everywhere. The painted focus ring replaces QSS outlines, but the legacy 2 px
 # MOLTEN borders stay until S5-S7 retire the widgets that use them.
 QSS = f"""
@@ -329,19 +317,8 @@ QFrame#tip QToolButton {{ background: {BLOCK_HI}; border: 1px solid {IRON}; min-
 QFrame#tip QToolButton:hover {{ border-color: {EMBER}; color: {BONE}; }}
 
 QFrame#card {{ background: transparent; border: none; }}
-QFrame#bar {{ border: none; }}
-QFrame#bar QLabel {{ color: {PIT}; background: transparent; }}
-QFrame#bar[tone="upgrade"], QFrame#bar[tone="guide_pick"] {{ background: {GOOD}; }}
-QFrame#bar[tone="sidegrade"], QFrame#bar[tone="fix_resists"], QFrame#bar[tone="later"] {{
-    background: {WARN}; }}
-QFrame#bar[tone="skip"] {{ background: {BAD}; }}
-QFrame#bar[tone="neutral"] {{ background: {IRON}; }}
-QLabel#reason {{ background: transparent; }}
-QLabel#chip {{ color: {BONE}; background: {BLOCK_TOP}; border: 1px solid {IRON_DIM};
-    padding: 2px 6px; }}
 QLabel#method {{ color: {BONE_3}; border: 1px solid {IRON}; padding: 0 6px;
     background: transparent; }}
-QLabel#stage {{ color: {BONE_3}; background: transparent; }}
 QFrame#card QToolButton {{ padding: 0 4px; min-width: 0; min-height: 0; }}
 
 QFrame#panel {{ background: {BLOCK}; border: 1px solid {IRON_DIM}; }}

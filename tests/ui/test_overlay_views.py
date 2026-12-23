@@ -9,14 +9,29 @@ from pathlib import Path
 import pytest
 from PySide6.QtCore import QPoint, QPointF, Qt
 from PySide6.QtGui import QColor, QFontMetrics, QImage, QWheelEvent
-from test_overlay import SCREENS, SKILLS, TREE, _gear, click, heads, rows, sample, show, tabs, texts
+from test_overlay import (
+    SCREENS,
+    SKILLS,
+    TREE,
+    _gear,
+    click,
+    heads,
+    last,
+    rows,
+    sample,
+    show,
+    tabs,
+    texts,
+)
 
-from poecoach.core.guidepanel import OpenSlot, PanelCounts
+from poecoach.core.guidepanel import ModCompare, OpenSlot, PanelCounts
+from poecoach.core.models import Finding
 from poecoach.core.skillspage import SkillsPage
 from poecoach.core.treepage import TreePage, TreeRun
 from poecoach.ui.overlay import VIEWS
 from poecoach.ui.overlay_views import Row, face
 from poecoach.ui.theme import PIT, QSS, Role
+from poecoach.ui.widgets import DASH
 
 SHOTS = os.environ.get("POECOACH_OVERLAY_SHOTS")
 
@@ -363,6 +378,13 @@ def test_the_pop_up_for_a_row_out_of_sight_scrolls_to_it(qtbot):
     assert 0 <= at and at + w.body.box.height() <= w.body.height()
 
 
+def test_a_heading_is_not_left_without_its_rows(qtbot):
+    w = show(qtbot, sample(), screen=(853, 480))  # 720p at 150%
+    w.show_view("skills")
+    cover = w.body._cover
+    assert cover.text == "4 more below" and cover.text_fits()
+
+
 def test_the_strip_counts_the_rows_below(qtbot):
     w = show(qtbot, sample(), screen=(1280, 720))
     w.show_view("gear")
@@ -415,3 +437,66 @@ def test_your_level_is_not_cut_in_compact(qtbot):
     (top, _), (low, low_h) = box.lines()
     assert top >= 0 and low + low_h <= box.height()
     assert low_h >= QFontMetrics(face(Role.SMALL, box.m.k)).height()
+
+
+LIFE, SPEED, FIRE = (
+    ModCompare("+# to maximum Life", "+24", "+62", True, True),
+    ModCompare("#% increased Attack Speed", "none", "+9%", False, True),
+    ModCompare("#% to Fire Resistance", None, "none", None, False),
+)
+
+
+def _compared(qtbot, item, *mods, screen=(1920, 1080)):
+    gear = tuple(replace(g, compare=mods) if g.slot == "Gloves" else g for g in sample().gear)
+    w = show(qtbot, sample(gear=gear, last=item), screen=screen)
+    w.show_view("gear")
+    w.body.open_pop(("gear", "Gloves"))
+    return w
+
+
+def _pop_texts(w):
+    return [ln.text for ln in w.body.box.pop.lines]
+
+
+@pytest.mark.parametrize("screen", SCREENS.values())
+def test_the_comparison_has_the_answer_first(qtbot, screen):
+    w = _compared(qtbot, last(), LIFE, SPEED, screen=screen)
+    pop = w.body.box.pop
+    first = pop.lines[0]
+    assert pop.title == "Gloves · Dire Grip"
+    assert (first.mark, first.text, first.right) == ("▲", "Better · Likely", "+6% DPS · +2% EHP")
+    columns = [(ln.text, *(c[2] for c in ln.cells)) for ln in pop.lines if hasattr(ln, "cells")]
+    assert columns == [
+        ("", "You wear", "New"),
+        ("maximum Life", "+24", "+62"),
+        ("increased Attack Speed", "none", "+9%"),
+        ("Guide mods", "1 of 2", "2 of 2"),
+    ]
+    assert pop.lines[-1].text.startswith("You wear Sample Worn Item")
+    assert w.body.box.height() >= w.body.box.height_for(w.body.box.width())
+
+
+def test_an_unread_value_is_not_a_miss(qtbot):
+    w = _compared(qtbot, last(), LIFE, FIRE)
+    fire, total = (
+        ln for ln in w.body.box.pop.lines if ln.text in ("Fire Resistance", "Guide mods")
+    )
+    assert fire.cells[0][0] == "unknown" and fire.cells[0][2] == DASH
+    assert total.cells[0][2] == DASH and total.cells[1][2] == "1 of 2"
+
+
+def test_comparison_words_are_the_cards(qtbot):
+    fire = Finding("resist_below_need", "weighed", "fire", 75, 60, 75)
+    w = _compared(qtbot, last("worse", fire, lead="guide_pick"))
+    assert _pop_texts(w)[:3] == ["Guide pick", "Build: Worse · Likely", "Fire 60 / 75%"]
+    level = Finding("level", "gate", need=60)
+    w = _compared(qtbot, last("not_yet", level, then="better"))
+    assert _pop_texts(w)[:3] == ["Not yet · Likely", "Needs level 60", "Then Better"]
+    w = _compared(qtbot, last("cant_tell", Finding("no_skill", "refuse")))
+    assert _pop_texts(w)[:2] == ["Can't tell", "No damage skill found"]
+    assert w.body.box.pop.lines[0].right == ""
+
+
+def test_an_earlier_answer_is_not_compared(qtbot):
+    w = _compared(qtbot, last(current=False), LIFE)
+    assert w.body.box.pop.title == "Gloves · the guide wants"

@@ -11,10 +11,8 @@ from poecoach.calc.engine import (
     MAX_LOG_BYTES,
     EngineClient,
     EngineError,
-    rough_fallback,
 )
 from poecoach.calc.worker.worker import serve
-from poecoach.core.models import Method, Verdict, VerdictKind
 
 FAKE = str(Path(__file__).with_name("fake_worker.py"))
 
@@ -118,22 +116,6 @@ def test_missing_executable_is_an_error_not_a_crash(clock):
     c = EngineClient(command=["definitely-not-a-program.exe"], clock=clock)
     with pytest.raises(EngineError, match="cannot start"):
         c.stats()
-
-
-def test_rough_fallback_sets_method_and_reason():
-    v = Verdict(
-        kind=VerdictKind.UPGRADE,
-        method=Method.POB,
-        slot="Ring 1",
-        warnings=("Corrupted: it cannot be modified further.",),
-        engine_version="0.26.0",
-    )
-    out = rough_fallback(v, EngineError("PoB worker timed out after 10s (eval_item)"))
-    assert out.method is Method.ROUGH
-    assert out.engine_version is None
-    assert out.kind is VerdictKind.UPGRADE
-    assert out.warnings[0] == v.warnings[0]
-    assert out.warnings[-1] == "PoB check unavailable: PoB worker timed out after 10s (eval_item)"
 
 
 def test_close_during_a_hung_op_returns_promptly_and_blocks_respawn(clock):

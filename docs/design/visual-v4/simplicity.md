@@ -4,7 +4,7 @@ Target path: `docs/design/visual-v4/simplicity.md`. It was written to scratch be
 can't write into the repo.
 
 Status: proposal, 2026-12-21. This sits on top of `spec-changes.md` and `qt-plan.md`. Where it disagrees with
-them, this file wins (it carries the owner's new #1 rule in `.hermes.md`: visual simplicity, numbers and
+them, this file wins (it carries the owner's new #1 rule in `AGENTS.md`: visual simplicity, numbers and
 short labels over prose, detail on demand). It changes no style. Stones, Vollkorn, the gilt-and-soot tokens,
 frames and symbols all stay as they are. It changes **what is written** and **when**.
 

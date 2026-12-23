@@ -163,6 +163,11 @@ def _item():
     return next((FIX / "items").glob("01_*.txt")).read_text(encoding="utf-8")
 
 
+def _refused(card):
+    assert card.verdict.answer.outcome.value == "cant_tell"
+    return card.verdict.answer.findings[0].code
+
+
 def _check(svc):
     fast = svc.evaluate_item_text(_item())
     return svc.check_item(_item(), fast)
@@ -278,13 +283,13 @@ def test_no_picks_goes_back_to_automatic(svc):
 
 
 @pytest.mark.parametrize(
-    ("values", "state", "why"),
+    ("values", "state", "why", "code"),
     [
-        (ASK, "ask", "pick your main skill"),
-        ({}, "none", "no damage skill found"),
+        (ASK, "ask", "pick your main skill", "main_skill"),
+        ({}, "none", "no damage skill found", "no_skill"),
     ],
 )
-def test_without_a_main_skill_dps_is_unknown_everywhere(svc, values, state, why):
+def test_without_a_main_skill_dps_is_unknown_everywhere(svc, values, state, why, code):
     svc._client.values = dict(values)
     assert _main(svc).state == state
     stats = svc.build_stats()
@@ -294,19 +299,19 @@ def test_without_a_main_skill_dps_is_unknown_everywhere(svc, values, state, why)
     assert svc.page_data().skills.rows
     card = _check(svc)
     assert card.verdict.method.value != "pob" and card.verdict.dps_pct is None
-    assert any(why in w for w in card.verdict.warnings)
+    assert _refused(card) == code
     assert card.verdict.main_skill is None
     with pytest.raises(EngineError, match=why):
         svc.eval_nodes(add=(5,))
 
 
-def test_an_item_that_loses_the_number_is_rough(svc):
+def test_an_item_that_loses_the_number_is_worse(svc):
     _main(svc)
     svc._client.lose = True
     card = _check(svc)
     v = card.verdict
     assert v.dps_pct is None and v.kind.value == "skip"
-    assert "Stops Soul Extraction." in (v.reason, *v.warnings)
+    assert v.answer.outcome.value == "worse" and v.reason == "Stops Soul Extraction."
 
 
 def test_a_chosen_skill_without_a_number_is_unknown(svc):
@@ -318,7 +323,7 @@ def test_a_chosen_skill_without_a_number_is_unknown(svc):
     main = _main(svc)
     assert (main.state, main.main.id) == ("chosen", SMALL)
     assert svc.build_stats().dps is None
-    assert any("no DPS number for your main skill" in w for w in _check(svc).verdict.warnings)
+    assert _refused(_check(svc)) == "no_dps"
 
 
 def test_an_extra_without_a_number_survives_another_change(svc):
@@ -443,7 +448,7 @@ def test_a_newer_save_keeps_a_moved_skill_and_reports_a_vanished_one(env):
         main = _main(svc)
         assert (main.state, main.missing) == ("missing", "Dark Effigy")
         assert svc.build_stats().dps is None and _main_rows(svc) == []
-        assert any("is gone" in w for w in _check(svc).verdict.warnings)
+        assert _refused(_check(svc)) == "main_skill_gone"
 
         _save(svc, env, JANE)  # the choice was kept
         assert _main(svc).main.id == SMALL

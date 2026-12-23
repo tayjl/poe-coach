@@ -3,7 +3,6 @@
 Plan only, no code. Sources:
 - Research notes (`docs/research/`), 01–08.
 - Path of Assistant notes (`docs/research/05-path-of-assistant-notes.md`). PoA's source is used for reference only, from a local clone.
-- Hermes source at `hermes/hermes-agent` (read-only).
 
 Local checks: the user's own PoB2 is 0.26.0. Client.txt lines confirmed: `: Jane_Lich (Lich) is now level 45`, `: Jane_Lich has been slain.`, `[SCENE] Set Source [Aggorat]`. BuildPlanner holds 7 Lich stages plus 4 "SHIELD WALL" files.
 
@@ -14,13 +13,13 @@ Local checks: the user's own PoB2 is 0.26.0. Client.txt lines confirmed: `: Jane
 | D1 | Rare prices | **First:** a value tier with a confidence level, plus a **Search on trade** button that opens the browser. No trade API calls. **Later:** an opt-in setting, **off by default**, with a clear ToS-risk warning. It sends one trade2 search per click, with no POESESSID or cookie, and follows the `X-Rate-Limit-*` and `Retry-After` headers. |
 | D2 | PoB2 | The app **pins and manages its own PoB2 copy**, because the app is meant for other players too. It downloads a pinned release (MIT; the licence notice is kept) and checks its SHA-256. The copy is stored under the app data folder, together with the Lua runtime it needs, and is updated only when the user clicks update. The user's own PoB2 is at most an optional place to import builds from; it is never run. |
 | D3 | Card trigger | The card pops up on every item Ctrl+C while PoE2 is focused. A setting switches to a dedicated hotkey. Ctrl+D is blocked because Exiled Exchange 2 uses it. |
-| D4 | AI | Both directions. **First:** Hermes calls the app's CLI through a skill shipped in the repo. **Later:** the in-app Ask tab runs Hermes. |
+| D4 | AI | Both directions. **First:** OpenCode calls the app's CLI through a skill shipped in the repo. **Later:** the in-app Ask tab runs OpenCode. |
 | D5 | Repo | This repo, fresh history, MIT. Learn from Path of Assistant; never copy its code. |
 | D6 | Scope (2026-12-22) | A public Mobalytics replacement and competitor for PoE2, polished to that level. The in-game guide overlay is core, not a Phase 6 extra. Roadmap order is to be reworked from the overlay research and design. |
 
 ## Project rules
 
-See `.hermes.md` at the repo root (the single source).
+See `AGENTS.md` at the repo root (the single source).
 
 ## 1. Product principles and the verdict card
 
@@ -91,16 +90,16 @@ src/poecoach/
   ingest/     clipboard.py, itemtext.py, clientlog.py, configini.py, buildfile.py, pobcode.py, watch.py
   storage/    db.py, migrations/0001_init.sql …
   engine/     pin.toml (version, asset URL, sha256, runtime URL+sha256, licence path), manager.py
-  calc/       worker/ (headless.lua, worker.py), engine.py (pool, smoke test), heuristic.py
-  pricing/    ninja.py, scout.py, ggg_exchange.py, cache.py, rare.py, tradelink.py, trade_optin.py
-  guide/      stages.py, diff.py, resist.py, data/{campaign_penalties.toml, zones.toml}
-  verdict/    score.py (heuristic + PoB delta + price → Verdict)
-  ai/         profile.py, registry.py, resolve.py, brief.py, adapters/{hermes_cli,anthropic_sdk,openai_compat,agent_cli}.py
+  calc/       worker/ (headless.lua, worker.py), engine.py, compare.py, statrank.py (best stats), pairs_search.py (a second item)
+  pricing/    scout.py, cache.py, http.py, service.py, rare.py, tradelink.py, trade_optin.py (not shown in the app)
+  guide/      stages.py, lookup.py, pobguide.py, data/zones.toml
+  verdict/    answer.py (the answer), certainty.py (second look), decide.py, explain.py, score.py (guide matches)
+  ai/         profile.py, registry.py, resolve.py, brief.py, adapters/{agent_cli,http_chat}.py
   tools.py    one table of tool functions → CLI subcommands AND MCP tools
   cli/        main.py (`poecoach …`), mcp.py (`poecoach mcp`, stdio)
-  ui/         app.py, tray.py, card.py, main_window.py (Character · Progress · Loot · Skills · Tree, Settings as a cog)
+  ui/         app.py, tray.py, card.py, main_window.py (Character · Progress · Loot · Skills · Tree · Ask, Settings as a cog)
 data/mods.json   mod templates generated from the pinned PoB2 data by scripts/gen_mods.py (committed, version-stamped)
-integrations/hermes/skills/poe-coach/SKILL.md   (shipped in the repo; the user installs it)
+integrations/opencode/skills/poe-coach/SKILL.md   (shipped in the repo; the user installs it)
 tests/fixtures/  trimmed Client.txt, the 7 .build files, item copies, PoB XML
 LICENSE (MIT), NOTICE, licenses/ (PoB2, LuaJIT)
 ```
@@ -145,28 +144,26 @@ Import rule: `ui`, `cli` and `ai` import `core.services` only. `core` imports no
 - `LiveState{character, class, level, act, zone, stage_id, snapshot_age_s, deaths_session, engine{version, status}}`
 - `NextAction{kind, text, source: guide|pob|heuristic, fact_ids[]}`
 
-CLI and MCP JSON carries `"schema": "poecoach/1"`.
+CLI and MCP JSON carries `"schema": "poecoach/5"`; /1 to /4 can still be read.
 
 **No user-started server:** the running app listens on the local named pipe `\\.\pipe\poe-coach` for calculations. The CLI reads SQLite directly, and starts a short-lived worker of its own if the app is closed (slower, flagged in the output).
 
-### AI layer, modelled on Hermes's provider layer
+### AI layer
 
-How Hermes does it (read from `hermes-agent`): each backend is a declarative **`ProviderProfile`** (`providers/base.py:176`: `name, aliases, api_mode, env_vars, base_url, auth_type ∈ api_key|oauth_*|external_process, default_aux_model`). Profiles register themselves into a registry (`plugins/model-providers/<name>/__init__.py` → `register_provider`; user plugins in `$HERMES_HOME/plugins/model-providers/` override built-in ones). A **runtime resolver** applies explicit choice > `config.yaml` > env > defaults and returns `{provider, api_mode, base_url, api_key, source}`. **Transports are chosen by `api_mode`**: `anthropic_messages` goes through `agent/anthropic_adapter.py`, which translates the internal OpenAI-style messages; `chat_completions` is used for everything OpenAI-compatible; external-process providers use `process://`. Each key is **scoped to its own base URL**. There is a fallback chain. The user's Hermes uses `provider: anthropic`, `api_mode: anthropic_messages`, `base_url: https://api.anthropic.com`.
-
-poe-coach copies that shape at small scale:
+Each backend is a declarative profile in a registry. A resolver picks one, and its `api_mode` decides the transport. Each key is scoped to its own base URL.
 
 | Piece | poe-coach |
 |---|---|
-| `AdapterProfile` | `name, display_name, kind (agent_cli \| sdk), api_mode (process_oneshot \| anthropic_messages \| chat_completions), env_vars, base_url, default_model, command[]`, plus `is_available()`, which never raises and never touches the network (same rule as Hermes `CatalogProviderBase`). |
+| `AdapterProfile` | `name, display_name, kind (agent_cli \| sdk), api_mode (process_oneshot \| anthropic_messages \| chat_completions), env_vars, base_url, default_model, command[]`, plus `is_available()`, which never raises and never touches the network. |
 | Registry | Built-in adapters, plus user TOML adapters in `%LOCALAPPDATA%/poe-coach/adapters/*.toml` (any CLI agent via a command template). A user file overrides a built-in of the same name. |
-| Resolver | UI pick > settings > env (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`/`OPENAI_BASE_URL`) > auto-detect on PATH (`hermes` → `claude` → `codex`) > none, in which case the Ask tab explains the options. |
+| Resolver | UI pick > settings > env (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`/`OPENAI_BASE_URL`) > auto-detect on PATH (`opencode` → `claude` → `codex`) > none, in which case the Ask tab explains the options. |
 | Transport | `ask(brief: CoachBrief, question) -> Iterator[Chunk]`. One internal message format; each `api_mode` translates it. |
 | `CoachBrief` | Versioned JSON of computed facts (LiveState, stage, gaps, last Verdict, NextActions, prices with age), capped at about 4k tokens. The system prompt says: use only these facts for numbers, cite `fact_ids`, and label general game knowledge as such (matches the user's coaching skill). |
 
 Build order (D4):
-1. **Hermes → app (first):** `integrations/hermes/skills/poe-coach/SKILL.md` teaches the agent `poecoach status|item|guide next|prices --json`. Hermes prefers CLI tools over MCP, and this needs no AI code in the app.
+1. **OpenCode → app (first):** `integrations/opencode/skills/poe-coach/SKILL.md` teaches the agent `poecoach status|item|guide next|prices --json`. This needs no AI code in the app.
 2. **MCP server** `poecoach mcp` (stdio, official `mcp` SDK), generated from `tools.py`, for Claude Desktop, Claude Code, Cursor and others.
-3. **App → Hermes (later):** the Ask tab runs `hermes chat --query-file - --oneshot -Q --format stream-json [-p <profile>] -s poe-coach` with the brief on stdin, so there is no shell quoting. Hermes's own provider layer talks to Anthropic, and the app never sees a key. (The stream-json event shape still needs to be checked against a real run.)
+3. **App → OpenCode (later):** the Ask tab runs OpenCode once per question with the brief on stdin, so there is no shell quoting. OpenCode talks to the model provider, and the app never sees a key. (The exact command, stdin support and output format still need to be checked against a real run.)
 4. **Other agent CLIs** (Claude Code `claude -p`, Codex and others) through TOML command templates.
 5. **Built-in chat (optional):** `anthropic` SDK (`x-api-key`) or `openai` SDK with `base_url` (Ollama, LM Studio, OpenRouter). Keys are stored in Windows Credential Manager via `keyring` and sent only to their own base URL. **Reject** OAuth setup tokens (`sk-ant-oat…`), and never read Claude Code credential files. Consumer OAuth is not routed through the app.
 
@@ -182,7 +179,7 @@ Build order (D4):
 | One JSON blob per session, settings spread over JSON files | Normalised, versioned SQLite as the single store |
 | Per-item trade2 only, no bulk prices | Bulk ninja/scout/GGG CDN cache. Rares get a value tier and a browser link; trade2 only as an off-by-default opt-in that follows the rate limits |
 | Client.txt without deaths, act or Config.ini | Deaths, act, `active_builds` → guide link with no setup |
-| Nine AI CLIs required for chat | AI optional; profile registry like Hermes; Hermes skill on the CLI first, then MCP, Ask tab, SDK |
+| Nine AI CLIs required for chat | AI optional; profile registry; OpenCode skill on the CLI first, then MCP, Ask tab, SDK |
 | No snapshot freshness | "Gear snapshot 3 h old (lvl 41 → 45)" + "I equipped this" button |
 
 ## 5. Zero-setup first run
@@ -192,7 +189,7 @@ Build order (D4):
 - Config.ini and BuildPlanner: Documents known-folder, OneDrive-safe.
 - The active character (log, cross-checked with `active_builds`), guide family and stage (`.build` names + current act).
 - The league (poe.ninja leagues).
-- Hermes, Claude Code and Codex on PATH.
+- OpenCode, Claude Code and Codex on PATH.
 - The user's own PoB2 Builds folder, used only to pre-open the optional import picker.
 
 **User does once** (one screen):
@@ -204,11 +201,24 @@ Build order (D4):
 
 Owner profiles: **database**, **backend**, **frontend**. **Parallel** = can run at the same time as the other "yes" steps in its group once its needs are met. Pinning call: the engine manager is **Phase 2.1 but may start during Phase 1** (right after spike 0.2), so Phase 1 stays a small slice with heuristic verdicts only.
 
-**State (2026-12-22):** Tracked pairs Steps 1 to 4 (`docs/design/tracked-pairs.md` §8) are built, not committed or pushed. They add database schema 8 (migrations 0007 and 0008), Settings and the pair picker, and a window shell with the Character, Progress and Loot tabs. Their step numbers are not the roadmap step numbers above. Nothing else in this table is marked done here.
+**State (2026-12-23).** Test results and what nobody has checked yet: `docs/STATUS.md`.
+
+| Steps | State |
+|---|---|
+| 0.1 to 2.10 | Built |
+| 2.11 | Not built. The answer never uses it, and "Best stats" (decision engine step 8) covers most of the need |
+| 3.1, 3.2 | Built with poe2scout as the only source; prices never change an answer |
+| 3.3 | Dropped by the owner (2026-12-23). The code and its tests are still there, unused |
+| 4.1, 4.2 | Covered by `core/next_steps.py`, the Progress page and the overlay, so there is no `guide/diff.py` or Guide tab |
+| 5.1 to 5.4 | Built. The SDK chat talks HTTP itself (`ai/adapters/http_chat.py`), without the vendors' packages |
+| R.1 | After the first public release |
+| 6 | App bundle, installer script, start with Windows and overlay built. `oauth_ggg` is not: GGG's registration is closed |
+
+Later plans have their own steps: tracked pairs (`tracked-pairs.md`), decision engine (`decision-engine-plan.md` §13) and overlay (`overlay/build-plan.md` §6).
 
 | Step | Owner | Files | Acceptance checks | Verify command | Parallel |
 |---|---|---|---|---|---|
-| **0.1** Scaffold | backend | `pyproject.toml`, `src/poecoach/__init__.py`, `tests/`, `.github/workflows/ci.yml` (windows-latest), `.hermes.md` (the project rules), LICENSE, NOTICE | CI green on a placeholder test; `--version` prints | `uv run pytest -q && uv run poecoach --version` | yes, with 0.2 |
+| **0.1** Scaffold | backend | `pyproject.toml`, `src/poecoach/__init__.py`, `tests/`, `.github/workflows/ci.yml` (windows-latest), `AGENTS.md` (the project rules), LICENSE, NOTICE | CI green on a placeholder test; `--version` prints | `uv run pytest -q && uv run poecoach --version` | yes, with 0.2 |
 | **0.2** Spike: managed PoB2 engine | backend | `docs/adr/0001-pob-engine.md`, `scratch/spike_engine.py` (not shipped), draft `src/poecoach/engine/pin.toml` | Downloads the pinned PoB2 **release asset** (not the user's install) to a temp folder; SHA-256 recorded. Headless load of the Jane_Lich XML gives Life/ES/Full DPS within 1% of the PoB GUI; warm eval < 300 ms. ADR picks the Lua runtime (ctypes on PoB's `lua51.dll` vs a pinned LuaJIT exe) and lists needed files, size, licences, SmartScreen/AV behaviour | `uv run python scratch/spike_engine.py --xml tests/fixtures/pob/jane_lich.xml` | yes, with 0.1 |
 | **Phase 1: Ctrl+C an item → rough verdict for my guide stage, live act/level** (no engine needed) | | | | | |
 | 1.1 Storage + migrations + contract models | database | `storage/db.py`, `storage/migrations/0001_init.sql`, `core/models.py` | Empty → v1; re-run is a no-op; JSON round-trip of every model | `uv run pytest -q tests/storage tests/core` | yes (needs 0.1) |
@@ -238,11 +248,11 @@ Owner profiles: **database**, **backend**, **frontend**. **Parallel** = can run 
 | 4.1 Diff engine + next 3 actions | backend | `guide/diff.py` | Fixture snapshot vs ACT 3 → expected missing gems, nodes, gaps | `uv run pytest -q tests/guide` | yes, with Phase 3 (needs 2.3) |
 | 4.2 Guide tab, Now actions, deaths per session | frontend | `ui/main_window.py` | Updates on level and zone events | `uv run pytest -q tests/ui/test_now.py` | no (needs 4.1) |
 | **Phase 5: AI (D4 order)** | | | | | |
-| 5.1 Hermes skill on the CLI (first) | backend | `integrations/hermes/skills/poe-coach/SKILL.md`, `docs/hermes.md` | Every command has an example; each example's output validates against `poecoach/1` | `uv run pytest -q tests/integrations/test_skill_examples.py` | yes (any time after 1.7) |
+| 5.1 OpenCode skill on the CLI (first) | backend | `integrations/opencode/skills/poe-coach/SKILL.md`, `docs/opencode.md` | Every command has an example; each example's output validates against `poecoach/1` | `uv run pytest -q tests/integrations/test_skill_examples.py` | yes (any time after 1.7) |
 | 5.2 MCP server | backend | `cli/mcp.py` | MCP inspector lists the tools; same JSON as the CLI | `uv run pytest -q tests/cli/test_mcp.py` | yes, with 5.1 |
-| 5.3 Adapter registry + Ask tab running Hermes (later) | backend + frontend | `ai/profile.py`, `registry.py`, `resolve.py`, `brief.py`, `adapters/hermes_cli.py`, `adapters/agent_cli.py`, `ui/main_window.py` (Ask) | Fake `hermes` binary test; brief ≤ 4k tokens; stream-json parsed (check the real event shape first); no key in logs | `uv run pytest -q tests/ai` | no (needs 5.1) |
+| 5.3 Adapter registry + Ask tab running OpenCode (later) | backend + frontend | `ai/profile.py`, `registry.py`, `resolve.py`, `brief.py`, `adapters/opencode_cli.py`, `adapters/agent_cli.py`, `ui/main_window.py` (Ask) | Fake `opencode` binary test; brief ≤ 4k tokens; output parsed (check the real format first); no key in logs | `uv run pytest -q tests/ai` | no (needs 5.1) |
 | 5.4 SDK chat (Anthropic + OpenAI-compatible) | backend + frontend | `ai/adapters/anthropic_sdk.py`, `openai_compat.py` | Mocked HTTP; `sk-ant-oat` rejected; key sent only to its base URL | `uv run pytest -q tests/ai/test_sdk.py` | yes, with 5.3 |
-| **R.1** Contributor files (after the first proper release) | docs | `CONTRIBUTING.md`, `CODE_OF_CONDUCT.md`, `SECURITY.md`, `.github/ISSUE_TEMPLATE/`, `.github/PULL_REQUEST_TEMPLATE.md` | Setup, test and safety rules match `.hermes.md`; templates ask for PoE2 version and PoB pin | manual review | after first release |
+| **R.1** Contributor files (after the first proper release) | docs | `CONTRIBUTING.md`, `CODE_OF_CONDUCT.md`, `SECURITY.md`, `.github/ISSUE_TEMPLATE/`, `.github/PULL_REQUEST_TEMPLATE.md` | Setup, test and safety rules match `AGENTS.md`; templates ask for PoE2 version and PoB pin | manual review | after first release |
 | **6** Installer, start with Windows, docked overlay, `oauth_ggg` stub (for when GGG reopens registration) | backend + frontend | `packaging/poecoach.spec`, `packaging/installer.iss`, `ui/overlay.py`, `ingest/oauth_ggg.py` | Clean-VM install → first run downloads and verifies the engine; overlay is click-through | `uv run pyinstaller packaging/poecoach.spec` + VM checklist | yes, within the phase |
 
 **After the in-game guide overlay (owner, 2026-12-22), in order:** (1) own tips on a stage, slot, skill or tree step; (2) shareable guide files with a documented format; (3) a guide website, as a separate later project.
@@ -258,7 +268,7 @@ Owner profiles: **database**, **backend**, **frontend**. **Parallel** = can run 
 | Client.txt changes or isn't English; Act 5/6 penalties unverified; poe.ninja limits | One tested parser module + "log not understood" state; editable TOML marked "assumed"; hourly ETag fetches with poe2scout/GGG fallbacks |
 
 **Checks still to do** (not questions for the user):
-- The Hermes `stream-json` event shape, before 5.3.
+- The OpenCode run command, stdin support and output format, before 5.3.
 - The trade-site search URL format, before 3.2.
 - The Act 5/6 resistance penalties for 1.0.
 

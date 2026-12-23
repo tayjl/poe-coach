@@ -17,10 +17,13 @@ from poecoach.core.models import Answer, Certainty, Finding, Lead, Outcome
 from poecoach.ui.answerview import (
     GUIDE_BAR,
     REFUSALS,
+    ROOM,
     AnswerPanel,
     AnswerView,
+    notes_of,
 )
 from poecoach.ui.theme import BAD, BLOCK_HI, BONE_3, GOOD, WARN, Role, font
+from poecoach.verdict import explain
 
 LIKELY, SURE = Certainty.LIKELY, Certainty.SURE
 
@@ -132,6 +135,13 @@ def test_pending_is_never_sure(panel, lead):
     assert "Sure" not in " ".join(texts(panel))
 
 
+@pytest.mark.parametrize("lead", [Lead.BUILD, Lead.GUIDE_PICK])
+def test_a_skill_that_falls_back_says_so_as_a_warning(panel, lead):
+    back = F("falls_back", "Earthshatter", after=2, role="gate")
+    panel.set_view(V(A(Outcome.WORSE, back, lead=lead), dps_pct=30.0, ehp_pct=0.0))
+    assert "⚠ Earthshatter falls back to weapon set 2" in " ".join(texts(panel))
+
+
 def test_loading_shows_no_numbers_and_the_guide_line_if_known(panel):
     panel.set_view(V(None, guide_matches=(3, 4)))
     assert texts(panel) == ("⋯ Checking", "", "★ Guide: matches 3 of 4")
@@ -234,8 +244,90 @@ def test_absent_engine_data_is_left_out(panel):
     assert panel.stage_label.text() == "Act 3"
     assert panel.row_b_label.full_text() == "★ Guide: for later, keep it"
     assert panel.tag_label.text() == "PoB"
-    panel.set_view(V(A(B, F("condition", "low life"))))
-    assert texts(panel)[1] == "Only counts on low life"
+    panel.set_view(V(A(B, F("condition", "KilledRecently"))))  # PoB's own name for it
+    assert texts(panel)[1] == "Only counts if killed recently"
+
+
+@pytest.mark.parametrize(
+    ("names", "row_a", "detail"),
+    [
+        (("Chilled", "LowLife"), "Only counts on low life or if chilled", []),
+        (
+            ("Frozen", "Chilled", "Shocked"),
+            "Some mods don't always count",
+            ["Only counts if frozen, chilled or shocked"],
+        ),
+    ],
+)
+def test_many_conditions_take_one_line(panel, names, row_a, detail):
+    """And the worn item's are told apart from the new one's."""
+    view = V(A(B, *(F("condition", n) for n in names)))
+    panel.set_view(view)
+    panel.pin_button.setChecked(True)
+    assert texts(panel)[1] == row_a
+    assert [t for t in panel.shown_detail() if t.startswith("Only")] == detail
+    assert sum(t.startswith("Only counts") for t in notes_of(view)) == 1
+    panel.set_view(V(A(B, F("worn_condition", "LowLife"))))
+    assert texts(panel)[1] == "Yours only counts on low life"
+
+
+def test_every_refusal_of_the_engine_has_words_that_fit():
+    assert set(REFUSALS) == set(explain.REFUSALS)
+    fm = QFontMetrics(font(Role.STATUS))
+    for code, (fix, _) in REFUSALS.items():
+        if "{}" not in fix:  # a skill's name can be any length: those are cut with a tooltip
+            assert fm.horizontalAdvance(f"Build: ? Can't tell · {fix}") <= ROOM, code
+
+
+@pytest.mark.parametrize(
+    "finding, words",
+    [
+        (F("attribute_at_least", "dex", 0, 43, role="gate"), "43+ dex short"),
+        (F("attribute_check", "str"), "Check your str"),
+        (F("comes_off", "Weapon 2"), "Weapon 2 comes off"),
+        (F("condition_better", "LowLife"), "Better on low life"),
+        (F("condition_worse", "Enemy:Chilled"), "Worse if enemy chilled"),
+        (F("runes_same", "runes_quality"), "Same with the same runes and quality"),
+        (F("ignored", "Weapon 2"), "Not counted: your saved Weapon 2"),
+        (F("other_character", "Vesper"), "Compared for Vesper"),
+        (F("old_tree"), "On the old 0.5 tree"),
+        (F("grants_lost", "Raise Shield"), "Loses Raise Shield"),
+    ],
+)
+def test_words_for_what_the_engine_reports(panel, finding, words):
+    panel.set_view(V(A(W, finding)))
+    assert texts(panel)[1] == words
+    assert explain.sentence(finding)  # the CLI has a sentence for it too
+
+
+def test_a_guide_led_card_warns_of_everything_that_could_stop_the_player(panel):
+    found = [
+        F("comes_off", "Weapon 2"),
+        F("grants_lost", "Raise Shield"),
+        F("attribute", "dex", 5, 5),
+        F("other_character", "Vesper"),
+        F("mana", "mana", 5, 3),
+        *(F("unchecked", s) for s in ("attributes", "sockets", "stage")),
+    ]
+    panel.set_view(V(A(B, *found, lead=Lead.GUIDE_PICK, guide="now")))
+    shown = texts(panel)[1].split(" · ")[:-1] + panel.shown_detail()
+    assert shown == [
+        "⚠ Compared for Vesper",
+        "⚠ 5 dex short",
+        "⚠ Loses Raise Shield",
+        "⚠ Weapon 2 comes off",
+        "⚠ Not checked: attributes, stage",
+    ]
+
+
+def test_notes_for_loot_leave_nothing_out():
+    found = (STOPS, F("weighed", role="weighed"), LIGHT, F("unchecked", "sockets"))
+    assert notes_of(V(A(W, *found, guide="later"), guide_stage="ACT 4")) == [
+        "★ Guide: from Act 4, keep it",
+        "Stops Earthshatter",
+        "Lightning 52 / 75%",
+        "Not checked: sockets",
+    ]
 
 
 def test_runes_note_does_not_claim_an_answer_the_engine_has_not_worked_out(panel):
@@ -544,8 +636,8 @@ ROWS = (
     "⚠ Fire 62 / 75% · Cold 62 / 75%", "Better at the same quality", "PoB and the game disagree",
     "Your gear is from level 42", "★ Guide pick once you can use it",
     "★ Guide: from Act 4, keep it", "★ Guide: replaced after Act 2", "PoB doesn't count a line",
-    "Build: ? Can't tell · Needs a one-hander", "PoB took too long · copy it again",
-    "Not compared: other weapon set", "This was for another build",
+    "Build: ? Can't tell · Needs a one-hander", "PoB too slow, copy it again",
+    "In your other weapon set", "This was for another build",
     "Update your saved Body Armour?",
 )  # fmt: skip
 

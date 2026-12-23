@@ -474,6 +474,50 @@ def test_a_pin_stored_as_a_position_is_ignored(svc, env):
     assert svc.guide_position()[0].label == "ACT 2"
 
 
+def test_a_stage_set_by_hand_shows_everywhere_after_one_tick(svc, env):
+    _guided(svc, env, ("ACT 1 - g", "Spark", "b"), ("ACT 2 - g", "Comet", "b"))
+    _log(env, _level("TestLich", 2))
+    svc.tick()
+    basis = svc.verdict_basis
+    svc.evaluate_item_text("Item Class: Rings\nRarity: Normal\nRuby Ring\n--------\n")
+    assert svc.last_card() is not None
+    for label, by_hand in (("ACT 2", True), ("ACT 1", True), (None, False)):
+        svc.set_stage_pin(label, pair_gen=svc.pair_gen)
+        assert svc.last_card() is None and svc.verdict_basis != basis
+        basis = svc.verdict_basis
+        assert svc.tick()
+        svc.refresh_page_data()
+        stage = svc.page_data().panel.stage
+        assert (stage.label, stage.by_hand) == (label or "ACT 1", by_hand)
+        assert svc.live_state().stage_label == (label or "ACT 1")
+
+
+def test_a_stage_menu_left_open_over_a_pair_switch_writes_nothing(svc, env):
+    _guided(svc, env, ("ACT 1 - g", "Spark", "b"), ("ACT 2 - g", "Comet", "b"))
+    old = svc.pair_gen
+    other = svc.create_pair("OtherOne", activate=True)
+    with pytest.raises(PairError) as e:
+        svc.set_stage_pin("ACT 2", pair_gen=old)
+    assert e.value.code == "stale_card" and svc._pair["id"] == other.id
+    assert svc._stage_pin() is None
+
+
+def test_a_refresh_that_a_new_stage_overtook_is_dropped(svc, env, monkeypatch):
+    _guided(svc, env, ("ACT 1 - g", "Spark", "b"), ("ACT 2 - g", "Comet", "b"))
+    svc.tick()
+    real = svc.quest_rewards
+
+    def slow():
+        monkeypatch.setattr(svc, "quest_rewards", real)
+        svc.set_stage_pin("ACT 2")
+        return real()
+
+    monkeypatch.setattr(svc, "quest_rewards", slow)
+    before = svc.page_data()
+    assert not svc.refresh_page_data() and svc.page_data() is before
+    assert svc.refresh_page_data() and svc.page_data().panel.stage.label == "ACT 2"
+
+
 @pytest.mark.parametrize(("level", "shown"), [(70, None), (58, None), (57, 58)])
 def test_a_next_stage_floor_already_reached_has_no_from_level(svc, env, level, shown):
     _layout(env)

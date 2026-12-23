@@ -1,0 +1,259 @@
+{
+ "CurrentPage": 1,
+ "Pages": 1,
+ "Total": 6,
+ "Items": [
+  {
+   "CurrencyItemId": 18,
+   "ItemId": 295,
+   "CurrencyCategoryId": 21,
+   "ApiId": "mirror",
+   "BaseItemTypeId": "Metadata/Items/Currency/CurrencyDuplicate",
+   "Text": "Mirror of Kalandra",
+   "CategoryApiId": "currency",
+   "PriceLogs": [
+    null,
+    {
+     "Price": 640518.06,
+     "Time": "2026-12-23T03:00:00.0000000Z",
+     "Quantity": 21
+    },
+    {
+     "Price": 647719.7,
+     "Time": "2026-12-23T02:00:00.0000000Z",
+     "Quantity": 33
+    },
+    {
+     "Price": 672400.5,
+     "Time": "2026-12-23T01:00:00.0000000Z",
+     "Quantity": 38
+    },
+    {
+     "Price": 667712.56,
+     "Time": "2026-12-23T00:00:00.0000000Z",
+     "Quantity": 39
+    },
+    {
+     "Price": 699725.4,
+     "Time": "2026-12-22T23:00:00.0000000Z",
+     "Quantity": 27
+    },
+    {
+     "Price": 740501.44,
+     "Time": "2026-12-22T22:00:00.0000000Z",
+     "Quantity": 35
+    }
+   ],
+   "CurrentPrice": 640518.06,
+   "CurrentQuantity": 21
+  },
+  {
+   "CurrencyItemId": 14,
+   "ItemId": 291,
+   "CurrencyCategoryId": 21,
+   "ApiId": "divine",
+   "BaseItemTypeId": "Metadata/Items/Currency/CurrencyModValues",
+   "Text": "Divine Orb",
+   "CategoryApiId": "currency",
+   "PriceLogs": [
+    null,
+    {
+     "Price": 312.62213,
+     "Time": "2026-12-23T03:00:00.0000000Z",
+     "Quantity": 663937
+    },
+    {
+     "Price": 315.87415,
+     "Time": "2026-12-23T02:00:00.0000000Z",
+     "Quantity": 705077
+    },
+    {
+     "Price": 320.10648,
+     "Time": "2026-12-23T01:00:00.0000000Z",
+     "Quantity": 736444
+    },
+    {
+     "Price": 318.23035,
+     "Time": "2026-12-23T00:00:00.0000000Z",
+     "Quantity": 732156
+    },
+    {
+     "Price": 335.96375,
+     "Time": "2026-12-22T23:00:00.0000000Z",
+     "Quantity": 754576
+    },
+    {
+     "Price": 334.70938,
+     "Time": "2026-12-22T22:00:00.0000000Z",
+     "Quantity": 823750
+    }
+   ],
+   "CurrentPrice": 312.62213,
+   "CurrentQuantity": 663937
+  },
+  {
+   "CurrencyItemId": 265,
+   "ItemId": 4275,
+   "CurrencyCategoryId": 21,
+   "ApiId": "greater-chaos-orb",
+   "BaseItemTypeId": "Metadata/Items/Currency/CurrencyRerollRare2",
+   "Text": "Greater Chaos Orb",
+   "CategoryApiId": "currency",
+   "PriceLogs": [
+    null,
+    {
+     "Price": 33.16762,
+     "Time": "2026-12-23T03:00:00.0000000Z",
+     "Quantity": 46034
+    },
+    {
+     "Price": 33.3166,
+     "Time": "2026-12-23T02:00:00.0000000Z",
+     "Quantity": 41372
+    },
+    {
+     "Price": 33.811558,
+     "Time": "2026-12-23T01:00:00.0000000Z",
+     "Quantity": 48202
+    },
+    {
+     "Price": 33.518024,
+     "Time": "2026-12-23T00:00:00.0000000Z",
+     "Quantity": 50358
+    },
+    {
+     "Price": 35.565464,
+     "Time": "2026-12-22T23:00:00.0000000Z",
+     "Quantity": 51515
+    },
+    {
+     "Price": 35.599583,
+     "Time": "2026-12-22T22:00:00.0000000Z",
+     "Quantity": 55056
+    }
+   ],
+   "CurrentPrice": 33.16762,
+   "CurrentQuantity": 46034
+  },
+  {
+   "CurrencyItemId": 10,
+   "ItemId": 287,
+   "CurrencyCategoryId": 21,
+   "ApiId": "chaos",
+   "BaseItemTypeId": "Metadata/Items/Currency/CurrencyRerollRare",
+   "Text": "Chaos Orb",
+   "CategoryApiId": "currency",
+   "PriceLogs": [
+    null,
+    {
+     "Price": 11.339457,
+     "Time": "2026-12-23T03:00:00.0000000Z",
+     "Quantity": 10856743
+    },
+    {
+     "Price": 11.482573,
+     "Time": "2026-12-23T02:00:00.0000000Z",
+     "Quantity": 11190783
+    },
+    {
+     "Price": 11.626495,
+     "Time": "2026-12-23T01:00:00.0000000Z",
+     "Quantity": 10881187
+    },
+    {
+     "Price": 11.535154,
+     "Time": "2026-12-23T00:00:00.0000000Z",
+     "Quantity": 11559127
+    },
+    {
+     "Price": 12.21323,
+     "Time": "2026-12-22T23:00:00.0000000Z",
+     "Quantity": 12134440
+    },
+    {
+     "Price": 12.2393055,
+     "Time": "2026-12-22T22:00:00.0000000Z",
+     "Quantity": 13340328
+    }
+   ],
+   "CurrentPrice": 11.339457,
+   "CurrentQuantity": 10856743
+  },
+  {
+   "CurrencyItemId": 1,
+   "ItemId": 278,
+   "CurrencyCategoryId": 21,
+   "ApiId": "transmutation-shard",
+   "BaseItemTypeId": "Metadata/Items/Currency/CurrencyUpgradeToMagicShard",
+   "Text": "Transmutation Shard",
+   "CategoryApiId": "currency",
+   "PriceLogs": [
+    null,
+    null,
+    {
+     "Price": 3,
+     "Time": "2026-12-23T02:00:00.0000000Z",
+     "Quantity": 1
+    },
+    null,
+    {
+     "Price": 3.8888888,
+     "Time": "2026-12-23T00:00:00.0000000Z",
+     "Quantity": 9
+    },
+    {
+     "Price": 6,
+     "Time": "2026-12-22T23:00:00.0000000Z",
+     "Quantity": 1
+    },
+    null
+   ],
+   "CurrentPrice": 3,
+   "CurrentQuantity": 1
+  },
+  {
+   "CurrencyItemId": 13,
+   "ItemId": 290,
+   "CurrencyCategoryId": 21,
+   "ApiId": "exalted",
+   "BaseItemTypeId": "Metadata/Items/Currency/CurrencyAddModToRare",
+   "Text": "Exalted Orb",
+   "CategoryApiId": "currency",
+   "PriceLogs": [
+    null,
+    {
+     "Price": 1,
+     "Time": "2026-12-23T03:00:00.0000000Z",
+     "Quantity": 10045237
+    },
+    {
+     "Price": 1,
+     "Time": "2026-12-23T02:00:00.0000000Z",
+     "Quantity": 10138852
+    },
+    {
+     "Price": 1,
+     "Time": "2026-12-23T01:00:00.0000000Z",
+     "Quantity": 10477559
+    },
+    {
+     "Price": 1,
+     "Time": "2026-12-23T00:00:00.0000000Z",
+     "Quantity": 11357688
+    },
+    {
+     "Price": 1,
+     "Time": "2026-12-22T23:00:00.0000000Z",
+     "Quantity": 12494748
+    },
+    {
+     "Price": 1,
+     "Time": "2026-12-22T22:00:00.0000000Z",
+     "Quantity": 13417828
+    }
+   ],
+   "CurrentPrice": 1,
+   "CurrentQuantity": 10045237
+  }
+ ]
+}

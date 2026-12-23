@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Hashable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING
 
 from PySide6.QtCore import QPointF, QRect, QRectF, Qt, Signal
@@ -27,7 +27,19 @@ from PySide6.QtGui import (
 )
 from PySide6.QtWidgets import QAbstractButton, QWidget
 
+from poecoach.core.models import Lead, Outcome
+from poecoach.ui.answerview import (
+    ANSWERS,
+    GUIDE_WORDS,
+    AnswerView,
+    certainty_word,
+    pct_text,
+    row_a,
+    row_b,
+    warnings_of,
+)
 from poecoach.ui.art import symbol_image
+from poecoach.ui.card import item_view
 from poecoach.ui.character import Stone, _ago
 from poecoach.ui.ornament import dashed_path, paint_gouge
 from poecoach.ui.skilllist import MAX_PIPS, PIP_FULL, PIP_OPEN, not_due
@@ -50,9 +62,10 @@ from poecoach.ui.theme import (
     font,
 )
 from poecoach.ui.tree import _why
+from poecoach.ui.widgets import DASH
 
 if TYPE_CHECKING:  # row types only: at run time the UI reads core through services
-    from poecoach.core.guidepanel import GearRow, GuidePanel, OpenSlot
+    from poecoach.core.guidepanel import GearRow, GuidePanel, LastItem, OpenSlot
     from poecoach.core.models import GuideTarget, StageView
     from poecoach.core.skillspage import GemRow, SkillRow
 
@@ -76,13 +89,17 @@ class Metrics:
     sh: int  # section head
 
 
-def metrics_for(screen_w: int, screen_h: int) -> Metrics:
-    """The panel's size for a screen in Qt logical pixels (spec §6)."""
+def metrics_for(screen_w: int, screen_h: int, text: str = "auto") -> Metrics:
+    """The panel's size for a screen in Qt logical pixels (spec §6). `text` is the player's own
+    size: normal | large; anything else goes by the screen."""
     cap = round(0.62 * screen_h)
+    if text == "large" or (text != "normal" and screen_w >= 1600 and screen_h >= 1300):
+        # on a small screen it stays out of the middle, with Compact's shorter words
+        width = min(420, round(0.28 * screen_w) - 16)
+        mode = "large" if width >= 400 else "compact"
+        return Metrics(mode, width, min(740, cap), 1.15, 46, 50, 42, 34, 40, 50, 74, 32)
     if screen_w < 1600:
         return Metrics("compact", 300, min(536, cap), 1.0, 36, 40, 32, 28, 30, 38, 56, 26)
-    if screen_h >= 1300:
-        return Metrics("large", 420, 740, 1.15, 46, 50, 42, 34, 40, 50, 74, 32)
     return Metrics("normal", 360, min(640, cap), 1.0, 40, 44, 36, 30, 36, 44, 64, 28)
 
 
@@ -141,6 +158,9 @@ _LINES = {
         ((6, 7.5), (3, 10.5), (6, 13.5)),
     ),
     "back": (((6, 3), (2, 7), (6, 11)), ((2, 7), (11, 7), (14, 10), (14, 13), (7, 13))),
+    # the answers' own marks, by their character in ANSWERS
+    "=": (((3, 5.5), (13, 5.5)), ((3, 10.5), (13, 10.5))),
+    "⚠": (((8, 2), (14.5, 14), (1.5, 14), (8, 2)), ((8, 6), (8, 9.5)), ((8, 10.5), (8, 12.2))),
 }
 _STAR = "8,1 10,5.7 15,6.2 11.2,9.5 12.4,14.5 8,11.9 3.6,14.5 4.8,9.5 1,6.2 6,5.7"
 _FILLS = {
@@ -149,7 +169,13 @@ _FILLS = {
     "prev": "11,2 11,14 3,8",
     "next": "5,2 5,14 13,8",
     "extra": "3,3 13,3 13,13 3,13",
+    "★": _STAR,
+    "▲": "8,2.5 14.5,13.5 1.5,13.5",
+    "▼": "1.5,2.5 14.5,2.5 8,13.5",
+    "◆": "8,1.5 14.5,8 8,14.5 1.5,8",
+    "⏳": "2.5,1.5 13.5,1.5 8,8 13.5,14.5 2.5,14.5 8,8",
 }
+_GLYPHS = ("★", "▲", "▼", "◆", "=", "⏳", "?", "⚠")
 
 
 def paint_mark(p: QPainter, kind: str, x: float, y: float, side: float, colour: str) -> None:
@@ -181,7 +207,7 @@ def paint_mark(p: QPainter, kind: str, x: float, y: float, side: float, colour: 
         pen.setDashPattern([1.3, 1.2])
         p.setPen(pen)
         p.drawEllipse(ring)
-    elif kind in ("unknown", "help"):
+    elif kind in ("unknown", "help", "?"):
         if kind == "help":
             p.setPen(QPen(ink, 1.4))
             p.drawEllipse(QRectF(1.5, 1.5, 13, 13))
@@ -300,12 +326,23 @@ class PopLine:
     right: str = ""
     right_colour: str = BONE_2
     small: bool = False
+    bold: bool = False
+
+
+@dataclass(frozen=True)
+class PopCompare:
+    """A line in three columns: a guide mod, the worn item's value and the new one's."""
+
+    text: str
+    cells: tuple[tuple[str, str, str], tuple[str, str, str]]  # mark, its colour, value
+    small: bool = False
+    right: str = ""  # as PopLine, for the spoken name
 
 
 @dataclass(frozen=True)
 class Pop:
     title: str
-    lines: tuple[PopLine, ...]
+    lines: tuple[PopLine | PopCompare, ...]
     mark: str = ""
 
 
@@ -786,12 +823,21 @@ class PopBox(QWidget):
         title = face(Role.BODY, k, 600)
         y = 10 + wrapped_height(title, self.pop.title, inner - (20 if self.pop.mark else 0)) + 4
         out = []
-        for line in self.pop.lines:
-            f = face(Role.SMALL if line.small else Role.BODY, k)
+        columns = 2 * (self._column() + 8)
+        for n, line in enumerate(self.pop.lines):
+            f = self._face(line)
+            if n and isinstance(line, PopCompare) != isinstance(self.pop.lines[n - 1], PopCompare):
+                y += 4  # around the columns
+            if isinstance(line, PopCompare):
+                room = inner - columns
+                high = max(wrapped_height(f, line.text, room), 18 if line.small else 22)
+                out.append((line, y, high, room))
+                y += high
+                continue
             room = inner - (22 if line.mark else 0)
             if line.right:
                 right = text_width(face(Role.SMALL, k), line.right) + 8
-                if right < room / 2:
+                if right < room / 2 or text_width(f, line.text) <= room - right:
                     room -= right
             high = max(wrapped_height(f, line.text, room), 22 if not line.small else 18)
             if line.right and room == inner - (22 if line.mark else 0):
@@ -799,6 +845,22 @@ class PopBox(QWidget):
             out.append((line, y, high, room))
             y += high
         return out, y + 10
+
+    def _face(self, line: PopLine | PopCompare) -> QFont:
+        bold = 600 if getattr(line, "bold", False) else None
+        return face(Role.SMALL if line.small else Role.BODY, self.m.k, bold)
+
+    def _column(self) -> int:
+        """The width both value columns share: the widest cell."""
+        return max(
+            (
+                text_width(self._face(line), value) + (19 if mark else 0) + 1
+                for line in self.pop.lines
+                if isinstance(line, PopCompare)
+                for mark, _, value in line.cells
+            ),
+            default=0,
+        )
 
     def height_for(self, width: int) -> int:
         return self._layout(width)[1]
@@ -820,10 +882,21 @@ class PopBox(QWidget):
         draw_wrapped(p, QRectF(x, 10, w - x - 12, high), self.pop.title, title, BONE)
         for line, top, height, room in rows:
             x = 12
+            f = self._face(line)
+            if isinstance(line, PopCompare):
+                draw_wrapped(p, QRectF(x, top + 1, room, height), line.text, f, BONE_2)
+                column = self._column()
+                for n, (mark, colour, value) in enumerate(line.cells):
+                    at = w - 12 - (2 - n) * column - (1 - n) * 8
+                    if mark:
+                        paint_mark(p, mark, at, top + 4, 14, colour)
+                        at += 19
+                    ink = BONE if mark else BONE_2
+                    draw_text(p, QRectF(at, top + 1, column, 20), value, f, ink)
+                continue
             if line.mark:
                 paint_mark(p, line.mark, x, top + 3, 15, line.mark_colour)
                 x += 22
-            f = face(Role.SMALL if line.small else Role.BODY, k)
             text = wrapped_height(f, line.text, room)
             draw_wrapped(p, QRectF(x, top + 1, room, text), line.text, f, line.colour)
             if line.right:
@@ -937,7 +1010,8 @@ class Body(QWidget):
                 item.setGeometry(1, inner, width - 1, high)
                 tops.append(top + inner if inner > 1 else top)
                 inner += high
-                edges.append(top + inner)
+                if not isinstance(item.spec, Head):  # never a heading with all its rows hidden
+                    edges.append(top + inner)
             high = inner + 2
             if n == len(self._slabs) - 1:
                 high = max(high, self.height() - top)  # the last stone reaches the foot
@@ -1144,6 +1218,95 @@ def from_source(source: str | None, at: str | None) -> str:
     return ""
 
 
+# ------------------------------------------------------------------- the last checked item's answer
+# The card's own verdict in the card's own words: nothing here is worked out again.
+
+
+def answer_of(last: LastItem | None) -> AnswerView | None:
+    """None until the item has an answer."""
+    if last is None or last.verdict is None or last.verdict.answer is None:
+        return None
+    return item_view(last.verdict, name=last.name)
+
+
+def answer_word(view: AnswerView) -> tuple[str, str, str]:
+    """(mark, "Better · Likely", colour)"""
+    a = view.answer
+    if a.lead is not Lead.BUILD:
+        mark, word = GUIDE_WORDS[a.lead].split(" ", 1)
+        return mark, word, BONE
+    mark, word, _, colour = ANSWERS[a.outcome]
+    return mark, " · ".join(filter(None, (word, certainty_word(view)))), colour
+
+
+def current_answer(panel: GuidePanel) -> AnswerView | None:
+    """The answer that still holds; none without numbers."""
+    if panel.numbers != "ready" or panel.last is None or not panel.last.current:
+        return None
+    return answer_of(panel.last)
+
+
+def answer_figures(view: AnswerView) -> list[tuple[float, str]]:
+    """The card's numbers, as "+6% DPS"."""
+    return [
+        (value, f"{pct_text(value)} {unit}")
+        for value, unit in ((view.dps_pct, "DPS"), (view.ehp_pct, "EHP"))
+        if value is not None
+    ]
+
+
+def _said(text: str, colour: str) -> PopLine:
+    """A line of the card; the font has none of its marks, so the first one is painted."""
+    mark = next((g for g in _GLYPHS if f"{g} " in text), "")
+    return PopLine(text.replace(f"{mark} ", "") if mark else text, mark, colour, colour, small=True)
+
+
+def _answer_pop(slot: str, label: str, view: AnswerView, row: GearRow | None) -> Pop:
+    a = view.answer
+    mark, word, colour = answer_word(view)
+    numbers = (
+        ""
+        if a.outcome is Outcome.CANT_TELL
+        else " · ".join(text for _, text in answer_figures(view))
+    )
+    lines: list[PopLine | PopCompare] = [
+        PopLine(word, mark, colour, colour, right=numbers, right_colour=BONE, bold=True)
+    ]
+    if a.lead is Lead.BUILD:
+        reason, ink, _ = row_a(a)
+        lines += [_said(reason, ink)] if reason else []
+        # the columns below count the guide's mods
+        view = replace(view, guide_matches=None)
+    if guide := row_b(view)[0]:
+        lines.append(_said(guide, row_b(view)[1]))
+    if a.lead is not Lead.BUILD:
+        lines += [_said(w.text, WARN) for w in warnings_of(a)]
+    if row and row.compare:
+        lines.append(PopCompare("", (("", "", "You wear"), ("", "", "New")), small=True))
+        hits = []
+        for hit in ("worn_hit", "new_hit"):
+            known = [getattr(c, hit) for c in row.compare]
+            hits.append(DASH if None in known else f"{sum(known)} of {len(known)}")
+        for c in row.compare:
+            cells = []
+            for value, hit in ((c.worn, c.worn_hit), (c.new, c.new_hit)):
+                state = "unknown" if hit is None else "hit" if hit else "missing"
+                cells.append((*_MOD_MARKS[state], DASH if value is None else value))
+            lines.append(PopCompare(_OPEN_NUMBER.sub("", c.text), tuple(cells)))
+        lines.append(PopCompare("Guide mods", tuple(("", "", n) for n in hits), small=True))
+    if row:
+        lines += _wear_line(row)
+    return Pop(f"{slot_name(slot, label)} · {view.name}", tuple(lines))
+
+
+def _wear_line(row: GearRow) -> list[PopLine]:
+    if not row.worn_name:
+        return []
+    source = from_source(row.worn_source, row.worn_at)
+    text = " · ".join(filter(None, (f"You wear {row.worn_name}", source)))
+    return [PopLine(text, colour=BONE_2, small=True)]
+
+
 def _gear_status(row: GearRow) -> tuple[str, str, str]:
     """(word, colour, chip)"""
     if row.state == "later":
@@ -1174,10 +1337,8 @@ def _gear_pop(row: GearRow) -> Pop:
         lines.append(
             PopLine("Copy item to check: hover it in game, Ctrl+C", colour=BONE_2, small=True)
         )
-    elif row.worn_name:
-        source = from_source(row.worn_source, row.worn_at)
-        text = " · ".join(filter(None, (f"You wear {row.worn_name}", source)))
-        lines.append(PopLine(text, colour=BONE_2, small=True))
+    else:
+        lines += _wear_line(row)
     return Pop(f"{slot_name(row.slot, row.label)} · the guide wants", tuple(lines))
 
 
@@ -1238,7 +1399,16 @@ def gear_view(panel: GuidePanel) -> View:
                 )
             )
         sections.append(Section(tuple(extra), dashed=True))
+    if (view := current_answer(panel)) and (slot := view.answer.slot):
+        row = next((g for g in panel.gear if g.slot == slot), None)
+        label = next((x.label for x in (*panel.gear, *panel.open_slots) if x.slot == slot), slot)
+        pops[item_pop_key(slot, pops)] = _answer_pop(slot, label, view, row)
     return View(tuple(sections), pops)
+
+
+def item_pop_key(slot: str, pops: dict[Hashable, Pop]) -> Hashable:
+    """The slot's own row; a slot without one opens at the top of the body."""
+    return next((k for k in (("gear", slot), ("open", slot)) if k in pops), ("last", slot))
 
 
 def _gem_kind(gem: GemRow, later: bool) -> str:

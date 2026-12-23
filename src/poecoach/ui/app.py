@@ -4,12 +4,16 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import os
 import sqlite3
 import sys
+import threading
 import time
 from collections import OrderedDict
 from collections.abc import Callable, Sequence
 from ctypes import wintypes
+from logging.handlers import RotatingFileHandler
+from pathlib import Path
 from typing import Any
 
 from PySide6.QtCore import (
@@ -21,21 +25,27 @@ from PySide6.QtCore import (
     QThreadPool,
     QTimer,
     Signal,
+    Slot,
 )
 from PySide6.QtGui import QCursor, QKeySequence
 from PySide6.QtWidgets import QApplication, QMessageBox
 
+from poecoach.core.services import PairError
 from poecoach.platform import win32 as real_win32
+from poecoach.platform.autostart import TRAY_ARG
+from poecoach.ui.answerview import fix_text
 from poecoach.ui.art import app_icon
-from poecoach.ui.card import CardView, VerdictCard, view_from_result
+from poecoach.ui.card import LOADING, CardView, VerdictCard, expired, view_from_result
 from poecoach.ui.main_window import MainWindow
 from poecoach.ui.overlaywindow import OverlayWindow
 from poecoach.ui.strip import status_for
 from poecoach.ui.theme import QSS, Role, font, load_fonts
 from poecoach.ui.tray import STILL_RUNNING, Tray
+from poecoach.ui.widgets import Job, JobSignals
 
 log = logging.getLogger(__name__)
 
+LOG_NAME = "app.log"
 CARD_HOTKEY_ID = 0x5044
 LOADING_MS = 120
 TOO_SLOW_MS = 2000
@@ -45,7 +55,10 @@ HOTKEY_KEEP_MS = 30_000
 DUPLICATE_MS = 250  # Windows can fire dataChanged twice for one copy
 CACHE_SIZE = 32
 FULLSCREEN_TIP = "Set Path of Exile 2 to Windowed Fullscreen to see the card."
+UPKEEP_FIRST_S = 5.0  # after the start, which is busy enough
+UPKEEP_EVERY_S = 60.0  # only a look: prices are asked for at most hourly
 BAD_KEY = "That key can't be used as a hotkey. Choose another key."
+NO_FIX = "Couldn't try it. Copy the item again."
 OVERLAY_WAITS = "The guide overlay opens when you're back in the game."
 
 
@@ -105,7 +118,6 @@ def chord_to_win32(text: str) -> tuple[int, int] | None:
     return None if vk is None else (flags, vk)
 
 
-CLICK_GUARD_MS = 500  # after the card changes item or shape: that click meant what was there
 WAITING = ("loading", "too_slow")  # card states that have no answer yet
 
 
@@ -115,14 +127,9 @@ class _Signals(QObject):
 
 
 def needs_check(result: Any) -> bool:
-    """Only a Rough verdict card gets the second, PoB-checked pass."""
+    """A gear card without its answer yet: that takes PoB."""
     verdict = getattr(result, "verdict", None)
-    return (
-        result is not None
-        and str(getattr(result.status, "value", result.status)) == "verdict"
-        and verdict is not None
-        and str(getattr(verdict.method, "value", verdict.method)) == "rough"
-    )
+    return verdict is not None and verdict.answer is None
 
 
 class _Job(QRunnable):
@@ -154,10 +161,20 @@ class _Job(QRunnable):
             return
         try:  # blocking: loads the build into PoB on the first call
             checked = self._services.check_item(self._text, result)
-        except Exception:  # shutdown races; the fast card stays
+        except Exception:  # the card then says there are no numbers
             log.exception("PoB check failed")
             checked = result
         self._signals.checked.emit(self._seq, self._key, result, checked)
+        answer = checked.verdict.answer
+        if answer is None or answer.checks_done or not self._is_current():
+            return
+        try:  # the card has its answer; this adds what would change it
+            final = self._services.finish_checks(checked)
+        except Exception:
+            log.exception("certainty checks failed")
+            return
+        if final is not checked:
+            self._signals.checked.emit(self._seq, self._key, checked, final)
 
 
 class CardController(QObject):
@@ -201,14 +218,15 @@ class CardController(QObject):
         self._signals.done.connect(self._on_done)
         self._signals.checked.connect(self._on_checked)
         self._text = ""  # the item the card shows, for "I'm wearing this"
-        self._on_card: str | None = None  # the last item on the card since it opened
-        self._changed_at = -1e9  # when a visible card last took another item, or its buttons moved
         self._card_basis: Any = None  # the card's CardResult.basis, for "Replace"
         self._shown: CardView | None = None  # what the running job last put on the card
         self._fast: Any = None  # its fast result, while PoB checks it
         card.equip_requested.connect(self.equip)
         card.replace_requested.connect(self.replace_worn)
-        card.reshaped.connect(self._guard_clicks)
+        self._result: Any = None  # the card's CardResult
+        self._fixes = JobSignals()
+        self._fixes.finished.connect(self._on_fix)
+        card.fix_requested.connect(self.find_fix)
         self._loading = QTimer(self, singleShot=True, interval=LOADING_MS)
         self._loading.timeout.connect(self._show_loading)
         self._slow = QTimer(self, singleShot=True, interval=TOO_SLOW_MS)
@@ -283,7 +301,7 @@ class CardController(QObject):
             self._pair_gen = getattr(result, "pair_gen", None)
             self._text = getattr(result, "item_text", "")
             self._card_basis = getattr(result, "basis", None)
-            self._note_item(self._text)
+            self._result = result
             self._card.present(view, active=active, anchor=self._cursor_pos())
 
     def hide_card(self) -> None:
@@ -327,10 +345,12 @@ class CardController(QObject):
             f"{self._pair}|{signature}|{live.character}|{live.level}|{live.act}"
             f"|{live.stage_id}|{gear}|{key}"
         )
-        if key in self._cache and self._current(self._cache[key]):
-            self._cache.move_to_end(key)
-            self._deliver(self._cache[key])
-            return
+        if key in self._cache:
+            kept = self._cache[key]
+            if kept is None or self._services.show_again(kept):  # it is the last card again
+                self._cache.move_to_end(key)
+                self._deliver(kept)
+                return
         self._loading.start()
         self._slow.start()
         seq = self._seq
@@ -343,7 +363,7 @@ class CardController(QObject):
             return  # a newer copy superseded this one
         self._loading.stop()
         self._slow.stop()
-        if result is not None and view_from_result(result) and self._outdated(result):
+        if self._outdated(result):
             return
         if result is not None and not needs_check(result):
             self._remember(key, result)
@@ -356,9 +376,9 @@ class CardController(QObject):
             return  # a newer copy superseded this one
         if self._outdated(checked):
             return
-        verdict = getattr(checked, "verdict", None)
-        method = getattr(verdict, "method", None)
-        if str(getattr(method, "value", method)) == "pob":  # a Rough fallback is re-checked
+        answer = checked.verdict.answer
+        # without numbers, or without the later checks, it is worth asking again
+        if checked.verdict.method == "pob" and answer is not None and answer.checks_done:
             self._remember(key, checked)
         self._fast = None
         self._deliver(checked)
@@ -369,29 +389,14 @@ class CardController(QObject):
 
     def _outdated(self, result: Any) -> bool:
         """The gear or build changed under the running check: say so, don't show or keep it."""
-        if self._current(result):
+        view = None if self._current(result) else view_from_result(result)
+        if view is None or view.item is None:  # what isn't gear rests on no build
             return False
-        view = CardView("outdated")
+        view = expired(view, "outdated")
         if not self._dismissed(view):
             self._card.present(view, anchor=self._anchor)
         self._cancel_pending()
         return True
-
-    def _note_item(self, text: str | None) -> None:
-        """Call before presenting a card; None: a waiting card, which has no item."""
-        if not self._card.isVisible():  # newly opened: clickable at once
-            self._on_card, self._changed_at = None, -1e9
-        if text is None:
-            return
-        if self._on_card not in (None, text):
-            self._guard_clicks()
-        self._on_card = text
-
-    def _guard_clicks(self) -> None:
-        self._changed_at = self._clock()
-
-    def _just_changed(self) -> bool:
-        return self._clock() - self._changed_at < CLICK_GUARD_MS
 
     def _remember(self, key: str, result: Any) -> None:
         self._cache[key] = result
@@ -409,14 +414,14 @@ class CardController(QObject):
                 self.has_last_card.emit(True)
             return
         if view is None:  # not an item: no card (and drop a "checking" card if one is up)
-            if self._shown is not None or not self._card.pin_button.isChecked():
+            if self._shown is not None or not self._card.pinned:
                 self._card.close_card()
             return
         self._pair_gen = getattr(result, "pair_gen", None)
         self._text = getattr(result, "item_text", "")
         self._card_basis = getattr(result, "basis", None)
+        self._result = result
         self._shown = view
-        self._note_item(self._text)
         self._card.present(view, anchor=self._anchor)
         self.has_last_card.emit(True)
 
@@ -433,8 +438,6 @@ class CardController(QObject):
 
     def equip(self, slot: str) -> None:
         """The card's 'I'm wearing this' button: record the item in `slot`."""
-        if self._just_changed():
-            return
         try:
             self._services.mark_equipped(slot, self._text, pair_gen=self._pair_gen)
         except sqlite3.OperationalError:  # another process holds the database
@@ -449,8 +452,6 @@ class CardController(QObject):
 
     def replace_worn(self, slot: str) -> None:
         """The card's 'Replace' button: the user confirmed this copy replaces their worn `slot`."""
-        if self._just_changed():
-            return
         try:
             self._services.confirm_worn_replacement(
                 slot, self._text, pair_gen=self._pair_gen, basis=self._card_basis
@@ -465,26 +466,44 @@ class CardController(QObject):
         self.worn_changed.emit()
         self.tip_requested.emit(f"Replaced your worn {slot}.")
 
+    def find_fix(self) -> None:
+        """The card's "What would make this work?": try it with the items copied lately."""
+        result, view = self._result, self._card.view
+
+        def ask() -> tuple[CardView | None, str]:
+            try:
+                return view, fix_text(self._services.what_would_work(result))
+            except PairError as e:  # its words are for the player
+                return view, str(e)
+            except Exception:
+                log.exception("the search for a second item failed")
+                return view, NO_FIX
+
+        self._pool.start(Job("fix", ask, self._fixes))
+
+    def _on_fix(self, _tag: str, found: Any, _error: Exception | None) -> None:
+        view, text = found
+        if view is self._card.view:  # else the card shows something else by now
+            self._card.panel.show_fix(text)
+
     def _refused(self, error: ValueError) -> None:
         code = getattr(error, "code", "")
         if code in ("stale_card", "outdated_card"):  # said on the card itself
             self._cache.clear()
-            state = "stale" if code == "stale_card" else "outdated"
-            self._card.present(CardView(state), anchor=self._anchor)
+            self._card.expire("stale" if code == "stale_card" else "outdated")
         else:
             self.tip_requested.emit(str(error))
 
     def _show_loading(self) -> None:
-        self._show_waiting("loading")
+        self._show_waiting(LOADING)
 
     def _show_too_slow(self) -> None:
-        self._show_waiting("too_slow")
+        self._show_waiting(CardView("too_slow"))
 
-    def _show_waiting(self, state: str) -> None:
+    def _show_waiting(self, view: CardView) -> None:
         if not self._dismissed(None):
-            self._shown = CardView(state)
-            self._note_item(None)
-            self._card.present(self._shown, anchor=self._anchor)
+            self._shown = view
+            self._card.present(view, anchor=self._anchor)
 
     # -- settings / hotkey --------------------------------------------------------------------
 
@@ -537,6 +556,44 @@ def _hash(text: str) -> str:
     return hashlib.sha1(text.encode("utf-8", "replace")).hexdigest()
 
 
+class _Relay(QObject):
+    def __init__(self, call: Callable[[], None], parent: QObject) -> None:
+        super().__init__(parent)
+        self._call = call
+
+    @Slot()
+    def fire(self) -> None:
+        self._call()
+
+
+class Upkeep(threading.Thread):
+    """Keeps the bulk prices fresh, and finds the game log once the game has made it.
+    A daemon: a slow answer must not hold up quitting."""
+
+    def __init__(self, services: Any) -> None:
+        super().__init__(name="upkeep", daemon=True)
+        self._services = services
+        self._stopped = threading.Event()  # not _stop: Thread has a method of that name
+
+    def run(self) -> None:
+        wait = UPKEEP_FIRST_S
+        while not self._stopped.wait(wait):
+            wait = UPKEEP_EVERY_S
+            for work in (self._services.find_client_log, self._prices):
+                try:
+                    work()
+                except Exception:  # what is already stored stays in use
+                    if not self._stopped.is_set():
+                        log.exception("upkeep failed")
+
+    def _prices(self) -> None:
+        if self._services.prices_due():
+            self._services.refresh_prices()
+
+    def stop(self) -> None:
+        self._stopped.set()
+
+
 class PoeCoachApp(QObject):
     """Owns the window, tray, card and controller; ticks the facade once a second."""
 
@@ -557,7 +614,10 @@ class PoeCoachApp(QObject):
         )
         self.controller = CardController(services, self.card, self.hotkeys, win32=win32)
         self.window = MainWindow(
-            services, self.controller.reload_settings, self.controller.try_hotkey
+            services,
+            self.controller.reload_settings,
+            self.controller.try_hotkey,
+            lambda kind, text: self.overlay.try_hotkey(kind, text),  # made below
         )
         self.controller.capture_sink = self._capture
         # neither makes tick() return True; has_last_card also means a new Loot row
@@ -566,13 +626,14 @@ class PoeCoachApp(QObject):
         self.window.settings.pairs.changed.connect(self.controller.sync_pair)
         self.window.character.pairs_changed_here.connect(self.controller.sync_pair)
         self.window.character.old_gear_cleared.connect(self.controller.drop_cards)
+        self.window.stage_set.connect(self.controller.drop_cards)
         self.tray = Tray()
         self.window.settings.settings_changed.connect(self.card.sync_esc)
         self.window.first_hidden_to_tray.connect(lambda: self.tray.tell(STILL_RUNNING))
         self.controller.tip_requested.connect(self.tray.tell)
         self.controller.has_last_card.connect(self.tray.set_has_last_card)
         self.card.visibility_changed.connect(self.tray.set_card_visible)
-        self.tray.open_requested.connect(self._open)
+        self.tray.open_requested.connect(self.show_window)
         self.tray.settings_requested.connect(self.window.show_settings)
         self.tray.show_last_requested.connect(self.controller.show_last)
         self.tray.hide_card_requested.connect(self.controller.hide_card)
@@ -595,6 +656,7 @@ class PoeCoachApp(QObject):
         self.window.character.capture_changed.connect(lambda _on: self._sync_edge())
         self.timer = QTimer(self, interval=tick_ms)
         self.timer.timeout.connect(self.tick)
+        self.upkeep = Upkeep(services)
         self._has_quit = False
 
     def _wire_overlay(self) -> None:
@@ -603,6 +665,15 @@ class PoeCoachApp(QObject):
             self.hotkeys,
             geometry=get("overlay.geometry"),
             opacity=get("overlay.opacity", "solid"),
+            text=get("overlay.text", "auto"),
+            strip=bool(get("overlay.strip", False)),
+            hint=not get("overlay.hint_shown", False),
+        )
+        self.overlay.hint_shown.connect(lambda: self.window._remember("overlay.hint_shown", True))
+        self.overlay.blocked.connect(self.tray.tell)
+        self.overlay.strip_shown.connect(lambda: self.card.isVisible() and self.card.raise_())
+        self.window.settings.overlay.changed.connect(
+            lambda key: self.overlay.apply_setting(key, get(key))
         )
         self.overlay.geometry_changed.connect(
             lambda places: self.window._remember("overlay.geometry", places)
@@ -647,9 +718,7 @@ class PoeCoachApp(QObject):
             self.tray.tell(OVERLAY_WAITS)
 
     def _show_log_help(self) -> None:
-        """Settings has nothing for the game log; the Character tab says where it is looked for."""
-        self.window.tabs.setCurrentWidget(self.window.character)
-        self._open()
+        self.window.show_settings("game")
 
     def _log_found(self) -> bool:
         flag = getattr(self.services, "log_found", True)
@@ -666,7 +735,14 @@ class PoeCoachApp(QObject):
             self.services.get_setting("overlay.hotkey") or "Ctrl+G"
         ):
             self.tray.tell(msg)
+            self.window.settings.overlay.show_error(msg)
+        if msg := self.overlay.register_view_hotkey(
+            self.services.get_setting("overlay.view_hotkey")
+        ):
+            self.tray.tell(msg)
+            self.window.settings.overlay.show_error(msg)
         self.timer.start()
+        self.upkeep.start()
         self.window.show()
 
     def tick(self) -> None:
@@ -700,7 +776,9 @@ class PoeCoachApp(QObject):
         self.tray.update_status(live, not found)
         self._sync_strip()
 
-    def _open(self) -> None:
+    def show_window(self) -> None:
+        if self.window.isMinimized():
+            self.window.showNormal()
         self.window.show()
         self.window.raise_()
         self.window.activateWindow()
@@ -709,6 +787,7 @@ class PoeCoachApp(QObject):
         if self._has_quit:  # the services are closed: nothing left to save or stop
             return
         self.timer.stop()
+        self.upkeep.stop()
         self.card.close_card()
         self.overlay.shutdown()
         if self.window.character.capturing:
@@ -723,10 +802,57 @@ class PoeCoachApp(QObject):
         QApplication.quit()
 
 
+def start_log(folder: Path) -> None:
+    """Warnings and crashes go to `app.log` in the data folder: a windowed app has no console.
+    It stays on this PC, at most 1 MB."""
+    handlers: list[logging.Handler] = [logging.StreamHandler()] if sys.stderr else []
+    try:
+        folder.mkdir(parents=True, exist_ok=True)
+        handlers.append(
+            RotatingFileHandler(
+                folder / LOG_NAME, maxBytes=500_000, backupCount=1, encoding="utf-8", delay=True
+            )
+        )
+    except OSError:
+        pass  # the database will say what is wrong with the folder
+    form = "%(asctime)s %(levelname)s %(name)s: %(message)s"
+    logging.basicConfig(level=logging.WARNING, format=form, handlers=handlers, force=True)
+
+    def crashed(kind: Any, error: Any, trace: Any) -> None:
+        log.critical("unhandled error", exc_info=(kind, error, trace))
+
+    sys.excepthook = crashed  # Qt slots and pool jobs end up here too
+    threading.excepthook = lambda a: crashed(a.exc_type, a.exc_value, a.exc_traceback)
+
+
+def instance_name(db_path: Path) -> str:
+    """One running copy per database: a second one would check items against stale gear."""
+    path = os.path.normcase(os.path.abspath(db_path))
+    return "poe-coach-" + hashlib.sha256(path.encode("utf-8")).hexdigest()[:16]
+
+
+def watch_event(handle: int, wake: Callable[[], None]) -> QObject:
+    """Call `wake` each time the Windows event is set, for as long as the result is kept."""
+    from PySide6.QtCore import QWinEventNotifier  # Windows only
+    from shiboken6 import VoidPtr  # PySide takes no plain int for a HANDLE
+
+    notifier = QWinEventNotifier(VoidPtr(handle))
+    relay = _Relay(wake, notifier)
+    notifier.activated.connect(relay.fire)  # a slot without arguments: it can't pass the HANDLE
+    return notifier
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     from poecoach.core.services import BackupError, Services  # lazy: a light import
+    from poecoach.storage.db import default_db_path
 
-    app = QApplication(list(argv) if argv is not None else sys.argv)
+    args = list(argv) if argv is not None else sys.argv
+    in_tray = TRAY_ARG in args  # started with Windows: no window until it is asked for
+    claim = real_win32.claim_instance(instance_name(default_db_path()), wake=not in_tray)
+    if claim is None:  # already running: that copy shows its window
+        return 0
+    start_log(default_db_path().parent)
+    app = QApplication([a for a in args if a != TRAY_ARG])
     app.setQuitOnLastWindowClosed(False)
     for name in load_fonts():
         log.warning("bundled font failed to load: %s (falling back to a system font)", name)
@@ -751,7 +877,14 @@ def main(argv: Sequence[str] | None = None) -> int:
     if isinstance(shell.hotkeys, QAbstractNativeEventFilter):
         app.installNativeEventFilter(shell.hotkeys)
     try:
+        unseen = Qt.WidgetAttribute.WA_DontShowOnScreen  # start() shows the window: no flash
+        shell.window.setAttribute(unseen, in_tray)
         shell.start()
+        if in_tray:
+            shell.window.hide()
+            shell.window.setAttribute(unseen, False)
+        if claim:
+            again = watch_event(claim, shell.show_window)  # noqa: F841 - kept while the app runs
         return app.exec()
     finally:
         shell.hotkeys.close()

@@ -29,7 +29,7 @@ Facts only. Line numbers are from the working tree on 2026-12-21. No repo files 
 **Font loading**
 - `load_fonts() -> list[str]` (54-58) looks in `Path(__file__).parent / "fonts"` (57). It calls `QFontDatabase.addApplicationFont` for each name and returns the failures.
 - Files live in `src/poecoach/ui/fonts/`: the 5 TTFs above, plus `OFL-AlegreyaSC.txt` and `OFL-SourceSans3.txt`. There is no Vollkorn file in `src/`.
-- The Vollkorn files exist only in `.hermes-handoff/visual-v4/fonts/` (TTF, including the variable `Vollkorn[wght].ttf`).
+- The Vollkorn files exist only in `.handoff/visual-v4/fonts/` (TTF, including the variable `Vollkorn[wght].ttf`).
 - Packaging: `pyproject.toml` has no `include` or package-data list. It uses the default `uv_build` backend (`pyproject.toml:25-27`). Whether the `.ttf` files reach the wheel was not verified.
 
 **Sizes** (61-62): `SIZE_XL 26, SIZE_VERDICT 17, SIZE_TAB 16, SIZE_LG 14, SIZE_MD 14, SIZE_SM 13, SIZE_XS 12`, `SIZE_CHIP 13`.
@@ -146,7 +146,7 @@ Facts only. Line numbers are from the working tree on 2026-12-21. No repo files 
 - **`src/` has no SVG, PNG, ICO or `.qrc` files.** Only fonts and their licence texts are bundled.
 - Fonts load with `Path(__file__).parent / "fonts"` (`theme.py:57`), not with `importlib.resources`. No `QResource` or `.qrc` is used.
 - Symbols and icons are drawn in code: `paint_corners`, `paint_lozenge`, the tray `make_icon` (QPainter), and the `ResistBar` painter.
-- The v4 handoff assets live in `.hermes-handoff/visual-v4/` and are not in `src/`: `symbols/*.svg` (about 25, including `star-16.svg` and `star-24.svg`), `icon/star*.png`, and `fonts/` (Vollkorn TTFs). Loading them would be new code (for example `QSvgRenderer` or a path under `ui/`).
+- The v4 handoff assets live in `.handoff/visual-v4/` and are not in `src/`: `symbols/*.svg` (about 25, including `star-16.svg` and `star-24.svg`), `icon/star*.png`, and `fonts/` (Vollkorn TTFs). Loading them would be new code (for example `QSvgRenderer` or a path under `ui/`).
 
 ## 10. NOTICE and licence
 

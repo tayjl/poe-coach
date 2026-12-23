@@ -2,9 +2,8 @@
 
 Cases whose answer is known from logic or from Path of Building itself, on the three build
 fixtures that load with gear and a DPS number. The cases are in tests/fixtures/verdicts/
-(logic_*.json, s10_*.json). "Today" is compare -> best -> decide, what the app runs now;
-"answer" is verdict/answer.py, not wired into the app yet. Run with -s to see the table of
-plan 8.2. Nothing here says how often the answers are right for players.
+(logic_*.json, s10_*.json) and go through compare -> decide, as in the app. Run with -s to see
+the table of plan 8.2. Nothing here says how often the answers are right for players.
 """
 
 import dataclasses
@@ -19,16 +18,16 @@ from collections import Counter
 from xml.sax.saxutils import escape
 
 import pytest
-from calc.pobhelpers import FIXTURES, item_text
+from calc.pobhelpers import FIXTURES, item_text, without_spare
 
-from poecoach.calc.compare import THRESHOLD_PCT, best, candidate_slots, compare, weigh
+from poecoach.calc.compare import candidate_slots, compare
 from poecoach.calc.engine import EngineClient, EngineError
 from poecoach.calc.worker import worker
-from poecoach.core.models import Certainty, GuideRef, Method, Outcome, Verdict, VerdictKind
+from poecoach.core.models import Certainty, GuideRef, Outcome, SnapshotRef, Verdict
 from poecoach.engine.manager import EngineManager
 from poecoach.ingest.itemtext import parse_item
-from poecoach.verdict.answer import TUNING, Facts, Resist, SlotFacts, answer
-from poecoach.verdict.decide import decide
+from poecoach.verdict.answer import TUNING, _scores, _weigh, answer
+from poecoach.verdict.decide import Character, Check, Guide, decide, facts_of
 from poecoach.verdict.worn import match_worn
 
 pytestmark = pytest.mark.pob
@@ -58,7 +57,9 @@ GEAR_SLOTS = (
     "Belt",
 )
 TWO_HANDED = ("Staves", "Quarterstaves", "Bows", "Crossbows", "Two Hand Maces", "Two Hand Swords")
-ROUGH = Verdict(kind=VerdictKind.UNKNOWN, method=Method.ROUGH)
+# The save itself wears this class together with an off hand (Giant's Blood), so another of the
+# same class keeps the off hand.
+HELD_WITH_OFF_HAND = {("titan_2h", "Two Hand Maces")}
 
 SEED = 7
 PER_CLASS = 40  # made-up rares per item class
@@ -136,69 +137,23 @@ def count(tally: dict, key: str, ok: bool) -> None:
 # -- the two paths -----------------------------------------------------------------------------
 
 
-def today(client, text, level, *, guide=None, replaces=None):
-    """What the app does now: (verdict or None without PoB numbers, the slot's delta, all)."""
-    deltas = compare(client, text, slots_of(text))
-    delta = best(deltas)
-    verdict = decide(
-        parse_item(text),
-        ROUGH,
-        guide=guide,
-        unique=None,
-        delta=delta,
-        level=level,
-        replaces=replaces,
-    )
-    return verdict, delta, deltas
-
-
-def slot_facts(d, worn_pick=None) -> SlotFacts:
-    return SlotFacts(
-        d.slot,
-        d.dps_pct,
-        d.ehp_pct,
-        movement_pct=d.movement_pct,
-        stops=d.stops,
-        attributes=d.attributes,
-        spirit=d.spirit,
-        resists={
-            e.lower(): Resist(d.resists_before[e], v, d.resists_before[e] + d.resist_gap_before[e])
-            for e, v in d.resists.items()
-        },
-        measured=d.measured,
-        extras={},
-        worn_unread=d.worn_unread,
-        worn_conditions=d.worn_conditions,
-        worn_guide_pick=worn_pick,
-        lost_grants=(),
-    )
-
-
-def facts_for(character, text, deltas, *, guide=None, worn_pick=None) -> Facts:
-    """The inputs step 5 will gather. Assumed here: gear is current, runes and quality are even,
-    calibration matches and no extra skill is chosen (all of these only ever rule out Sure)."""
+def inputs(character, text, deltas, *, guide=None, worn_pick=None, refusal=None):
+    """What `Services` hands to `decide`. Assumed: gear is current and calibration matches."""
     level, stage = BUILDS[character]
-    item = parse_item(text)
-    first = deltas[0] if deltas else None
-    return Facts(
-        tuple(slot_facts(d, worn_pick) for d in deltas),
+    who = Character(
         stage=stage,
-        main_skill=next((d.stops[0] for d in deltas if d.stops), "main skill"),
-        base_has_dps=True,
         level=level,
-        required_level=item.requirements.get("level") or (first and first.required_level) or 0,
-        gear_level=level,
+        worn=worn_items(character),
+        guide_picks={d.slot: worn_pick for d in deltas} if worn_pick else {},
+        snapshot=SnapshotRef("save", level_at=level),
         calibration_mismatch=False,
-        unidentified=item.unidentified,
-        unique=item.rarity.upper() == "UNIQUE",
-        corrupted=item.corrupted,
-        guide=guide,
-        new_unread=first and first.new_unread,
-        new_conditions=first and first.new_conditions,
-        empty_sockets=False,
-        lower_quality=False,
-        grants=first and first.grants,
     )
+    check = Check(tuple(deltas), "main skill", refusal=refusal)
+    return parse_item(text), who, Guide(ref=guide), None, check
+
+
+def verdict_of(character, text, deltas, **kw) -> Verdict:
+    return decide(*inputs(character, text, deltas, **kw))
 
 
 # -- logic: the same item ----------------------------------------------------------------------
@@ -293,18 +248,12 @@ def lines_removed(text: str):
 
 def rewrite(name: str, slot: str, text: str, clear_off_hand: bool) -> str:
     """The build XML with `text` worn in `slot`. Edited as text: re-serialising with ElementTree
-    changes attribute line breaks, which alone moves titan_2h's EHP.
-
-    For a weapon slot the weapon swap set is emptied too: PoB, loading afresh, moves a skill the
-    new weapon can't use onto that set (titan_2h: Earthshatter at 2142 DPS with a wand in hand),
-    while a swap judges the active set only."""
+    changes attribute line breaks, which alone moves titan_2h's EHP."""
     xml = build_xml(name)
     active = ET.fromstring(xml).find("Items").get("activeItemSet")
     found = re.search(rf'<ItemSet\b[^>]*\bid="{active}"[^>]*>.*?</ItemSet>', xml, re.S)
     block = found[0]
     wanted = {slot: "9999"} | ({"Weapon 2": "0"} if clear_off_hand else {})
-    if slot.startswith("Weapon"):
-        wanted |= {s: "0" for s in ("Weapon 1 Swap", "Weapon 2 Swap") if f'"{s}"' in block}
     for slot_name, item_id in wanted.items():
         tag = re.search(rf'<Slot\b[^>]*\bname="{slot_name}"[^>]*>', block)
         if tag:
@@ -317,23 +266,15 @@ def rewrite(name: str, slot: str, text: str, clear_off_hand: bool) -> str:
     return xml.replace("<ItemSet ", item + "<ItemSet ", 1)
 
 
-def outcome_of(deltas) -> str:
-    d = deltas[0]
-    return "worse" if d.dps_pct is None else weigh(d.dps_pct, d.ehp_pct)[0].value
+def weighed(d) -> str:
+    """The weighing of DPS and EHP alone, without gates, resistances or movement."""
+    return "worse" if d.dps_pct is None else _weigh(_scores("early", d.dps_pct, d.ehp_pct, None))[0]
 
 
-KIND_WORD = {"upgrade": "better", "skip": "worse", "sidegrade": "sidegrade"}
-
-
-def both_views(client, character, text, slot) -> tuple[str, str, object]:
-    """(today's word, answer()'s word, the delta) for `text` against the loaded build."""
-    level, _ = BUILDS[character]
+def view(client, character, text, slot) -> tuple[str, object]:
+    """(the answer's word, the delta) for `text` against the loaded build."""
     deltas = compare(client, text, [slot])
-    verdict = decide(parse_item(text), ROUGH, guide=None, unique=None, delta=deltas[0], level=level)
-    word = KIND_WORD.get(verdict.kind.value, verdict.kind.value)
-    if verdict.reason_code == "trade_off":
-        word = "trade_off"
-    return word, answer(facts_for(character, text, deltas)).outcome.value, deltas[0]
+    return verdict_of(character, text, deltas).answer.outcome.value, deltas[0]
 
 
 @pytest.mark.parametrize("character", BUILDS)
@@ -346,25 +287,25 @@ def test_a_line_removed_is_never_better_nor_the_original_worse(client, tally, ch
         for line, poorer in lines_removed(text):
             client.load(build_xml(character))
             try:
-                now, new, d = both_views(client, character, poorer, slot)
+                new, d = view(client, character, poorer, slot)
             except EngineError as e:
                 assert str(e) == "unknown item base", (slot, e)
                 continue
             gained = (d.dps_pct or 0) > 0.5 or d.ehp_pct > 0.5
-            bad = now in expected["never"] or new in expected["never"] or gained
+            bad = new in expected["never"] or gained
             count(tally, "logic", not bad)
             seen[f"removed:{new}"] += 1
             if bad:
-                wrong.append((slot, line, "removed", now, new, d.dps_pct, d.ehp_pct))
+                wrong.append((slot, line, "removed", new, d.dps_pct, d.ehp_pct))
             if d.dps_pct is None:  # nothing to compare back against
                 continue
             client.load(rewrite(character, slot, poorer, False))
-            now, new, d = both_views(client, character, text, slot)
-            bad = now in expected["reverse_never"] or new in expected["reverse_never"]
+            new, d = view(client, character, text, slot)
+            bad = new in expected["reverse_never"]
             count(tally, "logic", not bad)
             seen[f"put back:{new}"] += 1
             if bad:
-                wrong.append((slot, line, "put back", now, new, d.dps_pct, d.ehp_pct))
+                wrong.append((slot, line, "put back", new, d.dps_pct, d.ehp_pct))
     print(f"\n{character}: {dict(sorted(seen.items()))}")
     assert seen
     assert not wrong, wrong
@@ -381,7 +322,7 @@ def test_a_line_added_is_never_worse(client, tally, character):
             continue
         for line in spec["lines"]:
             try:
-                now, new, d = both_views(client, character, f"{text}\n{line}", slot)
+                new, d = view(client, character, f"{text}\n{line}", slot)
             except EngineError as e:
                 assert str(e) == "unknown item base", (slot, e)
                 continue
@@ -390,14 +331,14 @@ def test_a_line_added_is_never_worse(client, tally, character):
                 continue
             gain = max(d.dps_pct, d.ehp_pct)
             lost = min(d.dps_pct, d.ehp_pct) < -0.5
-            bad = lost or now in expected["never"] or new in expected["never"]
+            bad = lost or new in expected["never"]
             # a gate (Not yet) is not a comparison of the numbers
             if gain >= expected["better_from_pct"]:
-                bad = bad or now != "better" or new not in ("better", "not_yet")
+                bad = bad or new not in ("better", "not_yet")
             count(tally, "logic", not bad)
             seen[new] += 1
             if bad:
-                wrong.append((slot, line, now, new, d.dps_pct, d.ehp_pct))
+                wrong.append((slot, line, new, d.dps_pct, d.ehp_pct))
     print(f"\n{character}: {dict(sorted(seen.items()))}")
     assert seen["better"]
     assert not wrong, wrong
@@ -409,29 +350,29 @@ WEAPONS = case("logic_wrong_weapon")
 
 
 @pytest.mark.parametrize("name", WEAPONS["item"])
-def test_wrong_weapon_stops_the_skill(client, tally, name):
+@pytest.mark.parametrize("spare", [True, False], ids=["spare_mace_in_set_2", "no_spare"])
+def test_wrong_weapon_stops_the_skill(client, tally, name, spare):
+    """Owner, 2026-12-23: "Stops" only when no weapon set can use the skill. With the save's own
+    mace in set 2 the skill runs from there, at the DPS a fresh load gives."""
     expected, character = WEAPONS["expected"], WEAPONS["character"]
-    client.load(build_xml(character))
+    xml = build_xml(character)
+    client.load(xml if spare else without_spare(xml))
     text = text_of(name)
     deltas = compare(client, text, [WEAPONS["slot"]])
-    verdict = decide(
-        parse_item(text),
-        ROUGH,
-        guide=None,
-        unique=None,
-        delta=deltas[0],
-        level=BUILDS[character][0],
-    )
-    got = answer(facts_for(character, text, deltas))
+    verdict = verdict_of(character, text, deltas)
+    skill = expected["skill"]
+    want = ((), (skill, 2)) if spare else ((skill,), None)
     ok = (
-        deltas[0].stops == (expected["stops"],)
+        (deltas[0].stops, deltas[0].falls_back) == want
         and verdict.kind.value == expected["kind"]
-        and got.outcome.value == expected["outcome"]
+        and verdict.answer.outcome.value == expected["outcome"]
     )
     count(tally, "logic", ok)
-    assert deltas[0].stops == (expected["stops"],)
+    assert (deltas[0].stops, deltas[0].falls_back) == want
+    if spare:
+        assert deltas[0].dps_pct == pytest.approx(expected["spare_dps_pct"], abs=0.1)
     assert verdict.kind.value == expected["kind"], verdict.reason
-    assert got.outcome.value == expected["outcome"]
+    assert verdict.answer.outcome.value == expected["outcome"]
 
 
 def test_the_right_weapon_class_does_not_stop_the_skill(client, tally):
@@ -461,13 +402,17 @@ def test_slow_path_equals_fast_path_and_swapping_back_mirrors(client, tally, cha
             base = client.load(build_xml(character))
             try:
                 fast = client.eval_item(slot, text, full_dps=True)["after"]
-                forward = both_views(client, character, text, slot)
+                forward = view(client, character, text, slot)
             except EngineError as e:
-                assert e.code == "illegal_slot" or str(e) == "unknown item base", (name, slot, e)
+                refused = e.code in ("illegal_slot", "worn_unknown")
+                assert refused or str(e) == "unknown item base", (name, slot, e)
                 done["refused"] += 1
                 continue
-            two_handed = item.item_class in TWO_HANDED
-            slow = client.load(rewrite(character, slot, text, two_handed))
+            clears = (
+                item.item_class in TWO_HANDED
+                and (character, item.item_class) not in HELD_WITH_OFF_HAND
+            )
+            slow = client.load(rewrite(character, slot, text, clears))
             done["loaded"] += 1
             diff = {
                 k: (v, slow.get(k))
@@ -485,11 +430,13 @@ def test_slow_path_equals_fast_path_and_swapping_back_mirrors(client, tally, cha
                 differ.append((name, slot, diff))
 
             # swapping back: only where one swap restores the build
-            if slot not in worn or "dps" not in fast or (two_handed and "Weapon 2" in worn):
+            if slot not in worn or "dps" not in fast or (clears and "Weapon 2" in worn):
+                continue
+            if forward[1].falls_back:  # the skill now runs from the other set: not one swap
                 continue
             try:
                 back = client.eval_item(slot, worn[slot])["after"]
-                backward = both_views(client, character, worn[slot], slot)
+                backward = view(client, character, worn[slot], slot)
             except EngineError as e:
                 assert str(e) == "unknown item base", (name, slot, e)
                 continue
@@ -498,23 +445,20 @@ def test_slow_path_equals_fast_path_and_swapping_back_mirrors(client, tally, cha
                 math.isclose(back[k], base[k], rel_tol=1e-9, abs_tol=1e-6)
                 for k in ("TotalEHP", "Life", "EnergyShield", "dps")
             )
-            same_way = any(
-                a == b and a in ("better", "worse")
-                for a, b in zip(forward[:2], backward[:2], strict=True)
-            )
+            same_way = forward[0] == backward[0] and forward[0] in ("better", "worse")
             # the weighing alone, with no gate, must mirror exactly
             flip = {"better": "worse", "worse": "better"}
-            f = outcome_of([forward[2]])
-            exact = outcome_of([backward[2]]) == flip.get(f, f)
+            f = weighed(forward[1])
+            exact = weighed(backward[1]) == flip.get(f, f)
             ok = restored and not same_way and exact
             count(tally, "logic", ok)
             straddles = any(  # its own expected failure below
-                (abs(getattr(forward[2], k) or 0) >= THRESHOLD_PCT)
-                != (abs(getattr(backward[2], k) or 0) >= THRESHOLD_PCT)
+                (abs(getattr(forward[1], k) or 0) >= TUNING["dead_band_pct"])
+                != (abs(getattr(backward[1], k) or 0) >= TUNING["dead_band_pct"])
                 for k in ("dps_pct", "ehp_pct")
             )
             if not ok and not (restored and not same_way and straddles):
-                unmirrored.append((name, slot, restored, forward[:2], backward[:2]))
+                unmirrored.append((name, slot, restored, forward[0], backward[0]))
     print(f"\n{character} (character level {level}): {dict(done)}")
     assert done["loaded"] >= 20
     assert not differ, differ
@@ -550,32 +494,12 @@ def test_swapping_back_mirrors_at_the_dead_band(client):
     client.load(rewrite("minion_skeletons", "Belt", new, False))
     backward = compare(client, worn_items("minion_skeletons")["Belt"], ["Belt"])
     print(f"\nEHP {forward[0].ehp_pct:.3f}% and back {backward[0].ehp_pct:.3f}%")
-    assert {outcome_of(forward), outcome_of(backward)} in ({"better", "worse"}, {"same"})
+    assert {weighed(forward[0]), weighed(backward[0])} in ({"better", "worse"}, {"same"})
 
 
 # -- the plan's worked examples (section 10) ---------------------------------------------------
 
-# Strict: each must start passing (and be unmarked) when the code changes.
-TODAY_XFAIL = {
-    "s10_02": "today's gap guard says Sidegrade, not Better (plan step 5)",
-    "s10_11": "today says Keep for later, not Worse with the guide's line (plan step 5, row 6)",
-}
-ANSWER_XFAIL: dict[str, str] = {}
-CERTAINTY_XFAIL = {
-    "s10_05": "plan 10 says Sure, but plan 6.1 and answer._solid_ground forbid Sure when the "
-    "base build is already short, and PoB reads Titan 7 Dex and 27 Int short",
-}
-
 EXAMPLES = sorted(p.stem for p in CASES.glob("s10_*.json"))
-
-
-def marked(xfails: dict[str, str], names=EXAMPLES):
-    return [
-        pytest.param(n, marks=pytest.mark.xfail(reason=xfails[n], strict=True))
-        if n in xfails
-        else n
-        for n in names
-    ]
 
 
 def example(client, name):
@@ -608,9 +532,7 @@ def test_s10_numbers(client, name):
     expected = c["expected"]
     slots = (c["slot"],) if "worn" in c["item"] else slots_of(text)
     deltas = compare(client, text, slots)
-    delta = best(deltas)
-    if c["slot"]:
-        delta = next(d for d in deltas if d.slot == c["slot"])
+    delta = next(d for d in deltas if d.slot == (c["slot"] or deltas[0].slot))
     print(f"\n{name} {delta.slot}: DPS {delta.dps_pct} EHP {delta.ehp_pct} stops {delta.stops}")
     for field in ("dps_pct", "ehp_pct"):
         if expected[field] is None:
@@ -621,61 +543,18 @@ def test_s10_numbers(client, name):
         assert (d.dps_pct, d.ehp_pct) == pytest.approx((other["dps_pct"], other["ehp_pct"]), 0.01)
 
 
-@pytest.mark.parametrize("name", marked(TODAY_XFAIL))
-def test_s10_today(client, name):
-    c, text = example(client, name)
-    want = c["expected"]["today"]
-    if want.get("card") == "worn":
-        assert match_worn(text, worn_items(c["character"])).kind != "new"
-        return
-    verdict, delta, _ = today(
-        client,
-        text,
-        BUILDS[c["character"]][0],
-        guide=guide_ref(c),
-        replaces=c.get("worn_guide_pick"),
-    )
-    print(f"\n{name}: {verdict.kind.value} {verdict.reason_code} {verdict.reason!r}")
-    print(f"  slot {verdict.slot} warnings {verdict.warnings} res {verdict.res_deltas}")
-    assert verdict.kind.value == want["kind"]
-    if c["slot"]:
-        assert delta.slot == c["slot"]
-    if "code" in want:
-        assert verdict.reason_code == want["code"]
-    if "reason" in want:
-        assert verdict.reason == want["reason"]
-    if "warning" in want:
-        assert want["warning"] in verdict.warnings
-    if want.get("warned"):
-        assert verdict.warnings
-    for element, change in want.get("res_deltas", {}).items():
-        assert verdict.res_deltas[element] == change
-
-
-def example_answer(client, name):
+def example_verdict(client, name):
     c, text = example(client, name)
     deltas = compare(client, text, slots_of(text))
-    facts = facts_for(
-        c["character"],
-        text,
-        deltas,
-        guide=c.get("guide", {}).get("status"),
-        worn_pick=None,
+    return c, verdict_of(
+        c["character"], text, deltas, guide=guide_ref(c), worn_pick=c.get("worn_guide_pick")
     )
-    if pick := c.get("worn_guide_pick"):
-        facts = dataclasses.replace(
-            facts,
-            slots=tuple(dataclasses.replace(s, worn_guide_pick=pick) for s in facts.slots),
-        )
-    return c["expected"]["answer"], c, answer(facts)
 
 
-WITH_ANSWER = [n for n in EXAMPLES if case(n)["expected"]["answer"]]
-
-
-@pytest.mark.parametrize("name", marked(ANSWER_XFAIL, WITH_ANSWER))
+@pytest.mark.parametrize("name", [n for n in EXAMPLES if case(n)["expected"]["answer"]])
 def test_s10_answer(client, name):
-    want, c, got = example_answer(client, name)
+    c, verdict = example_verdict(client, name)
+    want, got = c["expected"]["answer"], verdict.answer
     gates = [
         [f.code, f.subject, f.need if f.code == "level" else f.after]
         for f in got.findings
@@ -684,6 +563,7 @@ def test_s10_answer(client, name):
     print(
         f"\n{name}: {got.outcome.value} lead {got.lead.value} {got.certainty} slot {got.slot} "
         f"then {got.then} findings {[(f.code, f.subject) for f in got.findings[:4]]} gates {gates}"
+        f"\n  {verdict.reason!a} {verdict.warnings!a}"
     )
     assert got.outcome == Outcome(want["outcome"])
     if c["slot"] and got.slot:
@@ -693,17 +573,19 @@ def test_s10_answer(client, name):
             assert getattr(got, field) == want[field], field
     if "gates" in want:
         assert all(g in gates for g in want["gates"]), gates
+    if "certainty" in want:
+        assert got.certainty == Certainty(want["certainty"])
+    for element, change in c["expected"].get("res_deltas", {}).items():
+        assert verdict.res_deltas[element] == change
+    # the two numbers are on the card whoever leads
+    assert verdict.ehp_pct is not None
+    assert (verdict.dps_pct is None) == any(f.code == "skill_stops" for f in got.findings)
 
 
-@pytest.mark.parametrize(
-    "name",
-    marked(
-        CERTAINTY_XFAIL, [n for n in WITH_ANSWER if "certainty" in case(n)["expected"]["answer"]]
-    ),
-)
-def test_s10_certainty(client, name):
-    want, _, got = example_answer(client, name)
-    assert got.certainty == Certainty(want["certainty"])
+@pytest.mark.parametrize("name", [n for n in EXAMPLES if "card" in case(n)["expected"]])
+def test_s10_worn(client, name):
+    c, text = example(client, name)
+    assert match_worn(text, worn_items(c["character"])).kind != "new"
 
 
 # -- shares on the fixtures and seeded made-up rares (plan 8.2) --------------------------------
@@ -820,7 +702,7 @@ def made_up_rares(engine_dir, caster: bool, level: int) -> list[tuple[str, str]]
 
 
 def judged(client, engine_dir, character) -> list[dict]:
-    """One row per gear fixture and made-up rare: what answer() and today's path say."""
+    """One row per gear fixture and made-up rare."""
     level, _ = BUILDS[character]
     client.load(build_xml(character))
     caster = character == SAFE
@@ -837,27 +719,14 @@ def judged(client, engine_dir, character) -> list[dict]:
             why = None
         except EngineError as e:
             deltas, why = [], str(e)
-        facts = facts_for(character, text, deltas)
-        if why:
-            facts = dataclasses.replace(facts, refusal="no_engine")
-        got = answer(facts)
-        now = None
-        if deltas and not parse_item(text).unidentified:
-            now = decide(
-                parse_item(text),
-                ROUGH,
-                guide=None,
-                unique=None,
-                delta=best(deltas),
-                level=level,
-            ).reason_code
+        given = inputs(character, text, deltas, refusal="no_numbers" if why else None)
+        facts, got = facts_of(*given), decide(*given).answer
         rows.append(
             {
                 "source": source,
                 "name": name,
                 "facts": facts,
                 "answer": got,
-                "today": now,
                 "why": why or (got.findings[0].code if got.outcome is Outcome.CANT_TELL else None),
             }
         )
@@ -894,7 +763,7 @@ def as_if_not_short(row: dict) -> dict:
         )
         for s in row["facts"].slots
     )
-    facts = dataclasses.replace(row["facts"], slots=slots)
+    facts = dataclasses.replace(row["facts"], slots=slots, empty_sockets=False, lower_quality=False)
     return row | {"facts": facts, "answer": answer(facts)}
 
 
@@ -914,24 +783,17 @@ def shares(client, engine_dir, tally):
             outcomes = Counter(r["answer"].outcome.value for r in part)
             trade = share(outcomes["trade_off"], n)
             cant = share(outcomes["cant_tell"], n)
-            old = share(sum(r["today"] == "trade_off" for r in part), n)
             sure = sum(r["answer"].certainty is Certainty.SURE for r in part)
             lines.append(
-                f"{character} {source or 'all'} [{note}]: trade-off {trade} (bar 25%; today's "
-                f"path {old}); can't tell {cant} (bar 10%); Sure {sure}; {dict(outcomes)}"
+                f"{character} {source or 'all'} [{note}]: trade-off {trade} (bar 25%); "
+                f"can't tell {cant} (bar 10%); Sure {sure}; {dict(outcomes)}"
             )
         refusals = Counter(r["why"] for r in rows if r["why"])
         lines.append(f"{character} can't tell because: {dict(refusals)}")
     digest = hashlib.sha256(
         repr(
             [
-                (
-                    r["name"],
-                    r["answer"].outcome,
-                    r["answer"].certainty,
-                    r["answer"].slot,
-                    r["today"],
-                )
+                (r["name"], r["answer"].outcome, r["answer"].certainty, r["answer"].slot)
                 for rows in out.values()
                 for r in rows
             ]

@@ -5,23 +5,19 @@
   },
   "slot": "Weapon 1",
   "expected": {
-    "dps_pct": null,
-    "ehp_pct": null,
-    "today": {
-      "kind": "skip",
-      "reason": "Stops Earthshatter."
-    },
+    "dps_pct": -45.4,
+    "ehp_pct": -46.9,
     "answer": {
       "outcome": "worse",
-      "certainty": "sure",
+      "certainty": "likely",
       "gates": [
         [
-          "skill_stops",
-          "Earthshatter",
-          null
+          "attribute",
+          "dex",
+          135
         ]
       ]
     }
   },
-  "source": "Design plan section 10, column 'New'. DPS/EHP: PoB numbers the plan recorded (experiments E3/E5/E6), re-measured by this test. Gates (stops, level, attributes, Spirit): PoB/game facts. The answer word is the written spec, checked for conformance; it is not independent proof. Unsafe fixture (plan 8.3): regression only, excluded from the shares."
+  "source": "Design plan section 10, column 'New'. DPS/EHP: PoB numbers the plan recorded (experiments E3/E5/E6), re-measured by this test. Gates (stops, level, attributes, Spirit): PoB/game facts. The answer word is the written spec, checked for conformance; it is not independent proof. Unsafe fixture (plan 8.3): regression only, excluded from the shares. Owner, 2026-12-23: the spare mace in weapon set 2 still runs Earthshatter, so the card shows the lower DPS instead of Stops."
 }

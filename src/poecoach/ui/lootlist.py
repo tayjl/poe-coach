@@ -15,7 +15,9 @@ from PySide6.QtGui import (
     QIcon,
     QKeyEvent,
     QPainter,
+    QPainterPath,
     QPaintEvent,
+    QPen,
     QPixmap,
     QPolygonF,
     QStandardItem,
@@ -36,14 +38,14 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from poecoach.core.models import Lead, Outcome
 from poecoach.core.services import CardHistoryRow, Method, SlotView, item_class
+from poecoach.ui.answerview import ANSWERS, pct_text, whole
 from poecoach.ui.art import symbol_for, symbol_image
-from poecoach.ui.card import SPOKEN
 from poecoach.ui.character import Stone
 from poecoach.ui.ornament import FocusVisible, paint_focus_ring
 from poecoach.ui.theme import (
     BAD,
-    BAR_COLOURS,
     BLOCK_HI,
     BONE,
     BONE_2,
@@ -70,16 +72,35 @@ from poecoach.ui.widgets import v4_label
 MAX_ROWS = 50
 DASH = "–"
 
-# key, word, verdict kinds it counts (the first one gives the mark); "unknown" is only under All
+# What a row says: the build's outcome, or the guide's lead over it. key -> (word, colour)
+ROW_WORDS = {str(o): (word, colour) for o, (_, word, _, colour) in ANSWERS.items()} | {
+    str(Lead.GUIDE_PICK): ("Guide pick", BONE),
+    str(Lead.GUIDE_KEEP): ("Keep your guide pick", BONE),
+}
+# the same for a check from before there were answers, by its kind
+_OLD = {
+    "upgrade": "better",
+    "skip": "worse",
+    "sidegrade": "trade_off",
+    "fix_resists": "trade_off",
+    "later": "not_yet",
+    "guide_pick": "guide_pick",
+    "unknown": "cant_tell",
+}
+OLD_TIP = "Checked by an older version. Copy it again for a new answer."
+NO_ANSWER_TIP = "Not checked. Copy it again for an answer."
+
+# key, word, the row keys it counts (the first one gives the mark); "Can't tell" is only under All
 FILTERS: tuple[tuple[str, str, tuple[str, ...]], ...] = (
     ("all", "All", ()),
-    ("upgrade", "Upgrade", ("upgrade",)),
-    ("guide_pick", "Guide pick", ("guide_pick",)),
-    ("sidegrade", "Sidegrade", ("sidegrade", "fix_resists")),
-    ("later", "Later", ("later",)),
-    ("skip", "Skip", ("skip",)),
+    ("better", "Better", ("better",)),
+    ("guide_pick", "Guide pick", ("guide_pick", "guide_keep")),
+    ("trade_off", "Trade-off", ("trade_off",)),
+    ("same", "Same", ("same",)),
+    ("not_yet", "Not yet", ("not_yet",)),
+    ("worse", "Worse", ("worse",)),
 )
-_KINDS = {key: kinds for key, _, kinds in FILTERS}
+_KEYS = {key: keys for key, _, keys in FILTERS}
 _INK = {"normal": I_NORMAL, "magic": I_MAGIC, "rare": I_RARE, "unique": I_UNIQUE}
 _LIT = {"normal": R_NORMAL, "magic": R_MAGIC, "rare": R_RARE, "unique": R_UNIQUE}
 
@@ -90,13 +111,15 @@ _DIAMOND = ((8, 1), (15, 8), (8, 15), (1, 8))
 _STAR = ((8, 0), (10, 6), (16, 8), (10, 10), (8, 16), (6, 10), (0, 8), (6, 6))
 _HOURGLASS = ((2, 1), (14, 1), (14, 3), (9, 8), (14, 13), (14, 15))
 _HOURGLASS += ((2, 15), (2, 13), (7, 8), (2, 3))
+_BARS = (((1, 4), (15, 4), (15, 7), (1, 7)), ((1, 10), (15, 10), (15, 13), (1, 13)))
 _MARKS = {
-    "upgrade": _UP,
-    "guide_pick": _STAR,
-    "sidegrade": _DIAMOND,
-    "fix_resists": _DIAMOND,
-    "later": _HOURGLASS,
-    "skip": _DOWN,
+    "better": (_UP,),
+    "guide_pick": (_STAR,),
+    "guide_keep": (_STAR,),
+    "trade_off": (_DIAMOND,),
+    "same": _BARS,
+    "not_yet": (_HOURGLASS,),
+    "worse": (_DOWN,),
 }
 
 # row columns (x, width)
@@ -107,19 +130,47 @@ _DPS_X, _EHP_X, _DELTA_W = 310, 400, 80
 _AGE_W, _RIGHT = 40, 11
 
 
+def row_key(row: CardHistoryRow) -> str:
+    """Its ROW_WORDS key."""
+    a = row.verdict.answer if row.verdict else None
+    if a is None:
+        return _OLD[str(row.kind)]
+    return str(a.outcome if a.lead is Lead.BUILD else a.lead)
+
+
+def old_tip(row: CardHistoryRow) -> str:
+    """Why a row has no answer of its own; empty for one that has."""
+    if row.verdict and row.verdict.answer:
+        return ""
+    return NO_ANSWER_TIP if row_key(row) == Outcome.CANT_TELL else OLD_TIP
+
+
+def certainty_of(row: CardHistoryRow) -> str:
+    """ "Likely" or "Sure" when the build's own answer leads, else empty."""
+    a = row.verdict.answer if row.verdict else None
+    if a is None or a.lead is not Lead.BUILD or a.certainty is None:
+        return ""
+    return str(a.certainty).capitalize()
+
+
 def paint_verdict_mark(
-    painter: QPainter, rect: QRectF, kind: str, colour: str | None = None
+    painter: QPainter, rect: QRectF, key: str, colour: str | None = None, *, outline: bool = False
 ) -> None:
-    """The 16 x 16 verdict shape at the centre of `rect`; no verdict paints nothing."""
-    shape = _MARKS.get(kind)
-    if shape is None:
-        return
+    """The 16 x 16 shape of a ROW_WORDS key at the centre of `rect`; `outline` for an old row."""
     at = rect.center() - QPointF(8, 8)
+    path = QPainterPath()
+    for shape in _MARKS.get(key, ()):
+        path.addPolygon(QPolygonF([at + QPointF(x, y) for x, y in shape]))
+        path.closeSubpath()
+    if key == Outcome.CANT_TELL:
+        path.addText(at + QPointF(4, 14), font(Role.HEADING), "?")
+    ink = QColor(colour or ROW_WORDS[key][1])
     painter.save()
     painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-    painter.setPen(Qt.PenStyle.NoPen)
-    painter.setBrush(QColor(colour or BAR_COLOURS[str(kind)]))
-    painter.drawPolygon(QPolygonF([at + QPointF(x, y) for x, y in shape]))
+    if outline:
+        painter.strokePath(path, QPen(ink, 1.5))
+    else:
+        painter.fillPath(path, ink)
     painter.restore()
 
 
@@ -127,13 +178,9 @@ def fmt_delta(pct: float | None, rough: bool) -> tuple[str, str]:
     """A DPS/EHP change as (text, colour): "+4%", "~−11%", "0%" or the dash for unknown."""
     if pct is None:
         return DASH, BONE_2
-    n = round(pct)
-    text, colour = "0%", BONE_2
-    if n > 0:
-        text, colour = f"+{n}%", GOOD
-    elif n < 0:
-        text, colour = f"−{-n}%", BAD
-    return ("~" if rough else "") + text, colour
+    n = whole(pct)
+    colour = GOOD if n > 0 else BAD if n < 0 else BONE_2
+    return ("~" if rough else "") + pct_text(pct), colour
 
 
 def skill_tip(row: CardHistoryRow) -> str:
@@ -171,7 +218,7 @@ def paint_tilde(painter: QPainter, number_x: float, top: float, height: float) -
     )
 
 
-def _mark_icon(kind: str) -> QIcon:
+def _mark_icon(key: str) -> QIcon:
     icon = QIcon()
     # Qt's own greying leaves a mark brighter than its disabled word
     for mode, colour in ((QIcon.Mode.Normal, None), (QIcon.Mode.Disabled, BONE_3)):
@@ -179,7 +226,7 @@ def _mark_icon(kind: str) -> QIcon:
         pix.setDevicePixelRatio(2)
         pix.fill(Qt.GlobalColor.transparent)
         p = QPainter(pix)
-        paint_verdict_mark(p, QRectF(0, 0, 16, 16), kind, colour)
+        paint_verdict_mark(p, QRectF(0, 0, 16, 16), key, colour)
         p.end()
         icon.addPixmap(pix, mode)
     return icon
@@ -206,7 +253,7 @@ class _Segment(FocusVisible, QPushButton):
 
 
 class LootFilter(QWidget):
-    """All / Upgrade / Guide pick / Sidegrade / Later / Skip, each with its count."""
+    """The FILTERS, each with its count."""
 
     changed = Signal(str)  # a FILTERS key
 
@@ -214,12 +261,14 @@ class LootFilter(QWidget):
         super().__init__(parent)
         self.setAccessibleName("Show")
         self._current = "all"
+        self._rows: list[str] = []  # row_key of each
+        self._compact = False
         lay = QHBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(0)
         group = QButtonGroup(self)
         self.buttons: dict[str, _Segment] = {}
-        for key, _, kinds in FILTERS:
+        for key, _, keys in FILTERS:
             b = _Segment()
             b.setCheckable(True)
             b.setAutoExclusive(True)  # also what makes its accessible role "radio"
@@ -232,11 +281,9 @@ class LootFilter(QWidget):
                 f"QPushButton:disabled {{ color: {BONE_3}; border-color: {IRON_DIM}; }}"
             )
             b.setFixedHeight(28)
-            if kinds:
-                b.setIcon(_mark_icon(kinds[0]))
+            if keys:
+                b.setIcon(_mark_icon(keys[0]))
                 b.setIconSize(QSize(19, 16))
-            else:
-                b.setFixedWidth(60)
             b.clicked.connect(lambda _=False, key=key: self._choose(key))
             b.step.connect(lambda move, key=key: self._step(key, move))
             group.addButton(b)
@@ -244,22 +291,31 @@ class LootFilter(QWidget):
             self.buttons[key] = b
         self.buttons["all"].setChecked(True)
         self.set_compact(False)
-        self.set_rows(())
 
     def current(self) -> str:
         return self._current
 
     def set_compact(self, compact: bool) -> None:
-        self.setFixedWidth(542 if compact else 578)
+        """Compact has no room for every count: only All keeps its own, the rest say it on hover."""
+        self._compact = compact
+        self.setFixedWidth(568 if compact else 680)
+        self.buttons["all"].setFixedWidth(50 if compact else 60)
+        self._write()
 
     def set_rows(self, rows: Sequence[CardHistoryRow]) -> None:
         """Recount. A chosen filter that has emptied falls back to All."""
-        rows = rows[:MAX_ROWS]
-        for key, word, kinds in FILTERS:
-            n = sum(1 for r in rows if not kinds or r.kind in kinds)
+        self._rows = [row_key(r) for r in rows[:MAX_ROWS]]
+        self._write()
+
+    def _write(self) -> None:
+        for key, word, keys in FILTERS:
+            n = sum(1 for r in self._rows if not keys or r in keys)
             b = self.buttons[key]
-            b.setText(f"{word} {n}")
-            b.setAccessibleName(f"{word}: {n}")
+            whole_text = f"{word} {n}"
+            short = self._compact and key != "all"
+            b.setText(word if short else whole_text)
+            b.setToolTip(whole_text if short else "")
+            b.setAccessibleName(f"{'About the same' if key == 'same' else word}: {n}")
             b.setEnabled(key == "all" or n > 0)
         if not self.buttons[self._current].isEnabled():
             self._choose("all")
@@ -320,7 +376,8 @@ class _RowPainter(QStyledItemDelegate):
         p.fillRect(0, 0, w, 1, QColor(IRON_DIM))
         if current:
             p.fillRect(0, 0, 2, h, QColor(EMBER))
-        paint_verdict_mark(p, QRectF(_MARK_X, 0, 16, h), row.kind)
+        key = row_key(row)
+        paint_verdict_mark(p, QRectF(_MARK_X, 0, 16, h), key, outline=bool(old_tip(row)))
 
         well = QRect(_ICON_X, (h - _ICON) // 2, _ICON, _ICON)
         p.fillRect(well, QColor(PIT))
@@ -332,7 +389,7 @@ class _RowPainter(QStyledItemDelegate):
         left = Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter
         right = Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
         p.setFont(font(Role.BODY))
-        p.setPen(QColor(BONE_2 if row.kind == "skip" and not hover else BONE))
+        p.setPen(QColor(BONE_2 if key == Outcome.WORSE and not hover else BONE))
         name = p.fontMetrics().elidedText(row.item_name, Qt.TextElideMode.ElideRight, _NAME_W)
         p.drawText(QRect(_NAME_X, 0, _NAME_W, h), left, name)
         p.setFont(font(Role.VALUE))
@@ -347,6 +404,10 @@ class _RowPainter(QStyledItemDelegate):
         age = fmt_age(row.at, self._view.now)[0]
         p.drawText(self._view.age_rect(h), right, age)
         p.restore()
+
+
+def _word(row: CardHistoryRow) -> str:
+    return ROW_WORDS[row_key(row)][0]
 
 
 def _symbol(row: CardHistoryRow) -> str:
@@ -412,6 +473,8 @@ class _Rows(FocusVisible, QListView):
         if not index.isValid():
             return ""
         row = self.rows[index.row()]
+        if x < _ICON_X:
+            return old_tip(row) or " · ".join(filter(None, (_word(row), certainty_of(row))))
         if _NAME_X <= x < _NAME_X + _NAME_W:
             return row.item_name
         if row.main_skill and _DPS_X <= x < _DPS_X + _DELTA_W:
@@ -478,8 +541,8 @@ class LootList(Stone):
             self._fill(None)
 
     def _fill(self, keep: int | None) -> None:
-        kinds = _KINDS[self._filter]
-        rows = [r for r in self._all if not kinds or r.kind in kinds]
+        keys = _KEYS[self._filter]
+        rows = [r for r in self._all if not keys or row_key(r) in keys]
         self._loading = True
         model = self.view.model()
         model.clear()
@@ -489,8 +552,10 @@ class LootList(Stone):
             dps = fmt_delta(row.dps_pct, rough)[0]
             if row.main_skill:
                 dps += f" for {row.main_skill}"
+            sure = "older check" if old_tip(row) else certainty_of(row).lower()
+            said = ", ".join(filter(None, (_word(row), sure)))
             name = (
-                f"{SPOKEN[row.kind]}: {row.item_name}, DPS {dps},"
+                f"{said}: {row.item_name}, DPS {dps},"
                 f" EHP {fmt_delta(row.ehp_pct, rough)[0]}, {fmt_age(row.at, self.view.now)[0]}"
             )
             item = QStandardItem(name)

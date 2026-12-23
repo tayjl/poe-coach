@@ -1,13 +1,11 @@
 """Client for the PoB2 headless worker: one persistent subprocess, timeouts, restart with backoff.
 
-Any failure raises `EngineError` with a reason a human can read; callers turn that into a Rough
-verdict with `rough_fallback`. Nothing here blocks on a restart: while the backoff runs, calls fail
-fast so the card stays on the heuristic result.
+Any failure raises `EngineError` with a reason a human can read and a code; the card then says it
+can't tell, and why. Nothing here blocks on a restart: while the backoff runs, calls fail fast.
 """
 
 from __future__ import annotations
 
-import dataclasses
 import json
 import queue
 import re
@@ -19,7 +17,6 @@ from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
 
-from poecoach.core.models import Method, Verdict
 from poecoach.engine.manager import EngineManager
 from poecoach.ingest.pobcode import PobCodeError
 from poecoach.ingest.pobxml import active_spec, parse_root
@@ -32,6 +29,11 @@ BACKOFF = (1.0, 2.0, 4.0, 8.0, 16.0, 30.0)  # seconds before the 1st, 2nd, ... r
 IDLE_TIMEOUT = 600.0  # the worker exits this long after the later of the last op and `touch()`
 NO_DPS = "PoB has no DPS number"  # how headless.lua starts that refusal
 ILLEGAL_SLOT = "illegal_slot"  # EngineError.code for a swap the game would not allow
+WORN_UNKNOWN = "worn_unknown"  # and for one against a worn item whose base PoB doesn't know
+UNKNOWN_BASE = "unknown_base"  # for an item PoB can't build
+NO_SWITCH = "no_switch"  # for a condition PoB's Configuration has no plain tick for
+NO_NUMBERS = "no_numbers"  # for a swap that leaves an infinite DPS or none that can be compared
+EMPTY_SLOT = "empty_slot"  # for the mods of a slot that holds nothing
 
 
 class EngineError(Exception):
@@ -39,7 +41,17 @@ class EngineError(Exception):
 
     def __init__(self, message: str, code: str | None = None) -> None:
         super().__init__(message)
-        self.code = code  # the worker's, for refusals a caller branches on
+        # What kind of refusal it is (REFUSALS in verdict/explain.py), for callers to branch on;
+        # None = PoB's own words, without a code
+        self.code = code
+
+
+def worker_command() -> list[str]:
+    """How to start the worker. A frozen app has no `python -m`: its console exe does it, because
+    the windowed one has no stdin or stdout of its own (packaging/cli_entry.py)."""
+    if getattr(sys, "frozen", False):
+        return [str(Path(sys.executable).with_name("poecoach.exe")), "--pob-worker"]
+    return [sys.executable, "-m", "poecoach.calc.worker"]
 
 
 class EngineClient:
@@ -59,10 +71,7 @@ class EngineClient:
         if command is None:
             if engine_dir is None or user_dir is None:
                 raise ValueError("engine_dir and user_dir are required without a command")
-            command = [
-                sys.executable, "-m", "poecoach.calc.worker",
-                "--engine", str(engine_dir), "--user", str(user_dir),
-            ]  # fmt: skip
+            command = [*worker_command(), "--engine", str(engine_dir), "--user", str(user_dir)]
         self._command = list(command)
         self._log_path = (user_dir / "worker.log") if user_dir else None
         self._boot_timeout = boot_timeout
@@ -87,7 +96,7 @@ class EngineClient:
     def from_manager(cls, manager: EngineManager, **kwargs: Any) -> EngineClient:
         status = manager.status()
         if status.state not in ("ready", "update_available") or not status.active_version:
-            raise EngineError(status.message or f"PoB engine is {status.state}")
+            raise EngineError(status.message or f"PoB engine is {status.state}", "no_engine")
         user_dir = manager.root.parent / "engine-user"
         return cls(manager.version_dir(status.active_version), user_dir, **kwargs)
 
@@ -105,7 +114,7 @@ class EngineClient:
                 )
                 self._failures = 0
                 if (why := load_mismatch(xml, res)) is not None:
-                    raise EngineError(f"load_mismatch: {why}")
+                    raise EngineError(f"load_mismatch: {why}", "bad_build")
             except EngineError:
                 # A build that failed to load can break every later load in the same worker.
                 # No backoff: the next call gets a fresh one at once.
@@ -135,6 +144,8 @@ class EngineClient:
         full_dps: bool = False,
         extras: Sequence[tuple[int, int]] = (),
         swaps: Sequence[tuple[str, str | None]] = (),
+        conditions: Sequence[str] = (),
+        match_worn: bool = False,
     ) -> dict[str, Any]:
         """Swap `text` into `slot` of the loaded build: {before, after, delta, item,
         full_dps_enabled}. `swaps` ((slot, text or None to empty it) pairs) changes several
@@ -142,16 +153,29 @@ class EngineClient:
         also `extras: [{group, index, dps_pct}]`, dps_pct None when that skill has no number.
         `stops` names the skills that had a number and lost it; `delta.dps` is then absent for
         the main one. EngineError when the build itself has no number, or with code
-        ILLEGAL_SLOT."""
+        ILLEGAL_SLOT.
+        `conditions` (names from `item`) computes both sides with those ticked in PoB's
+        Configuration, else NO_SWITCH. `match_worn` gives the new item the worn one's runes and
+        quality where the player could; `matched` lists which of "runes" and "quality"."""
         req: dict[str, Any] = {"op": "eval_item", "slot": slot, "text": text, "full_dps": full_dps}
         if swaps:
             req["swaps"] = [{"slot": s, "text": t} for s, t in swaps]
         if extras:
             req["extras"] = [list(pair) for pair in extras]
+        if conditions:
+            req["conditions"] = list(conditions)
+        if match_worn:
+            req["match_worn"] = True
         res = self._op(req)
         if extras:
             res["extras"] = [{"dps_pct": None} | e for e in res["extras"]]
         return res
+
+    def mod_groups(self, slot: str, level: int) -> list[dict[str, Any]]:
+        """[{group, level, lines}]: per mod group that can appear on the item worn in `slot`, a
+        middle roll of the best tier up to `level`, without the lines PoB can't read or that wait
+        for a condition. EngineError EMPTY_SLOT when nothing is worn there."""
+        return list(self._op({"op": "mod_groups", "slot": slot, "level": level})["groups"])
 
     def eval_nodes(
         self,
@@ -200,14 +224,16 @@ class EngineClient:
 
     def _ensure_running(self) -> None:
         if self._closing:
-            raise EngineError("PoB engine is closed")
+            raise EngineError("PoB engine is closed", "no_engine")
         if self._proc is not None and self._proc.poll() is None:
             return
         if self._proc is not None:  # it died between calls
             self._fail("PoB worker exited")
         now = self._clock()
         if now < self._retry_at:
-            raise EngineError(f"PoB worker is restarting; retry in {self._retry_at - now:.0f}s")
+            raise EngineError(
+                f"PoB worker is restarting; retry in {self._retry_at - now:.0f}s", "crashed"
+            )
         self._spawn()
         if self._xml is not None:
             try:
@@ -311,7 +337,8 @@ class EngineClient:
         try:
             line = self._lines.get(timeout=timeout)
         except queue.Empty:
-            raise self._fail(f"PoB worker timed out after {timeout:g}s ({what})") from None
+            why = f"PoB worker timed out after {timeout:g}s ({what})"
+            raise self._fail(why, "timeout") from None
         if line is None:
             raise self._fail(f"PoB worker exited during {what}")
         try:
@@ -333,15 +360,15 @@ class EngineClient:
 
     def _closed(self) -> EngineError:
         self._kill()
-        return EngineError("PoB engine is closed")
+        return EngineError("PoB engine is closed", "no_engine")
 
-    def _fail(self, reason: str) -> EngineError:
+    def _fail(self, reason: str, code: str = "crashed") -> EngineError:
         """Kill the worker, schedule the next restart attempt, and return the error to raise."""
         self._kill()
         delay = self._backoff[min(self._failures, len(self._backoff) - 1)] if self._backoff else 0
         self._failures += 1
         self._retry_at = self._clock() + delay
-        return EngineError(reason)
+        return EngineError(reason, code)
 
     def _kill(self) -> None:
         with self._timer_lock:
@@ -409,14 +436,3 @@ def load_mismatch(xml: str, res: Any) -> str | None:
     if want.get("nodes") and not loaded.get("allocated"):
         return f"none of the {len(want['nodes'])} nodes are allocated"
     return None
-
-
-def rough_fallback(verdict: Verdict, error: Exception | str) -> Verdict:
-    """The verdict to show when the PoB check failed: Rough, with the reason in `warnings`."""
-    reason = str(error) or "unknown error"
-    return dataclasses.replace(
-        verdict,
-        method=Method.ROUGH,
-        engine_version=None,
-        warnings=(*verdict.warnings, f"PoB check unavailable: {reason}"),
-    )

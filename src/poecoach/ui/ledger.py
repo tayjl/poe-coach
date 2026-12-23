@@ -51,6 +51,7 @@ from poecoach.ui.theme import (
 from poecoach.ui.widgets import DASH, fmt_big, or_dash
 
 NO_NUMBERS = "No PoB numbers yet"
+NO_EHP = "Effective hit pool: PoB has no number for this build's settings."
 _SOURCE = "PoB, your build's settings."
 _NO_AVG_HIT = "Average hit: not known. PoB gives no single average hit when both weapons hit."
 _PAD = 4  # side inset of the ledger's rows, so a hover ground and a focus ring clear the content
@@ -465,7 +466,10 @@ class HeroPair(QWidget):
         self.dps.label = stats.dps_label
         dps = DASH if stats.dps is None else fmt_big(stats.dps)
         self.dps.set_value(dps, f"{tip} {' · '.join(parts)}" if parts else tip)
-        self.ehp.set_value(fmt_big(stats.ehp), "Effective hit pool, PoB")
+        if stats.ehp is None:
+            self.ehp.set_value(DASH, NO_EHP)
+        else:
+            self.ehp.set_value(fmt_big(stats.ehp), "Effective hit pool, PoB")
 
     def paintEvent(self, event: QPaintEvent) -> None:  # noqa: N802
         p = QPainter(self)

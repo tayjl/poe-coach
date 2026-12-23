@@ -14,7 +14,8 @@ from PySide6.QtGui import QColor, QKeyEvent
 from PySide6.QtWidgets import QApplication, QLabel, QToolTip, QWidget
 from words import visible_words
 
-from poecoach.core.models import LiveState, QuestRow, SlotView
+from poecoach.core.guidepanel import GuidePanel, PanelStage
+from poecoach.core.models import LiveState, QuestRow, SlotView, StageView
 from poecoach.core.next_steps import next_steps
 from poecoach.core.pairs import PairError, PairSource, PairState
 from poecoach.core.services import LevelHistory, LevelPoint, PageData
@@ -112,12 +113,20 @@ class Fake(FakeServices):
         }
         self.page = PageData(**(base | page))
         self.answers: list[tuple[str, str, int | None]] = []
+        self.pins: list[tuple[str | None, int | None]] = []
         self.stale = False
         self.locked = False
         self.slots = SLOTS
 
     def character_slots(self):
         return list(self.slots)
+
+    def set_stage_pin(self, label, *, pair_gen=None):
+        if self.locked:
+            raise sqlite3.OperationalError("database is locked")
+        if self.stale:
+            raise PairError("stale_card", "Stage was for another pair")
+        self.pins.append((label, pair_gen))
 
     def set_quest(self, key, value, pair_gen=None):
         if self.locked:
@@ -318,6 +327,74 @@ def test_a_missing_guide_file_says_so(qtbot, size):
     assert label.isVisible() and label.text() == "Guide file is missing"
     assert label.width() >= label.fontMetrics().horizontalAdvance(label.text())
     assert not page.guide_total.isVisible() and page.guide_button.text() == "Change guide"
+
+
+STAGES = (
+    StageView(0, "ACT 3", 33, 51),
+    StageView(1, "ACT 3", 33, 51, variant="Boss"),  # stored by label: listed once
+    StageView(2, "ACT 4", 52, 64),
+)
+
+
+def staged(by_hand: bool = False, auto: str | None = None) -> GuidePanel:
+    stage = PanelStage(0, 1, 3, "ACT 3", 33, 51, by_hand, auto)
+    return GuidePanel("ok", stage=stage, stages=STAGES)
+
+
+def open_menu(page):
+    page.stage_button.click()
+    actions = page.menu.actions()
+    page.menu.hide()
+    return actions
+
+
+@pytest.mark.parametrize("by_hand", [False, True])
+def test_change_stage_lists_each_stage_once_and_ticks_the_present_one(qtbot, by_hand):
+    page = make(qtbot, Fake(panel=staged(by_hand)))
+    head, *rest = open_menu(page)
+    assert head.text() == "Use this stage" and not head.isEnabled()
+    assert [a.text() for a in rest] == ["Automatic", "Act 3 · Lv 33–51", "Act 4 · Lv 52–64"]
+    assert [a.isChecked() for a in rest] == [not by_hand, by_hand, False]
+
+
+def test_a_chosen_stage_is_saved_once_and_said(qtbot):
+    services = Fake(panel=staged())
+    page = make(qtbot, services)
+    said = []
+    page.stage_set.connect(lambda: said.append("stage"))
+    page.data_stale.connect(lambda: said.append("data"))
+    open_menu(page)[3].trigger()
+    assert services.pins == [("ACT 4", 5)] and sorted(said) == ["data", "stage"]
+    open_menu(page)[1].trigger()
+    assert services.pins[-1] == (None, 5)
+
+
+@pytest.mark.parametrize(("why", "words"), [("stale", STALE), ("locked", NOT_SAVED)])
+def test_a_stage_that_was_not_saved_says_so(qtbot, why, words):
+    services = Fake(panel=staged())
+    page = make(qtbot, services)
+    setattr(services, why, True)
+    said = []
+    page.stage_set.connect(lambda: said.append("stage"))
+    open_menu(page)[3].trigger()
+    assert services.pins == [] and said == [] and page.message.text() == words
+
+
+@pytest.mark.parametrize("size", [(1180, 760), (960, 640)])
+def test_a_stage_set_by_hand_is_signed_and_the_fitting_one_named(qtbot, size):
+    page = make(qtbot, Fake(panel=staged(True, "ACT 4")), size)
+    assert page.guide_head.aside.full_text() == "Set by you · Act 3"
+    assert page.fits.isVisible() and page.fits.text() == "Your level fits Act 4"
+    for label in (page.fits, page.guide_head.aside):
+        assert label.width() >= label.fontMetrics().horizontalAdvance(label.text())
+    for button in (page.guide_button, page.stage_button):
+        assert button.width() >= button.sizeHint().width()
+    assert len(visible_words(page)) <= 75
+
+
+def test_no_guide_has_no_stage_to_change(qtbot):
+    page = make(qtbot, Fake(panel=GuidePanel("no_guide")))
+    assert not page.stage_button.isVisible() and not page.fits.isVisible()
 
 
 def test_a_guide_still_read_is_not_called_missing(qtbot):

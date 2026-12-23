@@ -7,7 +7,7 @@ import re
 import pytest
 from PySide6.QtWidgets import QApplication, QLabel
 from test_character import CharServices, live, ready, stats
-from words import visible_words
+from words import visible_words, words
 
 from poecoach.ui.ledger import _Cell
 from poecoach.ui.main_window import MainWindow
@@ -85,72 +85,53 @@ def test_category_colours_keep_one_meaning_and_sit_only_on_their_numbers(qtbot, 
     assert {c.label: c.colour for c in cells if c.colour in categories} == {"Life": LIFE, "ES": ES}
 
 
-# -- the verdict card (S6-fix) ----------------------------------------------------------------
-
-RING_LINES = (
-    "vs your Ring 2: Eagle Loop (Rare)",
-    "DPS +4% · EHP +6% · Life +22",
-    "Closes your 12% fire gap",
-    "Guide: not listed for rings",
-)
+# -- the item card -------------------------------------------------------------------------------
 
 
-def ring_card(qtbot, **kw):
+def ring_card(qtbot, *findings):
     from conftest import ok
 
-    from poecoach.core.models import Method
+    from poecoach.core.models import WornRef
     from poecoach.ui.card import VerdictCard, view_from_result
 
     QApplication.instance().setStyleSheet(QSS)
     card = VerdictCard()
     qtbot.addWidget(card)
-    verdict = ok(
-        "upgrade", slot="Ring 2", method=Method.POB, dps_pct=4.0, ehp_pct=6.0, life=22,
-        res_after={"fire": 75.0}, res_deltas={"fire": 12.0}, res_gaps={},
-        res_gaps_before={"fire": 12},
-        reason="Better, and closes your 12% fire gap.", lines=RING_LINES,
-        chips=("Corrupted",), **kw,
+    result = ok(
+        "better", *findings, slot="Ring 2", slots=("Ring 1", "Ring 2"),
+        dps_pct=4.0, ehp_pct=6.0, life=22, main_skill="Earthshatter",
+        compared_to=WornRef("Ring 2", "Doom Knot", "rare"),
     )  # fmt: skip
-    card.present(view_from_result(verdict), anchor=card.pos())
+    card.present(view_from_result(result), anchor=card.pos())
     QApplication.processEvents()
     return card
 
 
-def test_card_at_rest_is_12_words_and_170_px(qtbot):
-    card = ring_card(qtbot)
-    assert len(visible_words(card)) <= 12, visible_words(card)
-    assert card.height() <= 170
-    texts = [lab.text() for lab in card.findChildren(QLabel) if lab.isVisibleTo(card)]
-    for number in ("+4%", "+6%", "+22", "12"):
+def test_a_plain_card_at_rest_is_16_words_besides_the_name_and_180_px(qtbot):
+    card = ring_card(qtbot)  # .handoff/card-spec.md, "Words at rest"
+    panel = card.panel
+    painted = " ".join(c.text() for c in (panel.dps_cell, panel.ehp_cell, panel.slot_cell))
+    said = visible_words(card) + words(painted)
+    assert len(said) - len(words("Eagle Loop")) <= 16, said
+    assert card.height() == 180
+    texts = [painted, *(n.text() for n in card.findChildren(QLabel) if n.isVisibleTo(card))]
+    for number in ("+4%", "+6%"):
         assert sum(number in t for t in texts) == 1, (number, texts)
-    assert not [
-        t for t in texts if t.isalpha() and len(t) > 2 and t == t.upper() and t not in ALLOWED_CAPS
-    ]
 
 
 def test_pinned_card_unfolds_the_details(qtbot):
-    card = ring_card(qtbot)
-    card.pin_button.setChecked(True)
+    from poecoach.core.models import Finding
+
+    fixes = Finding("resist_fixed", "note", "fire", 63, 75, 75)
+    card = ring_card(qtbot, fixes, Finding("corrupted", "note"))
+    card.panel.pin_button.setChecked(True)
     QApplication.processEvents()
-    assert len(visible_words(card)) <= 35
-    assert "vs your Ring 2: Eagle Loop (Rare)" in card.lines_label.text()
-    assert card.lines_label.isVisibleTo(card)
-
-
-def test_rough_card_without_numbers_shows_one_reason_line(qtbot):
-    from conftest import ok
-
-    from poecoach.ui.card import VerdictCard, view_from_result
-
-    card = VerdictCard()
-    qtbot.addWidget(card)
-    card.present(view_from_result(ok("skip", slot="Ring", reason="Not useful for your stage.")))
-    shown = [
-        lab
-        for lab in card.findChildren(QLabel)
-        if lab.isVisibleTo(card) and lab.objectName() == "reason"
+    assert card.panel.shown_detail() == [
+        "vs your Ring 2: Doom Knot (Rare)",
+        "+22 life",
+        "Can't be improved",
     ]
-    assert len(shown) == 1 and "\n" not in shown[0].text()
+    assert len(visible_words(card)) <= 35
 
 
 # -- grain follows the system's colour scheme and contrast setting -----------------------------

@@ -5,7 +5,6 @@ from __future__ import annotations
 
 import sqlite3
 from dataclasses import dataclass
-from datetime import UTC, datetime
 from functools import partial
 from typing import Any
 
@@ -54,6 +53,7 @@ from shiboken6 import isValid
 
 from poecoach.core.services import MainSkill, PairError, SkillDps, SlotView
 from poecoach.ui import art
+from poecoach.ui.beststats import BestStats
 from poecoach.ui.calibrate import CalibrateDialog
 from poecoach.ui.capture import CaptureBanner
 from poecoach.ui.itemtip import ItemTip, TipContext
@@ -71,7 +71,7 @@ from poecoach.ui.ornament import (
     plate_path,
     stone_edges,
 )
-from poecoach.ui.pairs_page import NO_POB, SYNC_MESSAGES, describe_build
+from poecoach.ui.pairs_page import NO_POB, SYNC_MESSAGES, ctl_button, describe_build
 from poecoach.ui.paperdoll import PAPERDOLL, WEAPON_SETS, PaperDoll
 from poecoach.ui.picker import (
     ADD,
@@ -97,7 +97,8 @@ from poecoach.ui.theme import (
     Role,
     left_width,
 )
-from poecoach.ui.widgets import Job, JobSignals, make_label, set_props
+from poecoach.ui.widgets import Job, JobSignals, make_label, set_props, stage_sign
+from poecoach.ui.widgets import ago as _ago
 from poecoach.ui.widgets import v4_label as _label
 
 NOT_SEEN = "Not seen yet"
@@ -117,7 +118,7 @@ SMALL_SLOTS = ("Flask 1", "Flask 2", "Charm 1", "Charm 2")
 NO_LOG = (
     "Can't find the game log",
     "poe-coach looks for Client.txt in your Steam or standalone Path of Exile 2 folder. "
-    "Start the game once, then restart poe-coach.",
+    "Start the game once, or choose the file in Settings.",
 )
 WAITING = (
     "Waiting for Path of Exile 2",
@@ -219,21 +220,6 @@ def _short_marker(m: Marker) -> str | None:
     if glyph == "⏳":
         return f"⏳ Guide item at {m.text.rpartition(' at ')[2]}"
     return None
-
-
-def _ago(iso: str) -> str:
-    try:
-        then = datetime.fromisoformat(iso)
-    except ValueError:
-        return ""
-    secs = max(0, int((datetime.now(UTC) - then).total_seconds()))
-    if secs < 90:
-        return "just now"
-    mins = secs // 60
-    if mins < 90:
-        return f"{mins} min ago"
-    hours = mins // 60
-    return f"{hours} h ago" if hours < 48 else f"{hours // 24} days ago"
 
 
 def _rarity(sv: SlotView) -> str | None:
@@ -738,6 +724,7 @@ class StatsPanel(QWidget):
 class CharacterView(QWidget):
     open_engine_settings = Signal()
     # None: just open Settings · Pairs; int: edit that pair; str: add a pair for that character
+    open_log_settings = Signal()
     open_pairs = Signal(object)
     pairs_changed_here = Signal()  # the picker or the mismatch button wrote something
     old_gear_cleared = Signal()  # a card worked out before this is now wrong
@@ -750,6 +737,7 @@ class CharacterView(QWidget):
         self._services = services
         self._live: Any = None
         self._engine_ready = False
+        self._engine_version: str | None = None
         self._computing = False
         self._dirty = False
         self._sig: Any = None
@@ -791,8 +779,11 @@ class CharacterView(QWidget):
         el.setSpacing(12)
         self.empty_title = make_label("", "xl")
         self.empty_body = make_label("", "secondary", wrap=True)
+        self.log_button = ctl_button("Choose Client.txt")
+        self.log_button.clicked.connect(self.open_log_settings)
         el.addWidget(self.empty_title)
         el.addWidget(self.empty_body)
+        el.addWidget(self.log_button, 0, Qt.AlignmentFlag.AlignLeft)
         el.addStretch(1)
 
         page = QWidget()
@@ -939,6 +930,7 @@ class CharacterView(QWidget):
         self.doll.weapon_set_changed.connect(self._pick_set)
         self.tip.copy_requested.connect(self.start_capture)
         self.tip.clear_requested.connect(self._clear)
+        self.tip.best_requested.connect(self._show_best_stats)
         self.banner.skip_requested.connect(self._skip)
         self.banner.done_requested.connect(self.end_capture)
         esc = QShortcut(QKeySequence(Qt.Key.Key_Escape), self)
@@ -994,9 +986,7 @@ class CharacterView(QWidget):
             )
             or NOT_SEEN
         )
-        stage = live.stage_label or ""
-        if stage.isupper():  # guide files shout ("EARLY ENDGAME")
-            stage = stage.capitalize()
+        stage = stage_sign(live.stage_label, self._services.page_data().panel)
         build = ""
         if sum(p.character == pair.character for p in self._pair_list) > 1:
             build = pair.build.label if pair.build else NO_POB
@@ -1247,18 +1237,26 @@ class CharacterView(QWidget):
     def _empty(self, title: str, body: str) -> None:
         self.empty_title.setText(title)
         self.empty_body.setText(body)
+        self.log_button.setVisible(title == NO_LOG[0])
         self.stack.setCurrentIndex(1)
 
     def set_engine(self, status: Any) -> None:
         """The engine line comes only from the facade's engine_status, never the live tick."""
-        was = self._engine_ready
+        was = (self._engine_ready, self._engine_version)
         self._engine_ready = status.state in ("ready", "update_available")
+        self._engine_version = status.active_version
         if self._live is not None:
             self.render_stats()
-            if self._engine_ready and not was:
+            if self._engine_ready and was != (True, self._engine_version):
                 self.recompute()
 
     # -- slots ------------------------------------------------------------------------------
+
+    def _show_best_stats(self, slot: str) -> None:
+        popup = BestStats(self._services, slot, self.tip.best_button)
+        popup.filled.connect(lambda: self.tip.place_popup(popup, self.tip.best_button))
+        self.tip.place_popup(popup, self.tip.best_button)
+        popup.show()
 
     def reload(self, force: bool = False) -> None:
         """Re-read slots and guide; re-render only when something actually changed."""
@@ -1368,7 +1366,8 @@ class CharacterView(QWidget):
     def _signature(self) -> Any:
         live = self._live
         gear = tuple((v.slot, v.name, v.source, v.at) for v in self._views.values())
-        return (self._pair_refs(), live.level, live.act, live.gear, gear, self._engine_ready)
+        engine = (self._engine_ready, self._engine_version)
+        return (self._pair_refs(), live.level, live.act, live.gear, gear, engine)
 
     def render_stats(self) -> None:
         if getattr(self._pair_state, "status", "ok") not in ("ok", "other_character"):

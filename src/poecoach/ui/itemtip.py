@@ -147,7 +147,13 @@ def place_tip(
     return name, spot
 
 
-class _Popup(QFrame):
+def _can_rank(sv: SlotView) -> bool:
+    """Only the set in use is compared; a unique can't roll other stats, a flask has none."""
+    fixed = (sv.rarity or "").upper() == "UNIQUE" or sv.slot.startswith(("Flask", "Charm"))
+    return not fixed and sv.weapon_set != 2
+
+
+class Popup(QFrame):
     """A popup that keeps Esc for itself, so it closes before the page's shortcut drops the box."""
 
     def event(self, event: QEvent) -> bool:
@@ -235,6 +241,7 @@ class ItemTip(QFrame):
 
     copy_requested = Signal(str)
     clear_requested = Signal(str)
+    best_requested = Signal(str)
 
     def __init__(self, doll: PaperDoll, context: Callable[[SlotView], TipContext]) -> None:
         super().__init__(doll)
@@ -258,6 +265,7 @@ class ItemTip(QFrame):
         self._pob: dict | None = None
         self._waiting = False
         self._loading = False
+        self._rankable = False  # "Best stats" makes sense for the shown item
         self._anchored = False  # PoB's numbers arrived under this item: it must not move now
         self._timer = QTimer(self, singleShot=True, interval=DWELL_MS)
         self._timer.timeout.connect(self._apply)
@@ -314,7 +322,9 @@ class ItemTip(QFrame):
         self.game_button = QPushButton("Text")
         self.game_button.setCheckable(True)
         self.clear_button = QPushButton("Clear")
+        self.best_button = QPushButton("Best stats")
         for b, full in (
+            (self.best_button, "The stats that would help most in this slot"),
             (self.copy_button, "Copy this slot"),
             (self.game_button, "Game text"),
             (self.clear_button, "Clear captured"),
@@ -330,6 +340,8 @@ class ItemTip(QFrame):
             b.setFixedHeight(28)
             row.addWidget(b)
         row.addStretch(1)
+        set_props(self.best_button, compact=True)
+        self.best_button.setFixedHeight(28)
         self.well = QPlainTextEdit()
         self.well.setObjectName("well")
         apply_legacy_font(self.well, "well")
@@ -343,6 +355,7 @@ class ItemTip(QFrame):
         lay.addWidget(self.more)
         lay.addWidget(self.extra)
         lay.addWidget(self.action_row)
+        lay.addWidget(self.best_button, 0, Qt.AlignmentFlag.AlignLeft)
         lay.addWidget(self.well)
         lay.addStretch(1)
         self.copy_button.clicked.connect(
@@ -350,6 +363,9 @@ class ItemTip(QFrame):
         )
         self.clear_button.clicked.connect(
             lambda: self._cell and self.clear_requested.emit(self._slot())
+        )
+        self.best_button.clicked.connect(
+            lambda: self._cell and self.best_requested.emit(self._slot())
         )
         self.game_button.toggled.connect(self._toggle_text)
         self.hide()
@@ -722,16 +738,20 @@ class ItemTip(QFrame):
 
     def _list_missing(self, button: QPushButton) -> None:
         """Every missing mod in a popup under `button`: it moves nothing, and Esc closes it."""
-        popup = _Popup(button, Qt.WindowType.Popup)
+        popup = Popup(button, Qt.WindowType.Popup)
         popup.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
-        popup.setObjectName("missinglist")
         popup.setAccessibleName("Missing mods")
-        popup.setStyleSheet(
-            f"QFrame#missinglist {{ background: {PIT}; border: 1px solid {IRON}; }}"
-        )
         lay = QVBoxLayout(popup)
         for line in self._missing_all:
             lay.addWidget(_text(line, tone="warn"))
+        self.place_popup(popup, button)
+        popup.show()
+
+    def place_popup(self, popup: Popup, button: QPushButton) -> None:
+        """Under `button`, or over it where the window ends."""
+        lay = popup.layout()
+        popup.setObjectName("itempopup")
+        popup.setStyleSheet(f"QFrame#itempopup {{ background: {PIT}; border: 1px solid {IRON}; }}")
         width = self.width() - 2 * PAD  # between the box's edges, so inside the window too
         popup.setFixedWidth(width)
         popup.ensurePolished()
@@ -744,7 +764,6 @@ class ItemTip(QFrame):
         if pos.y() + popup.height() > window.mapToGlobal(window.rect().bottomLeft()).y():
             pos.setY(button.mapToGlobal(QPoint(0, 0)).y() - popup.height() - 4)
         popup.move(pos)
-        popup.show()
 
     @staticmethod
     def _line(text: str) -> _Wrapped:
@@ -779,6 +798,7 @@ class ItemTip(QFrame):
         self.copy_button.setVisible(not cell.ghost)
         self.game_button.setVisible(bool(item_text))
         self.clear_button.setVisible(cell.known and cell.view.source == "captured")
+        self._rankable = bool(item_text) and _can_rank(cell.view)
         if item_text:
             self.well.setPlainText(item_text)
 
@@ -813,6 +833,7 @@ class ItemTip(QFrame):
         self.more.setVisible(not pinned and bool(self.more.text()))
         self.extra.setVisible(pinned and self.extra_lay.count() > 0)
         self.action_row.setVisible(pinned)
+        self.best_button.setVisible(pinned and self._rankable)
 
     def _extra_height(self) -> int:
         """Give the pinned details their full height at this width, and return it."""

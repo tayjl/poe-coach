@@ -1,0 +1,183 @@
+{
+ "CurrentPage": 1,
+ "Pages": 1,
+ "Total": 4,
+ "Items": [
+  {
+   "UniqueItemId": 362,
+   "ItemId": 566,
+   "Text": "The Gnashing Sash Wide Belt",
+   "Name": "The Gnashing Sash",
+   "CategoryApiId": "accessory",
+   "Type": "Wide Belt",
+   "IsChanceable": false,
+   "PriceLogs": [
+    null,
+    {
+     "Price": 201264.83118419582,
+     "Time": "2026-12-22T00:00:00.0000000Z",
+     "Quantity": 2
+    },
+    {
+     "Price": 533636.1701491239,
+     "Time": "2026-12-21T00:00:00.0000000Z",
+     "Quantity": 1
+    },
+    {
+     "Price": 61762.27715892917,
+     "Time": "2026-12-20T00:00:00.0000000Z",
+     "Quantity": 2
+    },
+    {
+     "Price": 64789.199120582816,
+     "Time": "2026-12-19T00:00:00.0000000Z",
+     "Quantity": 3
+    },
+    {
+     "Price": 89352.33964451915,
+     "Time": "2026-12-18T00:00:00.0000000Z",
+     "Quantity": 7
+    },
+    {
+     "Price": 150922.44716742873,
+     "Time": "2026-12-17T00:00:00.0000000Z",
+     "Quantity": 3
+    }
+   ],
+   "CurrentPrice": 201264.83118419582,
+   "CurrentQuantity": 2
+  },
+  {
+   "UniqueItemId": 1865,
+   "ItemId": 14035,
+   "Text": "Mageblood Utility Belt",
+   "Name": "Mageblood",
+   "CategoryApiId": "accessory",
+   "Type": "Utility Belt",
+   "IsChanceable": false,
+   "PriceLogs": [
+    null,
+    {
+     "Price": 125827.06733576239,
+     "Time": "2026-12-22T00:00:00.0000000Z",
+     "Quantity": 3622
+    },
+    {
+     "Price": 136744.268600713,
+     "Time": "2026-12-21T00:00:00.0000000Z",
+     "Quantity": 2883
+    },
+    {
+     "Price": 150410.22199630042,
+     "Time": "2026-12-20T00:00:00.0000000Z",
+     "Quantity": 2253
+    },
+    {
+     "Price": 140093.92270576284,
+     "Time": "2026-12-19T00:00:00.0000000Z",
+     "Quantity": 1773
+    },
+    {
+     "Price": 112356.00292175292,
+     "Time": "2026-12-18T00:00:00.0000000Z",
+     "Quantity": 2050
+    },
+    {
+     "Price": 85741.97796331398,
+     "Time": "2026-12-17T00:00:00.0000000Z",
+     "Quantity": 1420
+    }
+   ],
+   "CurrentPrice": 125827.06733576239,
+   "CurrentQuantity": 3622
+  },
+  {
+   "UniqueItemId": 22,
+   "ItemId": 22,
+   "Text": "Headhunter Heavy Belt",
+   "Name": "Headhunter",
+   "CategoryApiId": "accessory",
+   "Type": "Heavy Belt",
+   "IsChanceable": true,
+   "PriceLogs": [
+    null,
+    {
+     "Price": 110192.57468840925,
+     "Time": "2026-12-22T00:00:00.0000000Z",
+     "Quantity": 261
+    },
+    {
+     "Price": 108896.00173247438,
+     "Time": "2026-12-21T00:00:00.0000000Z",
+     "Quantity": 255
+    },
+    {
+     "Price": 120178.83130764758,
+     "Time": "2026-12-20T00:00:00.0000000Z",
+     "Quantity": 253
+    },
+    {
+     "Price": 129071.919623645,
+     "Time": "2026-12-19T00:00:00.0000000Z",
+     "Quantity": 133
+    },
+    {
+     "Price": 108255.63900516459,
+     "Time": "2026-12-18T00:00:00.0000000Z",
+     "Quantity": 168
+    },
+    {
+     "Price": 83394.00677634089,
+     "Time": "2026-12-17T00:00:00.0000000Z",
+     "Quantity": 145
+    }
+   ],
+   "CurrentPrice": 110192.57468840925,
+   "CurrentQuantity": 261
+  },
+  {
+   "UniqueItemId": 25,
+   "ItemId": 25,
+   "Text": "Igniferis Crimson Amulet",
+   "Name": "Igniferis",
+   "CategoryApiId": "accessory",
+   "Type": "Crimson Amulet",
+   "IsChanceable": true,
+   "PriceLogs": [
+    null,
+    {
+     "Price": 1,
+     "Time": "2026-12-22T00:00:00.0000000Z",
+     "Quantity": 6483
+    },
+    {
+     "Price": 1,
+     "Time": "2026-12-21T00:00:00.0000000Z",
+     "Quantity": 5739
+    },
+    {
+     "Price": 1,
+     "Time": "2026-12-20T00:00:00.0000000Z",
+     "Quantity": 5925
+    },
+    {
+     "Price": 1,
+     "Time": "2026-12-19T00:00:00.0000000Z",
+     "Quantity": 6783
+    },
+    {
+     "Price": 1,
+     "Time": "2026-12-18T00:00:00.0000000Z",
+     "Quantity": 12286
+    },
+    {
+     "Price": 1,
+     "Time": "2026-12-17T00:00:00.0000000Z",
+     "Quantity": 11367
+    }
+   ],
+   "CurrentPrice": 1,
+   "CurrentQuantity": 6483
+  }
+ ]
+}

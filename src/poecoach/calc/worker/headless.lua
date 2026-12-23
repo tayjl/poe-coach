@@ -147,11 +147,21 @@ local function unitOf(output, showAverage)
 	return "per_s"
 end
 
+local function rawDps(output, unit)
+	if unit == "per_minion" then return output.Minion and output.Minion.CombinedDPS end
+	if unit == "dot" then return output.TotalDotDPS end
+	return output.CombinedDPS
+end
+
 -- nil = PoB has no number (never 0).
 local function dpsValue(output, unit)
-	if unit == "per_minion" then return positive(output.Minion and output.Minion.CombinedDPS) end
-	if unit == "dot" then return positive(output.TotalDotDPS) end
-	return positive(output.CombinedDPS)
+	return positive(rawDps(output, unit))
+end
+
+-- Infinite or NaN: no number to compare, but not a skill that stopped either.
+local function dpsBroken(output, unit)
+	local v = rawDps(output, unit)
+	return type(v) == "number" and (v ~= v or v == math.huge or v == -math.huge)
 end
 
 -- `unit` is decided on the loaded build and kept for before/after.
@@ -182,7 +192,7 @@ end
 local calcFunc, calcBase, baseShowAverage, baseUnit, legacyTree
 -- Of the loaded build only: slots whose item the player copied, saved items left out, and each
 -- chosen extra skill's worn number. ops.load starts all three again.
-local captured, ignored, extraCache = {}, {}, {}
+local captured, ignored, unknownWorn, extraCache = {}, {}, {}, {}
 
 local function requireBuild()
 	if not calcFunc then error("no build loaded", 0) end
@@ -285,9 +295,9 @@ end
 
 -- Points short of each attribute if an item's own attributes do not count towards its own
 -- requirement: PoB counts them, and sources conflict on the game's rule. Reads the equipped items.
-local function unaidedShort(output)
+local function unaidedShort(output, set)
 	local build = main.modes.BUILD
-	local tab, db, set = build.itemsTab, build.calcsTab.mainEnv.player.modDB, mainWeaponSet()
+	local tab, db = build.itemsTab, build.calcsTab.mainEnv.player.modDB
 	local out = {}
 	for _, a in ipairs({ "Str", "Dex", "Int" }) do
 		local worst = 0
@@ -336,6 +346,57 @@ local function dropImpossibleOffHands()
 	return dropped
 end
 
+-- {slot name = item id} of the save's active item set; empty slots left out.
+local function savedSlots(xml)
+	local items = xml:match("<Items[%s>].-</Items>") or ""
+	local active = items:match('^<Items[^>]-activeItemSet="(%d+)"') or "1"
+	local out = {}
+	for attrs, body in items:gmatch("<ItemSet([^>]*)>(.-)</ItemSet>") do
+		if attrs:match('%sid="(%d+)"') == active then
+			for slot in body:gmatch("<Slot([^>]*)>") do
+				local name, id = slot:match('%sname="([^"]*)"'), tonumber(slot:match('%sitemId="(%d+)"'))
+				if name and id and id ~= 0 then out[name] = id end
+			end
+		end
+	end
+	return out
+end
+
+-- PoB empties a slot while it loads when it does not know the item's base, or when the off hand
+-- cannot go with the main hand. Its numbers then lack that item: say so. Returns every such slot,
+-- and as a set those with an unknown base, where a swap would be measured against nothing.
+local function leftOut(xml, dropped)
+	local tab, out, unknown = main.modes.BUILD.itemsTab, dropped, {}
+	for name, id in pairs(savedSlots(xml)) do
+		local slot = tab.slots[name]
+		if slot and slot.selItemId == 0 and not isValueInArray(out, name) then
+			out[#out + 1] = name
+			unknown[name] = not tab.items[id] or nil
+		end
+	end
+	table.sort(out)
+	return out, unknown
+end
+
+-- A skill an item grants keeps its support gems when another item granting it takes the slot:
+-- PoB ties the group to the item, and would start a new group without them.
+local function followSlot(skillsTab, slotName, item)
+	for _, granted in ipairs(item and item.grantedSkills or {}) do
+		local old
+		for _, group in ipairs(skillsTab.socketGroupList) do
+			local gem = group.gemList[1]
+			if group.slot == slotName and gem and gem.skillId == granted.skillId and (group.source or ""):match("^Item:") then
+				if group.source == granted.source then -- it has its own
+					old = nil
+					break
+				end
+				old = old or group
+			end
+		end
+		if old then old.source = granted.source end
+	end
+end
+
 -- PoB adds item- and tree-granted groups to the save's own list, and drops stale ones, so a
 -- group's position does not tell whether the save has it: mark them as they are read.
 local tagged
@@ -351,6 +412,11 @@ local function tagSavedGroups()
 		-- the position in the save: PoB may later drop a granted group and shift the ones after it
 		if before and #set.socketGroupList > before then set.socketGroupList[#set.socketGroupList].fromSave = #set.socketGroupList end
 	end
+	-- PoB calls this once everything is read and before it calculates; the class has none itself
+	class.PostLoad = function(self)
+		local items = self.build.itemsTab
+		for name, slot in pairs(items.slots) do followSlot(self, name, items.items[slot.selItemId]) end
+	end
 	tagged = true
 end
 
@@ -358,10 +424,46 @@ function ops.version()
 	return { pob = launch.versionNumber, jit = jit.version }
 end
 
+-- What PoB's Configuration tab can change: `sets[side]["Condition:X" or "Multiplier:X"]`, found by
+-- trying every option, because PoB lists only some of them under the condition they set. And which
+-- plain tick makes a condition true: `ticks[side][var] = option`; one that needs a number has none.
+local configured
+local function configurable()
+	if configured then return configured end
+	local found = { sets = { player = {}, enemy = {} }, ticks = { player = {}, enemy = {} } }
+	-- stands in for the build: the boss options write to the real one's Configuration tab
+	local nobody = setmetatable({}, { __index = function(t) return t end, __call = function(t) return t end })
+	for _, option in ipairs(LoadModule("Modules/ConfigOptions")) do
+		local values = option.type == "check" and { true } or option.type == "list" and {} or { 1 }
+		for i, choice in ipairs(option.type == "list" and option.list or {}) do values[i] = choice.val end
+		for _, value in ipairs(option.apply and option.type ~= "text" and values or {}) do
+			local sets = { player = new("ModList"):ModList(), enemy = new("ModList"):ModList() }
+			pcall(option.apply, value, sets.player, sets.enemy, nobody) -- what it set before an error counts
+			for side, key in pairs({ player = "ifCond", enemy = "ifEnemyCond" }) do
+				local listed = type(option[key]) == "table" and option[key] or { option[key] }
+				for _, var in ipairs(listed) do found.sets[side]["Condition:" .. var] = true end
+				for _, mod in ipairs(sets[side]) do
+					found.sets[side][mod.name] = true
+					local var = mod.name:match("^Condition:(.+)")
+					if var and option.type == "check" and mod.value == true then
+						local ticks, own = found.ticks[side], isValueInArray(listed, var)
+						local named = not listed[1] and option.var:lower():sub(-#var) == var:lower()
+						if own and not (ticks[var] and ticks[var].own) or named and not ticks[var] then
+							ticks[var] = { option = option.var, own = own }
+						end
+					end
+				end
+			end
+		end
+	end
+	configured = found
+	return found
+end
+
 function ops.load(a)
 	if type(a.xml) ~= "string" or a.xml == "" then error("load needs xml", 0) end
 	calcFunc, calcBase, baseShowAverage, baseUnit, legacyTree = nil, nil, nil, nil, nil
-	captured, ignored, extraCache = {}, {}, {}
+	captured, ignored, unknownWorn, extraCache = {}, {}, {}, {}
 	for name, id in (a.xml:match('poecoachCaptured="([^"]*)"') or ""):gmatch("([^,:]+):(%d+)") do
 		captured[name] = tonumber(id) -- the saved item's id
 	end
@@ -378,9 +480,10 @@ function ops.load(a)
 		local f = io.open("TreeData/" .. version .. "/tree.lua", "r") or io.open("TreeData/" .. version .. "/data.json", "r")
 		if not f then
 			if version == "0_5" then
-				error("legacy tree 0_5 not installed: install it in Settings \u{2192} Engine", 0)
+				error({ code = "legacy_tree", msg = "legacy tree 0_5 not installed: install it in Settings \u{2192} Engine" }, 0)
 			end
-			error("this build uses passive tree version " .. version .. ", which the PoB engine does not include", 0)
+			error({ code = "tree_version", msg = "this build uses passive tree version " .. version
+				.. ", which the PoB engine does not include" }, 0)
 		end
 		f:close()
 	end
@@ -392,6 +495,7 @@ function ops.load(a)
 	end
 	ignored = dropImpossibleOffHands()
 	if ignored[1] then build.calcsTab:BuildOutput() end
+	ignored, unknownWorn = leftOut(a.xml, ignored)
 	-- Computed once per load; every swap reuses it.
 	calcFunc, calcBase = build.calcsTab:GetMiscCalculator()
 	if not calcFunc then error("PoB produced no calculator for this build", 0) end
@@ -418,6 +522,7 @@ function ops.load(a)
 		allocated = allocated,
 		level = build.characterLevel,
 	}
+	pcall(configurable) -- here, so that the first item doesn't wait for it
 	-- only for the item box: a PoB change here must not cost the build's numbers
 	local ok, items = pcall(itemValues)
 	res.items = ok and items or nil
@@ -444,55 +549,155 @@ function ops.stats(a)
 	return res
 end
 
--- Vars the Configuration tab can tick: a line behind one of these counts only when it is true.
-local tickable
-local function tickableConditions()
-	if tickable then return tickable end
-	tickable = { player = {}, enemy = {} }
-	for _, option in ipairs(LoadModule("Modules/ConfigOptions")) do
-		for key, side in pairs({ ifCond = "player", ifEnemyCond = "enemy" }) do
-			local vars = option[key]
-			for _, var in ipairs(type(vars) == "table" and vars or { vars }) do tickable[side][var] = true end
+-- Runs fn as if the player had ticked these conditions (names as in the item facts) in PoB's
+-- Configuration, for the worn items as well as the new one, and unticks them, also on error.
+local function withConditions(names, fn)
+	local build = main.modes.BUILD
+	local tab = build.configTab
+	local input = tab.configSets[tab.activeConfigSetId].input
+	local ticks = {}
+	for i, name in ipairs(names) do
+		local enemy = name:match("^Enemy:(.+)")
+		local tick = configurable().ticks[enemy and "enemy" or "player"][enemy or name]
+		if not tick then
+			error({ code = "no_switch", msg = "PoB has no switch for the condition " .. name }, 0)
 		end
+		ticks[i] = tick.option
 	end
-	return tickable
+	local old = {}
+	for _, var in ipairs(ticks) do old[var] = { input[var] } end
+	local modList, enemyModList = tab.modList, tab.enemyModList
+	local func, base, extras = calcFunc, calcBase, extraCache
+	local ok, res = pcall(function()
+		for _, var in ipairs(ticks) do input[var] = true end
+		tab:BuildModList()
+		calcFunc, calcBase = build.calcsTab.calcs.getMiscCalculator(build)
+		extraCache = {}
+		return fn()
+	end)
+	for var, value in pairs(old) do input[var] = value[1] end
+	tab.modList, tab.enemyModList = modList, enemyModList
+	calcFunc, calcBase, extraCache = func, base, extras
+	if not ok then error(res, 0) end
+	return res
 end
 
 local function addOnce(list, value)
 	if not isValueInArray(list, value) then list[#list + 1] = value end
 end
 
--- Adds the conditions `mod` waits for that are not true in the loaded build, so it counts for 0.
-local function untickedConditions(mod, out)
+-- Can any of these skills use a mod with this limit ("Attack Damage", "with Hits")? Only the limits
+-- a new weapon can't lift are looked at, and curses, auras and warcries help from the side.
+local function anySkillUses(mod, skills)
+	if mod.name == "MinionModifier" then
+		for _, skill in ipairs(skills) do
+			if skill.minion then return true end
+		end
+		return false
+	end
+	local flags, keywords = mod.flags or 0, mod.keywordFlags or 0
+	if bit.band(keywords, bit.bor(KeywordFlag.Curse, KeywordFlag.Aura, KeywordFlag.Warcry)) ~= 0 then return true end
+	local need = bit.band(flags, bit.bor(ModFlag.Attack, ModFlag.Spell, ModFlag.Hit))
+	if bit.band(flags, ModFlag.Melee) ~= 0 then need = bit.bor(need, ModFlag.Attack) end
+	local limits = bit.bor(KeywordFlag.Attack, KeywordFlag.Spell, KeywordFlag.Hit)
+	local only = bit.band(keywords, bit.bnot(bit.bor(limits, KeywordFlag.MatchAll))) == 0 and bit.band(keywords, limits) or 0
+	for _, skill in ipairs(skills) do
+		local cfg = skill.skillCfg
+		if not cfg or bit.band(cfg.flags, need) == need
+			and (only == 0 or bit.band(cfg.keywordFlags, only) ~= 0) then return true end
+	end
+	return false
+end
+
+-- Adds what `mod` waits for and PoB's Configuration says is not so in the loaded build, so it counts
+-- for 0: a condition, or a count (charges, rage, distance) that is 0 or on the wrong side of its
+-- limit. What PoB works out by itself (weapon types, attributes) is a true 0 and stays out, as does
+-- a mod none of `skills` could use. `own` is the side the mod sits on.
+local function untickedConditions(mod, out, skills, own)
+	if skills and not anySkillUses(mod, skills) then return end
 	local env = main.modes.BUILD.calcsTab.mainEnv
+	own = own or "player"
 	for _, tag in ipairs(mod) do
-		local side = tag.type == "Condition" and "player"
-			or tag.type == "ActorCondition" and tag.actor == "enemy" and "enemy"
-		if side and not tag.neg then
-			local db = side == "enemy" and env.enemyDB or env.player.modDB
-			local names, met = {}, false
-			for _, var in ipairs(tag.varList or { tag.var }) do
-				if db.conditions[var] or db:Flag(nil, "Condition:" .. var) then met = true end
-				if tickableConditions()[side][var] then names[#names + 1] = var end
+		local side = own
+		if tag.actor == "enemy" then
+			side = own == "enemy" and "player" or "enemy"
+		elseif tag.actor then
+			side = "player" -- the parent of a minion
+		end
+		local db = side == "enemy" and env.enemyDB or env.player.modDB
+		local sets, ticks = configurable().sets[side], configurable().ticks[side]
+		local vars, names, met = tag.varList or { tag.var }, {}, false
+		if (tag.type == "Condition" or tag.type == "ActorCondition") and not tag.neg then
+			for _, var in ipairs(vars) do
+				if db:GetCondition(var) then met = true end
+				local buff = var:gsub("^AffectedBy", "") -- PoB sets the one from the other
+				if sets["Condition:" .. var] then
+					names[#names + 1] = var
+				elseif sets["Condition:" .. buff] then
+					names[#names + 1] = buff
+				end
 			end
-			if not met then
-				for _, var in ipairs(names) do addOnce(out, side == "enemy" and "Enemy:" .. var or var) end
+		elseif tag.type == "Multiplier" or tag.type == "MultiplierThreshold" then
+			local count = 0
+			for _, var in ipairs(vars) do
+				count = count + db:GetMultiplier(var)
+				local charge = var:gsub("^Removable", ""):match("^%a+Charges?$")
+				local name = charge or var:gsub("^RageEffect$", "Rage")
+				if charge or sets["Multiplier:" .. var] or sets["Multiplier:" .. name .. "Stack"] then
+					-- never the name of a tick: that would set the condition, not the count
+					names[#names + 1] = ticks[name] and name .. "Count" or name
+				end
 			end
+			if tag.type == "Multiplier" then
+				met = math.floor(count / (tag.div or 1) + 0.0001) ~= 0
+			else
+				local limit = tag.threshold or db:GetMultiplier(tag.thresholdVar)
+				if tag.equals then met = count == limit elseif tag.upper then met = count <= limit else met = count >= limit end
+			end
+		elseif (tag.type == "PerStat" or tag.type == "StatThreshold") and tag.stat and tag.stat:match("Charges$") then
+			local stats = env.player.output
+			local count = stats[tag.stat] or 0
+			local limit = tag.threshold or stats[tag.thresholdStat] or 1
+			if tag.upper then met = count <= limit else met = count >= limit end
+			names[1] = (tag.stat:gsub("^Removable", ""):gsub("s$", ""))
+		end
+		if not met then
+			for _, name in ipairs(names) do addOnce(out, side == "enemy" and "Enemy:" .. name or name) end
 		end
 	end
-	-- a mod granted to minions or allies carries its own tags
-	if type(mod.value) == "table" and mod.value.mod then untickedConditions(mod.value.mod, out) end
+	-- a mod granted to minions, allies or enemies carries its own tags
+	if type(mod.value) == "table" and mod.value.mod then
+		untickedConditions(mod.value.mod, out, nil, mod.name == "EnemyModifier" and "enemy" or own)
+	end
 end
 
 local MOD_LINE_LISTS = { "enchantModLines", "runeModLines", "implicitModLines", "explicitModLines" }
 
--- What the numbers do not say about an item: lines PoB cannot read, conditions, granted skills.
-local function addItemFacts(item, facts)
+-- Lines PoB reads without a mod of their own because nothing is missing from the numbers: they
+-- are about the item (the values shown already hold them), or do nothing.
+local ITEM_ONLY = { "Modifier magnitudes", "Modifiers? allowed", "Effect of %a+fixes$", "Maximum Quality", "^Catalysts",
+	"^Can ", "^Historic$", "^Survival$", "^Raven%-Touched$", "^Extra gore$", "gains bonuses from Socketed",
+	"^Passives in radius are Conquered", "^Reflects opposite Ring$" }
+local function itemOnly(line)
+	for _, pattern in ipairs(ITEM_ONLY) do
+		if line:find(pattern) then return true end
+	end
+	return false
+end
+
+-- What the numbers do not say about an item: lines PoB cannot read or reads but does not count,
+-- conditions (also per line, as one line can wait for many), granted skills.
+local function addItemFacts(item, facts, skills)
 	for _, name in ipairs(MOD_LINE_LISTS) do
 		for _, modLine in ipairs(item[name] or {}) do
 			if not modLine.disabled and not modLine.bonded and item:CheckModLineVariant(modLine) then
-				if modLine.extra then addOnce(facts.unread, modLine.line) end
-				for _, mod in ipairs(modLine.modList) do untickedConditions(mod, facts.conditions) end
+				if modLine.extra or not modLine.modList[1] and not itemOnly(modLine.line) then
+					addOnce(facts.unread, modLine.line)
+				end
+				local waits = {}
+				for _, mod in ipairs(modLine.modList) do untickedConditions(mod, waits, skills) end
+				if waits[1] then facts.condition_lines[#facts.condition_lines + 1] = waits end
+				for _, var in ipairs(waits) do addOnce(facts.conditions, var) end
 			end
 		end
 	end
@@ -503,7 +708,7 @@ local function addItemFacts(item, facts)
 end
 
 local function noFacts()
-	return { unread = {}, conditions = {}, grants = {} }
+	return { unread = {}, conditions = {}, condition_lines = {}, grants = {} }
 end
 
 -- Puts the new items into the build's own slots, runs fn, and puts the worn ones back, also on
@@ -553,6 +758,7 @@ local function withSwaps(swaps, fn)
 			if swap.item and not allowed(swap.item, swap.slot) then
 				local weapon = main1 and tab.items[tab.slots[main1].selItemId]
 				error({ code = "illegal_slot", msg = not main1 and "this item cannot go in " .. swap.slot
+					or swap.item.type == "Quiver" and "needs a bow"
 					or weapon and not weapon.base.tags.onehand and "needs a one-hand weapon"
 					or "can't be held with your main-hand weapon" }, 0)
 			end
@@ -610,9 +816,7 @@ local function resyncGrantedSkills()
 	local removed, mainIndex = shallow(removedList), build.mainSocketGroup
 	local calcsIndex, display = build.calcsTab.input.skill_number, tab.displayGroup
 	local flags = items.lastWeaponFlagState
-	return function()
-		-- once more for what the pass sets outside the skill lists (passives granted by items)
-		calcs.initEnv(build, "MAIN")
+	local function back()
 		refill(list, order)
 		for t, copy in pairs(groups) do refill(t, copy) end
 		for gem, copy in pairs(gems) do refill(gem, copy) end
@@ -620,24 +824,78 @@ local function resyncGrantedSkills()
 		build.mainSocketGroup, build.calcsTab.input.skill_number, tab.displayGroup = mainIndex, calcsIndex, display
 		items.lastWeaponFlagState = flags
 	end
-end
-
--- Where `group` sits now, or a group granting the same skill; nil = nothing grants it any more.
-local function findGroup(group, skillId)
-	local list = main.modes.BUILD.skillsTab.socketGroupList
-	local i = isValueInArray(list, group)
-	if i then return i end
-	for index, other in ipairs(list) do
-		local gem = other.gemList[1]
-		if other.source and gem and gem.skillId == skillId then return index end
+	return function()
+		back()
+		-- once more for what the pass sets outside the skill lists (passives granted by items)
+		local ok, err = pcall(calcs.initEnv, build, "MAIN")
+		back()
+		if not ok then error(err, 0) end
 	end
 end
 
--- `slot` + `text`, or `swaps` = { { slot, text } } where a missing text empties the slot.
-function ops.eval_item(a)
-	requireBuild()
+-- A skill the new weapon can't use still runs when another weapon set can use it: PoB's own check,
+-- as on a fresh load, moves each group to a set that can. Call it with the new items in the slots
+-- and after resyncGrantedSkills, whose undo puts the groups' sets back.
+local function moveToUsableSets()
 	local build = main.modes.BUILD
-	local swaps = {}
+	local tab, revision = build.skillsTab, build.outputRevision
+	tab.AddUndoState = function() end -- hides the class method: a check is not an edit
+	build.outputRevision = revision + 1 -- else PoB reuses what it knew about the worn weapons
+	local ok, err = pcall(function()
+		tab:ReconcileSocketGroupWeaponSets(build.calcsTab.calcs.initEnv(build, "MAIN"))
+	end)
+	tab.AddUndoState, tab.weaponSetValidityCache = nil, nil
+	build.outputRevision = revision
+	if not ok then error(err, 0) end
+end
+
+-- Where `group` sits now, or a group granting the same skill, in weapon set `set` if one does; nil
+-- = nothing grants it any more. Second result: the weapon set it runs from, if that is not `set`.
+local function findGroup(group, skillId, set)
+	local tab = main.modes.BUILD.skillsTab
+	local list = tab.socketGroupList
+	local i = isValueInArray(list, group)
+	if not i then
+		for index, other in ipairs(list) do
+			local gem = other.gemList[1]
+			if other.source and gem and gem.skillId == skillId then
+				local here = tab:GetSocketGroupWeaponSet(other) == set
+				if here or not i then i = index end
+				if here then break end
+			end
+		end
+	end
+	local at = i and tab:GetSocketGroupWeaponSet(list[i])
+	return i, at ~= set and at or nil
+end
+
+-- Gives a new item the runes and quality of the worn one, as the player could: only into sockets
+-- that are all empty and enough, only up to the base's normal quality, never on an item that can't
+-- be changed. Returns what it did.
+local function matchWorn(item, worn)
+	local done = {}
+	if not worn or item.corrupted or item.mirrored or item.sanctified then return done end
+	local runes = {}
+	for _, name in ipairs(worn.runes or {}) do
+		if name ~= "None" then runes[#runes + 1] = name end
+	end
+	if runes[1] and not item.runeModLines[1] and #runes <= item.itemSocketCount then
+		for i = 1, item.itemSocketCount do item.runes[i] = runes[i] or "None" end
+		item:UpdateRunes()
+		if item.runeModLines[1] then done[#done + 1] = "runes" end
+	end
+	local quality = math.min(worn.quality or 0, item.base.quality or 0)
+	if quality > (item.quality or 0) then
+		item.quality = quality
+		done[#done + 1] = "quality"
+	end
+	item:BuildModList()
+	return done
+end
+
+local function evalItem(a)
+	local build = main.modes.BUILD
+	local swaps, matched = {}, nil
 	if a.swaps == nil then
 		if type(a.slot) ~= "string" or a.slot == "" then error("eval_item needs a slot", 0) end
 		if type(a.text) ~= "string" or a.text == "" then error("eval_item needs item text", 0) end
@@ -651,7 +909,14 @@ function ops.eval_item(a)
 		if type(swap.text) == "string" and swap.text ~= "" then
 			item = new("Item"):Item(swap.text)
 			-- An unknown base leaves item.base nil; that must be an error, not a zero delta.
-			if not item.base then error("unknown item base", 0) end
+			if not item.base then error({ code = "unknown_base", msg = "unknown item base" }, 0) end
+		end
+		if unknownWorn[swap.slot] then
+			error({ code = "worn_unknown", msg = "PoB does not know the base of the item worn in " .. swap.slot }, 0)
+		end
+		if a.match_worn and item then
+			local tab = build.itemsTab
+			matched = matchWorn(item, tab.items[tab.slots[swap.slot].selItemId])
 		end
 		swaps[i] = { slot = swap.slot, item = item }
 	end
@@ -669,7 +934,9 @@ function ops.eval_item(a)
 				local env = skillEnv({ mainSocketGroup = g })
 				x.unit = unitOf(env.player.output, showsAverage(env))
 				x.base = dpsValue(env.player.output, x.unit)
-				x.name = env.player.mainSkill.activeEffect.grantedEffect.name
+				x.skill = env.player.mainSkill
+				x.name = x.skill.activeEffect.grantedEffect.name
+				x.set = build.skillsTab:GetSocketGroupWeaponSet(groups[g])
 				local gem = groups[g].gemList[1]
 				x.id = gem and gem.skillId
 			end)
@@ -681,39 +948,80 @@ function ops.eval_item(a)
 	local worn = mainGroup()
 	local mainEffect = build.calcsTab.mainEnv.player.mainSkill.activeEffect.grantedEffect
 	local mainName = mainEffect.name
-	local wornShort = unaidedShort(calcBase)
+	local ownSet = mainWeaponSet()
+	local wornShort = unaidedShort(calcBase, ownSet)
 	local function grants(items)
 		for _, item in ipairs(items) do
 			if item.grantedSkills and item.grantedSkills[1] then return true end
 		end
 	end
-	local after, afterShort, lost, gone, restore
+	local after, afterShort, lost, gone, restore, ownAfter, fallsBack
 	local ok, removed, emptied = pcall(withSwaps, swaps, function(removedItems)
 		local new = {}
 		for _, swap in ipairs(swaps) do new[#new + 1] = swap.item end
 		local output, list = nil, build.skillsTab.socketGroupList
+		local function resync()
+			if restore then return end
+			restore = resyncGrantedSkills()
+			for _, swap in ipairs(swaps) do followSlot(build.skillsTab, swap.slot, swap.item) end
+		end
+		local function runsFrom(set)
+			if set then fallsBack = { name = mainName, set = set } end
+		end
 		-- no list of what came off means the tab was never touched: nothing to resync
 		if removedItems and (grants(new) or grants(removedItems)) then
-			restore = resyncGrantedSkills()
+			resync()
 			build.calcsTab.calcs.initEnv(build, "MAIN")
-			local i = findGroup(worn, mainEffect.id)
+			local i, otherSet = findGroup(worn, mainEffect.id, ownSet)
 			gone = not i
 			build.mainSocketGroup = i or math.min(build.mainSocketGroup, math.max(#list, 1))
 			output = build.calcsTab.calcs.getMiscCalculator(build)({}, a.full_dps and true or false)
+			if otherSet then -- granted there too: those numbers are not the new item's
+				runsFrom(otherSet)
+				ownAfter = skillEnv({ mainSocketGroup = i, weaponSet = ownSet }).player.output
+			end
 		else
 			output = calcFunc({}, a.full_dps and true or false)
 		end
+		if not gone and dpsBroken(output, baseUnit) then
+			error({ code = "no_numbers", msg = "PoB's DPS with this change is not a finite number" }, 0)
+		end
 		after = output
-		afterShort = unaidedShort(output)
-		for _, x in ipairs(asked) do
-			local i = findGroup(x.group, x.id)
+		local function ask(x)
+			local i, otherSet = findGroup(x.group, x.id, x.set)
+			x.back = otherSet
 			if i then
 				withSkill(list[i], x.index, function()
 					local env = skillEnv({ mainSocketGroup = i })
 					x.after = dpsValue(env.player.output, x.unit)
+					x.broken = dpsBroken(env.player.output, x.unit)
 				end)
 			end
 		end
+		local function stopped(x) return x.base and not x.after and not x.broken end
+		for _, x in ipairs(asked) do ask(x) end
+		local mainStops = not gone and baseUnit and not dpsValue(output, baseUnit)
+		local extraStops = false
+		for _, x in ipairs(asked) do extraStops = extraStops or stopped(x) end
+		if removedItems and (mainStops or extraStops) then
+			resync()
+			moveToUsableSets()
+			local i, otherSet = findGroup(worn, mainEffect.id, ownSet)
+			build.mainSocketGroup = i or build.mainSocketGroup -- the pass above can reorder the groups
+			if mainStops and otherSet then
+				local moved = build.calcsTab.calcs.getMiscCalculator(build)({}, a.full_dps and true or false)
+				if dpsValue(moved, baseUnit) then
+					-- what the new item asks for only shows in its own set's numbers
+					ownAfter, after = ownAfter or output, moved
+					runsFrom(otherSet)
+				end
+			end
+			for _, x in ipairs(asked) do
+				if stopped(x) then ask(x) end
+			end
+		end
+		if not dpsValue(after, baseUnit) then fallsBack = nil end
+		afterShort = unaidedShort(ownAfter or after, ownSet)
 		local still = {}
 		for _, slot in pairs(build.itemsTab.slots) do grantNames(build.itemsTab.items[slot.selItemId], still) end
 		local had = {}
@@ -732,32 +1040,92 @@ function ops.eval_item(a)
 	local stops, extras = {}, {}
 	if not r.dps then stops[1] = mainName end
 	for i, x in ipairs(asked) do
-		if x.base and not x.after then addOnce(stops, x.name) end
-		extras[i] = { group = x.g, index = x.index, name = x.name, stops = (x.base and not x.after) and true or false,
+		local stopped = x.base and not x.after and not x.broken
+		if stopped then addOnce(stops, x.name) end
+		extras[i] = { group = x.g, index = x.index, name = x.name, stops = stopped and true or false,
+			falls_back = x.after and x.back or nil,
 			dps_pct = x.base and x.after and (x.after - x.base) / x.base * 100 or nil }
 	end
 	-- only words about the items: a PoB change here must not cost the numbers
 	local readable, facts = pcall(function()
 		local out = { new = noFacts(), worn = noFacts() }
+		local skills = { build.calcsTab.mainEnv.player.mainSkill }
+		for _, x in ipairs(asked) do skills[#skills + 1] = x.skill end
 		out.new.level = 0
 		for _, swap in ipairs(swaps) do
 			if swap.item then
-				addItemFacts(swap.item, out.new)
+				addItemFacts(swap.item, out.new, skills)
 				local need = swap.item.requirements and swap.item.requirements.level or 0
 				out.new.level = math.max(out.new.level, need)
 			end
 		end
-		for _, item in ipairs(removed) do addItemFacts(item, out.worn) end
+		for _, item in ipairs(removed) do addItemFacts(item, out.worn, skills) end
 		return out
 	end)
 	if not readable then ConPrintf("item facts: %s", tostring(facts)) end
 	-- FullDPS is only present when the build flags skills for it; otherwise it reads 0.
 	return { before = b, after = r, delta = delta, extras = a.extras and extras or nil,
 		stops = stops[1] and stops or nil, item = readable and facts or nil,
-		lost_grants = lost, emptied = emptied, ignored = ignored,
+		lost_grants = lost, emptied = emptied, ignored = ignored, matched = matched,
+		weapon_set = ownSet,
+		-- the main skill now runs from another weapon set; `own_after` is the compared set's side
+		falls_back = fallsBack, own_after = ownAfter and pick(ownAfter, baseShowAverage, baseUnit) or nil,
 		-- apart from before/after, which hold what a fresh load's stats hold
 		unaided = { before = wornShort, after = afterShort },
 		full_dps_enabled = calcBase.FullDPS ~= nil }
+end
+
+-- `slot` + `text`, or `swaps` = { { slot, text } } where a missing text empties the slot. With
+-- `conditions` both sides are computed as if those were ticked; `match_worn` gives the new item
+-- the worn one's runes and quality.
+function ops.eval_item(a)
+	requireBuild()
+	if type(a.conditions) == "table" and a.conditions[1] then
+		return withConditions(a.conditions, function() return evalItem(a) end)
+	end
+	return evalItem(a)
+end
+
+-- Per mod group that can appear on the item worn in `slot`, a middle roll of the best tier up to
+-- `level`. Left out: lines PoB can't read, and lines behind a condition that isn't true.
+function ops.mod_groups(a)
+	requireBuild()
+	local tab = main.modes.BUILD.itemsTab
+	local slot = tab.slots[a.slot]
+	if not slot then error("unknown slot: " .. tostring(a.slot), 0) end
+	if type(a.level) ~= "number" then error("mod_groups needs a level", 0) end
+	local item = tab.items[slot.selItemId]
+	if not item or not item.base or not item.affixes then
+		error({ code = "empty_slot", msg = "PoB has no item in " .. a.slot }, 0)
+	end
+	local best = {}
+	for id, mod in pairs(item.affixes) do
+		if (mod.type == "Prefix" or mod.type == "Suffix") and mod.level <= a.level
+			and item:GetModSpawnWeight(mod) > 0 then
+			local held = best[mod.group]
+			if not held or mod.level > held.mod.level or mod.level == held.mod.level and id < held.id then
+				best[mod.group] = { id = id, mod = mod }
+			end
+		end
+	end
+	local groups = {}
+	for group, held in pairs(best) do
+		local lines, counts = {}, true
+		for i, line in ipairs(held.mod) do
+			lines[i] = itemLib.applyRange(line, 0.5, 1)
+			for part in lines[i]:gmatch("[^\n]+") do
+				local mods, extra = modLib.parseMod(part)
+				local waits = {}
+				for _, mod in ipairs(mods or {}) do untickedConditions(mod, waits) end
+				counts = counts and mods and mods[1] and not extra and not waits[1]
+			end
+		end
+		if counts and lines[1] then
+			groups[#groups + 1] = { group = group, level = held.mod.level, lines = lines }
+		end
+	end
+	table.sort(groups, function(x, y) return x.group < y.group end)
+	return { groups = groups }
 end
 
 -- Every active skill of the save's socket groups with its own number, each computed as if it were

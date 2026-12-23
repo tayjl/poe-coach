@@ -6,6 +6,7 @@ import sqlite3
 import threading
 import time
 import types
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
@@ -14,7 +15,17 @@ from stand_in import jane_skills
 from poecoach import tools
 from poecoach.calc.engine import EngineError
 from poecoach.core import services as services_module
-from poecoach.core.models import EngineState, EngineStatus, GuideRef, LiveState, VerdictKind
+from poecoach.core.models import (
+    BuildStats,
+    Certainty,
+    EngineState,
+    EngineStatus,
+    GuideRef,
+    Lead,
+    LiveState,
+    Outcome,
+    VerdictKind,
+)
 from poecoach.core.services import (
     CardResult,
     CardStatus,
@@ -24,6 +35,7 @@ from poecoach.core.services import (
 )
 from poecoach.ingest.pobcode import PobCodeError, encode_pob_code
 from poecoach.ingest.pobxml import read_pob_xml
+from poecoach.pricing.scout import Price
 
 FIX = Path(__file__).parents[1] / "fixtures"
 LINE = "2026/01/02 11:00:00 9000 3ef23181 [INFO Client 111] "
@@ -98,6 +110,160 @@ def test_start_state_comes_from_the_log_and_guide(svc):
     assert s.stage_label == "ACT 1"
     assert s.stage_id is not None
     assert s.deaths_session == 0  # the fixture's own death is history, not this session
+
+
+def test_a_log_chosen_by_hand_is_read_at_once_and_after_a_restart(env, tmp_path):
+    env = {**env, "client_log": None}
+    s = Services(**env)
+    s.create_pair("TestLich", activate=True)
+    s.tick()
+    assert not s.log_found and s.live_state().level is None
+    log = tmp_path / "elsewhere" / "Client.txt"
+    log.parent.mkdir()
+    shutil.copy(FIX / "clientlog" / "campaign.txt", log)
+    s.set_client_log(log)
+    assert s.log_found and s.tick() and s.live_state().level == 21
+    assert s.live_state().deaths_session == 0  # what it already held is history
+    _append(log, f"{LINE}: TestLich (Lich) is now level 22")
+    assert s.tick() and s.live_state().level == 22
+    with pytest.raises(ValueError, match="Can't read"):
+        s.set_client_log(tmp_path / "gone.txt")
+    assert s.log_found and s.get_setting("log.path") == str(log)
+    s.close()
+    again = Services(**env)
+    try:
+        assert again.log_found and again.live_state().level == 22
+        again.set_client_log(None)  # back to finding it: there is none on this PC
+        assert not again.log_found and again.live_state().level == 22  # what is known stays
+    finally:
+        again.close()
+
+
+def test_a_log_chosen_while_one_is_being_found_is_kept(env, tmp_path, monkeypatch):
+    s = Services(**{**env, "client_log": None})
+    found, chosen = tmp_path / "found.txt", tmp_path / "chosen.txt"
+    for log in (found, chosen):
+        shutil.copy(FIX / "clientlog" / "campaign.txt", log)
+    read = services_module.Tailer.poll
+
+    def poll(tailer):
+        if tailer.path == found:  # the player is faster
+            s.set_client_log(chosen)
+        return read(tailer)
+
+    monkeypatch.setattr(services_module.Tailer, "poll", poll)
+    monkeypatch.setattr(services_module, "find_client_log", lambda: found)
+    try:
+        assert not s.find_client_log()
+        assert s.log_path == chosen and s.get_setting("log.path") == str(chosen)
+    finally:
+        s.close()
+
+
+def test_reading_a_chosen_log_leaves_the_window_free(env, tmp_path, monkeypatch):
+    s = Services(**{**env, "client_log": None})
+    log = tmp_path / "chosen.txt"
+    shutil.copy(FIX / "clientlog" / "campaign.txt", log)
+    read, free = services_module.Tailer.poll, []
+
+    def poll(tailer):
+        t = threading.Thread(target=lambda: free.append(s.live_state()))
+        t.start()
+        t.join(5)
+        return read(tailer)
+
+    monkeypatch.setattr(services_module.Tailer, "poll", poll)
+    try:
+        s.set_client_log(log)
+        assert len(free) == 1
+    finally:
+        s.close()
+
+
+def test_a_log_the_game_makes_later_is_found_without_a_restart(env, tmp_path, monkeypatch):
+    s = Services(**{**env, "client_log": None})
+    try:
+        assert not s.find_client_log() and s.log_path is None
+        log = tmp_path / "game" / "Client.txt"
+        log.parent.mkdir()
+        shutil.copy(FIX / "clientlog" / "campaign.txt", log)
+        monkeypatch.setattr("poecoach.core.services.find_client_log", lambda: log)
+        assert s.find_client_log() and s.log_found and s.log_path == log
+        assert not s.find_client_log(), "looked again with a log in use"
+        assert s.get_setting("log.path") is None  # found, not chosen
+    finally:
+        s.close()
+
+
+UNIQUE = """Item Class: Belts
+Rarity: Unique
+Headhunter
+Heavy Belt
+--------
+Item Level: 80
+--------
++40 to maximum Life
+"""
+CURRENCY = """Item Class: Stackable Currency
+Rarity: Currency
+Divine Orb
+--------
+Stack Size: 1/10
+"""
+
+
+def _stock(s: Services, league: str = "Standard") -> None:
+    now = datetime.now(UTC)
+    for category, key, ex in (("accessory", "headhunter", 38.0), ("currency", "divine orb", 212.0)):
+        s._prices.cache.store(
+            f"test:{category}", None, now, "poe2scout", league, category, [Price(key, ex, 40, now)]
+        )
+    s.set_price_league(league)
+
+
+def test_what_an_item_is_worth_comes_with_its_card(svc):
+    assert svc.evaluate_item_text(UNIQUE).verdict.worth is None  # nothing known yet
+    _stock(svc)
+    worth = svc.evaluate_item_text(UNIQUE).verdict.worth
+    assert (worth.low, worth.confidence, worth.source) == (38.0, "high", "poe2scout")
+    orb = svc.evaluate_item_text(CURRENCY)
+    assert orb.status == "not_gear" and orb.worth.low == 212.0
+    svc.set_setting("prices.enabled", False)
+    assert svc.evaluate_item_text(UNIQUE).verdict.worth is None
+    assert svc.evaluate_item_text(CURRENCY).worth is None
+
+
+def test_the_worth_never_changes_the_answer(svc):
+    plain = svc.evaluate_item_text(UNIQUE)
+    _stock(svc)
+    priced = svc.evaluate_item_text(UNIQUE)
+    assert dataclasses.replace(priced.verdict, worth=None, created_at="") == dataclasses.replace(
+        plain.verdict, created_at=""
+    )
+
+
+def test_prices_are_not_asked_for_when_off_or_closed(env):
+    s = Services(**env)
+    assert s.prices_due()  # never asked before
+    s.set_setting("prices.enabled", False)
+    assert not s.prices_due()
+    s.set_setting("prices.enabled", True)
+    s.close()
+    assert not s.prices_due()
+    assert "closed" in s.refresh_prices()  # one still running ends without the database
+
+
+def test_a_chosen_league_is_kept(env):
+    s = Services(**env)
+    _stock(s, "Hardcore")
+    s.close()
+    s = Services(**env)
+    try:
+        assert s.price_leagues() == ((), "Hardcore")
+        assert s.evaluate_item_text(UNIQUE).verdict.worth.low == 38.0
+        assert "Hardcore" in s.trade_url(UNIQUE) and s.trade_url("no item") is None
+    finally:
+        s.close()
 
 
 def test_tick_applies_new_events_and_counts_own_deaths_only(svc, env):
@@ -300,7 +466,10 @@ def test_missing_files_give_an_empty_state(tmp_path):
     )
     assert s.tick() is False
     assert s.live_state() == LiveState(engine=EngineState(status=EngineStatus.OFF))
-    assert s.evaluate_item_text(_item("20")).status is CardStatus.NO_GUIDE
+    r = s.evaluate_item_text(_item("20"))
+    assert (r.status, r.verdict.answer, r.verdict.stage_label) == (CardStatus.VERDICT, None, None)
+    r = s.check_item(_item("20"), r)
+    assert r.verdict.answer.findings[0].code == "no_build"
     s.close()
 
 
@@ -310,7 +479,8 @@ def test_item_statuses(svc):
     assert isinstance(r, CardResult)
     assert r.status is CardStatus.VERDICT
     assert r.verdict is not None
-    assert r.verdict.kind is VerdictKind.SIDEGRADE
+    assert r.verdict.answer is None and r.verdict.kind is VerdictKind.UNKNOWN  # PoB comes next
+    assert r.verdict.guide.status == "not_listed"
     assert r.verdict.stage_label == "ACT 1"
     assert r.verdict.created_at
     assert (r.item_name, r.item_base, r.rarity) == ("Death Rush", "Emerald Ring", "Unique")
@@ -334,7 +504,7 @@ def test_a_card_carries_its_own_item_text_and_keeps_it_out_of_logs(svc):
     assert fast.item_text == checked.item_text == text
     body = text.splitlines()[-1]  # a line only the raw copy has
     assert body not in repr(fast) + repr(checked)  # what a log line would show
-    out = json.dumps(tools.evaluate_item(svc, text))  # the poecoach/4 JSON
+    out = json.dumps(tools.evaluate_item(svc, text))  # the CLI's JSON
     assert "item_text" not in out and body not in out and '"basis"' not in out
     with pytest.raises(ValueError):  # a card without its text must never save anything
         svc.mark_equipped("Ring 1", " ")
@@ -344,7 +514,8 @@ def test_no_guide_still_reports_the_item(svc, env):
     env["config_ini"].write_text("[UI]\nactive_builds=[]\n", encoding="utf-8")
     svc.tick()
     r = svc.evaluate_item_text(_item("20"))
-    assert r.status is CardStatus.NO_GUIDE and r.verdict is None
+    assert r.status is CardStatus.VERDICT and r.lines == ()
+    assert (r.verdict.stage_label, r.verdict.guide) == (None, None)
     assert r.item_name and r.item_base and r.rarity == "Unique"
 
 
@@ -357,7 +528,7 @@ def test_evaluations_are_stored_once_per_item_and_per_call(svc, env):
     ev = conn.execute("SELECT method, verdict, dps_pct FROM evaluations").fetchall()
     conn.close()
     assert items == 1
-    assert ev == [("rough", "sidegrade", None)] * 2
+    assert ev == [("rough", "unknown", None)] * 2
 
 
 def test_settings_round_trip_and_defaults(svc):
@@ -624,7 +795,7 @@ def test_copying_a_new_ring_is_judged_and_offers_both_rings(svc):
     svc.paste_pob_code(encode_pob_code(JANE))
     svc.mark_equipped("Ring 1", _item("20"))
     r = svc.evaluate_item_text(_item("01"))
-    assert r.status in (CardStatus.VERDICT, CardStatus.NO_GUIDE)
+    assert r.status is CardStatus.VERDICT
     assert r.candidate_slots == ("Ring 1", "Ring 2")
 
 
@@ -667,22 +838,30 @@ def test_a_guide_code_without_item_sets_is_refused(svc):
         svc.paste_pob_code(encode_pob_code(xml), role="guide")
 
 
-def test_check_item_without_a_build_is_rough_with_a_reason(svc):
+def _refused(v):
+    """The refusal code of a Can't tell that holds no number at all."""
+    assert v.answer.outcome is Outcome.CANT_TELL and v.answer.certainty is None
+    assert (v.dps_pct, v.ehp_pct, v.life, v.method.value) == (None, None, None, "rough")
+    return v.answer.findings[0].code
+
+
+def test_check_item_without_a_build_cant_tell_and_says_why(svc):
     fast = svc.evaluate_item_text(_item("20"))
     card = svc.check_item(_item("20"), fast)
     v = card.verdict
-    assert v is not None and v.method.value == "rough" and "Rough" in v.chips
-    assert v.warnings[-1].startswith("PoB check unavailable: no gear synced yet.")
+    assert _refused(v) == "no_build"
+    assert v.kind is VerdictKind.UNKNOWN and v.reason.startswith("No gear synced yet.")
     assert svc.last_card() is card
+    assert svc.recent_cards()[0].verdict == v  # the fast card's row got the answer
 
 
-def test_check_item_without_the_engine_is_rough_with_a_reason(svc):
+def test_check_item_without_the_engine_cant_tell_and_says_why(svc):
     svc.paste_pob_code(encode_pob_code(JANE))
     svc.mark_equipped("Ring 1", _item("20"))
     fast = svc.evaluate_item_text(_item("01"))
     v = svc.check_item(_item("01"), fast).verdict
-    assert v is not None and v.method.value == "rough"
-    assert "PoB check unavailable: Path of Building isn't installed" in v.warnings[-1]
+    assert _refused(v) == "no_engine"
+    assert v.reason.startswith("Path of Building isn't installed")
 
 
 def test_check_item_leaves_other_cards_alone(svc):
@@ -704,7 +883,7 @@ def test_a_slow_pob_check_does_not_block_the_services_lock(svc):
         def load(self, xml):
             entered.set()
             release.wait(10)
-            raise EngineError("PoB worker timed out")
+            raise EngineError("PoB worker timed out", "timeout")
 
         def close(self):
             release.set()
@@ -722,7 +901,7 @@ def test_a_slow_pob_check_does_not_block_the_services_lock(svc):
     assert time.monotonic() - started < 1  # the UI thread's calls were not queued behind PoB
     release.set()
     worker.join(10)
-    assert out["card"].verdict.warnings[-1] == "PoB check unavailable: PoB worker timed out"
+    assert _refused(out["card"].verdict) == "timeout"
 
 
 def test_a_failed_load_is_retried_not_remembered(svc):
@@ -762,14 +941,16 @@ def test_check_item_with_the_real_engine_gives_pob_numbers(env):
         assert v is not None and v.method.value == "pob" and v.engine_version
         assert v.slot in ("Ring 1", "Ring 2")
         assert v.dps_pct is not None and v.ehp_pct is not None
-        assert v.lines[1].startswith("DPS ")
         assert (v.dps_pct, v.ehp_pct) != (0, 0) or v.life  # a real swap moved something
-        from poecoach.calc.compare import best, compare
+        assert v.answer.outcome is not Outcome.CANT_TELL and v.answer.slot == v.slot
+        assert v.answer.checks_done and v.main_skill
+        from poecoach.calc.compare import compare
 
         assert s._client is not None
         both = compare(s._client, _item("01"), ("Ring 1", "Ring 2"))
         assert len(both) == 2
-        assert v.slot == best(both).slot  # type: ignore[union-attr]
+        (picked,) = [d for d in both if d.slot == v.slot]
+        assert (v.dps_pct, v.ehp_pct) == (round(picked.dps_pct, 1), round(picked.ehp_pct, 1))
     finally:
         s.close()
 
@@ -810,23 +991,103 @@ def _checked(svc, n="01"):
     return svc.check_item(_item(n), svc.evaluate_item_text(_item(n)))
 
 
-@pytest.mark.parametrize(
-    ("status", "code"), [("now", "replaces_guide_pick"), ("not_listed", "pob_upgrade")]
-)
-def test_a_rare_that_would_replace_a_worn_guide_pick_says_so(svc, monkeypatch, status, code):
+def _guide_says(monkeypatch, place):
+    """`place(slots, name)` -> the guide's status of every unique the service looks up."""
+
+    def fake(fam, stage, slots, name, level):
+        return GuideRef(place(slots, name), slots[0], name, stage.label), False
+
+    monkeypatch.setattr(services_module, "guide_place", fake)
+
+
+@pytest.mark.parametrize("status", ["now", "not_listed"])
+def test_a_rare_never_takes_a_worn_guide_picks_place_silently(svc, monkeypatch, status):
     svc.paste_pob_code(encode_pob_code(JANE))
     svc.mark_equipped("Ring 1", _item("20"))
+    svc.mark_equipped("Ring 2", _item("20").replace("Death Rush", "Thief's Torment"))
     svc._client = _CountingClient()  # +10% DPS, +5% EHP in either ring
     svc._live = dataclasses.replace(svc._live, level=90)  # no level gate in the way
-    monkeypatch.setattr(
-        services_module,
-        "guide_status",
-        lambda fam, stage, slot, name, level: GuideRef(status, slot, name, stage.label),
-    )
+    _guide_says(monkeypatch, lambda slots, name: status)
     v = _checked(svc).verdict
-    assert (v.reason_code, v.compared_to.slot) == (code, "Ring 1")
-    warning = (f"Replaces your guide pick {v.compared_to.name}.",) if status == "now" else ()
-    assert v.warnings == warning
+    assert (v.answer.outcome, v.slot, v.compared_to.slot) == (Outcome.BETTER, "Ring 1", "Ring 1")
+    if status == "now":  # both rings hold one, so the guide's word leads
+        assert (v.answer.lead, v.kind) == (Lead.GUIDE_KEEP, VerdictKind.SIDEGRADE)
+        assert v.reason == "It would replace your guide pick Death Rush."
+    else:
+        assert (v.answer.lead, v.kind) == (Lead.BUILD, VerdictKind.UPGRADE)
+
+
+def test_the_ring_that_holds_no_guide_pick_is_the_one_compared(svc, monkeypatch):
+    svc.paste_pob_code(encode_pob_code(JANE))
+    svc.mark_equipped("Ring 1", _item("20"))
+    svc._client = _CountingClient()
+    svc._live = dataclasses.replace(svc._live, level=90)
+    _guide_says(monkeypatch, lambda s, name: "now" if name == "Death Rush" else "not_listed")
+    v = _checked(svc).verdict
+    assert (v.slot, v.answer.lead) == ("Ring 2", Lead.BUILD)
+
+
+def test_an_answer_does_not_need_a_guide(svc, env):
+    """No guide, or none for this level: PoB still says better or worse."""
+    env["config_ini"].write_text("[UI]\nactive_builds=[]\n", encoding="utf-8")
+    svc.tick()
+    svc.paste_pob_code(encode_pob_code(JANE))
+    svc._client = _CountingClient()
+    svc._live = dataclasses.replace(svc._live, level=90)
+    v = _checked(svc).verdict
+    assert (v.answer.outcome, v.stage_label, v.guide) == (Outcome.BETTER, None, None)
+
+
+def test_a_new_level_ends_an_old_answer(svc):
+    svc.paste_pob_code(encode_pob_code(JANE))
+    svc._client = _CountingClient()
+    card = _checked(svc)
+    assert svc.last_card() is card
+    svc._live = dataclasses.replace(svc._live, level=(svc._live.level or 1) + 1)
+    assert svc.last_card() is None
+
+
+def test_a_card_shown_again_is_the_last_card_again(svc):
+    svc.paste_pob_code(encode_pob_code(JANE))
+    svc._client = _CountingClient()
+    first, second = _checked(svc), _checked(svc, "20")
+    assert svc.last_card() is second
+    assert svc.show_again(first) and svc.last_card() is first
+    svc._live = dataclasses.replace(svc._live, level=(svc._live.level or 1) + 1)
+    assert not svc.show_again(second) and svc.last_card() is None
+
+
+@pytest.mark.parametrize("what", ["league", "prices off", "engine", "calibration"])
+def test_a_card_ends_when_what_it_says_would_change(svc, monkeypatch, what):
+    svc.paste_pob_code(encode_pob_code(JANE))
+    svc._client = _CountingClient()
+    card = _checked(svc)
+    svc.set_setting("ui.tab", 1)
+    assert svc.last_card() is card  # not for just any setting
+    if what == "league":
+        svc.set_price_league("Standard")
+    elif what == "prices off":
+        svc.set_setting("prices.enabled", False)
+    elif what == "engine":
+        monkeypatch.setattr(svc, "_write_tree_layout", lambda: None)
+        monkeypatch.setattr(svc, "_record_engine", lambda v: None)
+        svc._engine_changed("v1", types.SimpleNamespace(active_version="v2"))
+        assert svc.build_stats() is None  # PoB's old numbers for the build go too
+    else:
+        svc._stats = BuildStats()
+        monkeypatch.setattr(svc, "refresh_build_stats", lambda: False)
+        svc.calibrate({"life": 1})
+    assert svc.last_card() is None and not svc.show_again(card)
+
+
+def test_another_characters_check_is_named_and_never_sure(svc):
+    svc.paste_pob_code(encode_pob_code(JANE))
+    svc._client = _CountingClient()
+    svc._live = dataclasses.replace(svc._live, level=90)
+    svc._playing.current = "Someone"
+    v = _checked(svc).verdict
+    assert v.answer.outcome is Outcome.BETTER and v.answer.certainty is Certainty.LIKELY
+    assert any("not the character you're playing" in w for w in v.warnings)
 
 
 def test_the_build_is_loaded_once_for_repeated_checks(svc):
@@ -856,12 +1117,12 @@ def test_a_new_act_reloads_the_build(svc):
     assert client.loads == 2
 
 
-def test_an_act_below_one_is_an_unavailable_check_not_a_crash(svc):
+def test_an_act_below_one_is_a_refusal_not_a_crash(svc):
     svc.paste_pob_code(encode_pob_code(JANE))
     svc._client = _CountingClient()
     svc._live = dataclasses.replace(svc._live, act=0)
     v = _checked(svc).verdict
-    assert v.method.value == "rough" and "act must be 1 or more" in v.warnings[-1]
+    assert _refused(v) == "bad_build"
 
 
 def test_the_check_stores_the_pob_numbers_in_the_fast_cards_row(svc, env):
@@ -1430,21 +1691,15 @@ def test_an_unknown_weapon_set_is_not_checked(svc):
     svc.paste_pob_code(encode_pob_code(JANE))
     svc._client = client = _SetClient(None)
     v = _checked(svc, "08").verdict
-    assert client.slots == [] and v.method.value != "pob"
-    assert any("weapon set" in w for w in v.warnings), v.warnings
+    assert client.slots == [] and _refused(v) == "weapon_set"
 
 
 def test_a_guide_pick_in_the_emptied_off_hand_is_said(svc, monkeypatch):
     svc.paste_pob_code(encode_pob_code(JANE))  # wears Threaded Light in Weapon 2
     svc._client = _SetClient(1, emptied=["Weapon 2"])
     svc._live = dataclasses.replace(svc._live, level=90)
-    monkeypatch.setattr(
-        services_module,
-        "guide_status",
-        lambda fam, stage, slot, name, level: GuideRef(
-            "now" if name == "Threaded Light" else "not_listed", slot, name, stage.label
-        ),
-    )
+    _guide_says(monkeypatch, lambda s, name: "now" if name == "Threaded Light" else "not_listed")
     v = _checked(svc, "08").verdict
-    assert "Replaces your guide pick Threaded Light." in v.warnings, v.warnings
+    assert v.answer.replaces_guide == "Threaded Light"
+    assert v.reason == "It would replace your guide pick Threaded Light."
     assert "Your Weapon 2 comes off." in v.warnings

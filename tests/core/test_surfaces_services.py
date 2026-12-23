@@ -158,6 +158,19 @@ def test_a_build_without_a_penalty_config_gets_the_unknown_act_value(svc):
     assert svc.build_stats().res_penalty == -60
 
 
+def test_an_ehp_pob_has_no_number_for_is_unknown_never_zero(svc, monkeypatch):
+    """The worker sends 0 for a missing or infinite one."""
+    svc._store_stats(JANE, {**_side(ehp=0), "legacy_tree": 0}, svc._pair_gen, svc._cleared_gen)
+    assert svc.build_stats().ehp is None and svc.build_stats().life == 50
+    svc.paste_pob_code(encode_pob_code(JANE))
+    svc._client = client = Client()
+    monkeypatch.setattr(
+        client, "eval_nodes", lambda *a: {"before": _side(), "after": _side(dps=120.0, ehp=0)}
+    )
+    d = svc.eval_nodes(add=(5,))
+    assert d.ehp is None and d.dps_pct == pytest.approx(20.0)
+
+
 def test_eval_nodes_without_a_build_raises_engine_error(svc):
     svc._client = Client()
     with pytest.raises(EngineError, match="no gear"):
@@ -407,6 +420,10 @@ def test_new_settings_have_defaults_and_defaults_are_not_shared(svc):
         "overlay.opacity",
         "overlay.geometry",
         "overlay.hotkey",
+        "overlay.view_hotkey",
+        "overlay.strip",
+        "overlay.text",
+        "overlay.hint_shown",
     ]
     places = svc.get_setting("overlay.geometry", {})
     places["junk"] = 1
@@ -448,12 +465,12 @@ def test_surface_models_round_trip():
         computed_at="t",
     )
     d = stats.to_dict()
-    assert d["schema"] == SCHEMA == "poecoach/4" and d["class"] == "Witch" and d["str"] == 4
+    assert d["schema"] == SCHEMA and d["class"] == "Witch" and d["str"] == 4
     assert BuildStats.from_dict(json.loads(json.dumps(d))) == stats
     row = CardHistoryRow(
         id=1, at="t", item_name="x", kind=list(VerdictKind)[0], method=Method.POB, dps_pct=1.0
     )
-    assert row.to_dict()["schema"] == "poecoach/4"
+    assert row.to_dict()["schema"] == SCHEMA
     assert CardHistoryRow.from_dict(json.loads(json.dumps(row.to_dict()))) == row
 
 

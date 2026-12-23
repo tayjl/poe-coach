@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from datetime import UTC, datetime
 from typing import Any
 
 from PySide6.QtCore import QObject, QPointF, QRectF, QRunnable, QSize, Qt, Signal
@@ -17,6 +18,38 @@ _CROSS = (((0.08, 0.08), (0.92, 0.92)), ((0.92, 0.08), (0.08, 0.92)))
 MARKS = {"✓": _CHECK, "✕": _CROSS, "✗": _CROSS}
 
 DASH = "–"  # a value nobody knows; painted in BONE_3 with a tooltip saying why, never 0
+
+
+SET_BY_YOU = "Set by you · "
+
+
+def stage_name(label: str | None) -> str:
+    """A guide stage as it reads: guide files shout ("EARLY ENDGAME")."""
+    return (label.capitalize() if label.isupper() else label) if label else ""
+
+
+def stage_sign(label: str | None, panel: Any) -> str:
+    """The character's stage, signed while it is one the player set by hand. `panel` is
+    `PageData.panel`, which may still be about the stage before this one."""
+    stage = panel.stage if panel is not None else None
+    by_hand = bool(label and stage and stage.by_hand and stage.label == label)
+    return (SET_BY_YOU if by_hand else "") + stage_name(label)
+
+
+def ago(iso: str) -> str:
+    """ "5 min ago"; empty for a time that can't be read."""
+    try:
+        then = datetime.fromisoformat(iso)
+    except ValueError:
+        return ""
+    secs = max(0, int((datetime.now(UTC) - then).total_seconds()))
+    if secs < 90:
+        return "just now"
+    mins = secs // 60
+    if mins < 90:
+        return f"{mins} min ago"
+    hours = mins // 60
+    return f"{hours} h ago" if hours < 48 else f"{hours // 24} days ago"
 
 
 def fmt_big(n: float) -> str:

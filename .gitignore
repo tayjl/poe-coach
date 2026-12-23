@@ -13,7 +13,7 @@ Thumbs.db
 
 .ruff_cache/
 .pytest_cache/
-.hermes-handoff/
+.handoff/
 docs/design/visual-v4/fonts/
 docs/design/visual-v4/shots/
 docs/design/visual-v4/ux-shots-*/

@@ -16,10 +16,6 @@
   "expected": {
     "dps_pct": 13.2,
     "ehp_pct": -8.5,
-    "today": {
-      "kind": "sidegrade",
-      "code": "trade_off"
-    },
     "answer": {
       "outcome": "trade_off",
       "certainty": "likely"

@@ -8,17 +8,23 @@ import time
 import warnings
 from dataclasses import dataclass, field, replace
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import pytest  # noqa: E402
-from PySide6.QtCore import QPoint  # noqa: E402
+from PySide6.QtCore import QEvent, QPoint  # noqa: E402
 
 from poecoach.core.models import (  # noqa: E402
+    Answer,
+    Certainty,
     EngineState,
+    Finding,
+    Lead,
     LiveState,
     Method,
+    Outcome,
     SnapshotRef,
     Verdict,
     VerdictKind,
@@ -46,19 +52,60 @@ class CardResult:
     worn_conflict: WornConflict | None = None
     candidate_slots: tuple[str, ...] = ()
     lines: tuple[str, ...] = ()
+    hand_stage: str | None = None
+    fixable: bool = False
+    worth: Any = None
     pair_gen: int = 0
     item_text: str = ""
     basis: tuple[Any, ...] = ()
 
 
-def verdict(kind: str = "upgrade", **kw: Any) -> Verdict:
-    kw.setdefault("method", Method.ROUGH)
+KINDS = {"better": "upgrade", "worse": "skip", "not_yet": "later", "cant_tell": "unknown"}
+
+
+def answer(outcome: str = "better", *findings: Finding, **kw: Any) -> Answer:
+    kw.setdefault("certainty", None if outcome == "cant_tell" else Certainty.LIKELY)
+    kw["lead"] = Lead(kw.get("lead", "build"))
+    kw.setdefault("checks_done", True)
+    return Answer(Outcome(outcome), findings=findings, **kw)
+
+
+def verdict(outcome: str | None = "better", *findings: Finding, **kw: Any) -> Verdict:
+    """What core's `decide` makes; `outcome` None: PoB hasn't answered yet."""
+    about = {k: kw.pop(k) for k in ("lead", "then", "guide_says", "replaces_guide") if k in kw}
+    if "guide_says" in about:
+        about["guide"] = about.pop("guide_says")
+    a = answer(outcome, *findings, slot=kw.get("slot"), **about) if outcome else None
+    numbers = outcome not in (None, "cant_tell")
+    kw.setdefault("method", Method.POB if numbers else Method.ROUGH)
     kw.setdefault("stage_label", "ACT 3")
-    return Verdict(kind=VerdictKind(kind), **kw)
+    return Verdict(VerdictKind(KINDS.get(outcome or "cant_tell", "sidegrade")), answer=a, **kw)
 
 
-def ok(kind: str = "upgrade", **kw: Any) -> CardResult:
-    return CardResult("verdict", verdict(kind, **kw))
+def ok(
+    outcome: str | None = "better",
+    *findings: Finding,
+    item: str = "Eagle Loop",
+    slots: tuple[str, ...] = (),
+    **kw: Any,
+) -> CardResult:
+    """A gear card with its answer."""
+    made = verdict(outcome, *findings, **kw)
+    return CardResult("verdict", made, item, "Ruby Ring", "RARE", candidate_slots=slots)
+
+
+def fast(item: str = "Eagle Loop", **kw: Any) -> CardResult:
+    """A gear card PoB hasn't answered yet."""
+    return ok(None, item=item, **kw)
+
+
+def bar(card: VerdictCard) -> str:
+    """The word on the card's bar."""
+    return (card.plain if card.panel.isHidden() else card.panel).word_label.text()
+
+
+def item_name(card: VerdictCard) -> str:
+    return card.panel.name_label.full_text()
 
 
 def source(kind: str = "save", label: str = "Lich build", state: str = "ok", **kw: Any):
@@ -118,7 +165,7 @@ class FakeServices:
         self.settings: dict[str, Any] = {}
         self.live = LiveState()
         self.changed = False
-        self.default = ok("upgrade", slot="Ring", reason="Matches guide priorities 1, 2 and 4")
+        self.default = ok(slot="Ring 1")
         self.results: dict[str, CardResult] = {}
         self.delay_s = 0.0
         self.hang = threading.Event()  # set() releases a hanging evaluation
@@ -127,7 +174,12 @@ class FakeServices:
         self.last: CardResult | None = None
         self.closed = False
         self.log_found = True
+        self.log_path: Path | None = Path("C:/game/logs/Client.txt")
+        self.log_error: Exception | None = None
+        self.logs: list[Path | None] = []
+        self.leagues: tuple[tuple[str, ...], str | None] = ((), None)
         self.checked: dict[int, CardResult] = {}  # id(fast card) -> the PoB-checked card
+        self.finished: dict[int, CardResult] = {}  # id(checked card) -> with the later checks
         self.check_delay_s = 0.0
         self.checks: list[str] = []
         self.equipped: list[tuple[str, str]] = []
@@ -145,6 +197,40 @@ class FakeServices:
         self.guide_sources: list[SourceInfo] = []
         self.calls: list[tuple] = []  # pair writes, in order
         self.pair_error: Exception | None = None
+
+    # -- the game log and prices ----------------------------------------------------------------
+    def set_client_log(self, path) -> None:
+        self.logs.append(path)
+        if self.log_error:
+            raise self.log_error
+        self.settings["log.path"] = str(path) if path else None
+        self.log_path, self.log_found = path or self.log_path, True
+
+    def run_db(self, work: Any) -> Any:
+        """The Ask page reads its chats when it is opened: an empty database here."""
+        from poecoach.storage import db
+
+        conn = db.open(":memory:")
+        try:
+            db.migrate(conn)
+            return work(conn)
+        finally:
+            conn.close()
+
+    def find_client_log(self) -> bool:
+        return False
+
+    def price_leagues(self) -> tuple[tuple[str, ...], str | None]:
+        return self.leagues
+
+    def set_price_league(self, name: str | None) -> None:
+        self.settings["prices.league"] = name
+
+    def prices_due(self) -> bool:
+        return False
+
+    def trade_url(self, item_text: str) -> str | None:
+        return "https://example.invalid/trade" if item_text else None
 
     # -- tracked pairs --------------------------------------------------------------------------
     def pair_state(self) -> PairState:
@@ -205,6 +291,9 @@ class FakeServices:
         if self.check_delay_s:
             time.sleep(self.check_delay_s)
         return self.checked.get(id(result), result)
+
+    def finish_checks(self, card: CardResult) -> CardResult:
+        return self.finished.get(id(card), card)
 
     # -- page data: what refresh_page_data() finds (`fresh`) becomes the cached `page` --
     page: PageData = PageData()
@@ -311,12 +400,25 @@ class FakeServices:
         result = replace(found, item_text=text, basis=self.verdict_basis)
         if id(found) in self.checked:  # keyed by the card as the test made it
             checked = self.checked[id(found)]
-            self.checked[id(result)] = replace(checked, item_text=text, basis=result.basis)
+            shown = replace(checked, item_text=text, basis=result.basis)
+            self.checked[id(result)] = shown
+            if id(checked) in self.finished:
+                late = self.finished[id(checked)]
+                self.finished[id(shown)] = replace(late, item_text=text, basis=result.basis)
         self.last = result
         return result
 
+    def game_display_mode(self) -> str | None:
+        return None
+
     def last_card(self) -> CardResult | None:
         return self.last
+
+    def show_again(self, card: CardResult) -> bool:
+        if card.basis != self.verdict_basis:
+            return False
+        self.last = card
+        return True
 
     def get_setting(self, key: str, default: Any = None) -> Any:
         return self.settings.get(key, default)
@@ -441,6 +543,35 @@ def _bundled_fonts(qapp):
 
     assert load_fonts() == []
     qapp.setFont(font(Role.BODY))  # as app.main() does; QSS no longer sets a font
+
+
+@pytest.fixture(autouse=True)
+def startup(monkeypatch) -> SimpleNamespace:
+    """Start with Windows, away from this PC's registry."""
+    from poecoach.platform import autostart
+
+    fake = SimpleNamespace(on=False, error=None)
+
+    def set_enabled(on: bool) -> str | None:
+        fake.on = on and not fake.error
+        return fake.error
+
+    monkeypatch.setattr(autostart, "is_available", lambda: True)
+    monkeypatch.setattr(autostart, "is_enabled", lambda: fake.on)
+    monkeypatch.setattr(autostart, "set_enabled", set_enabled)
+    return fake
+
+
+@pytest.fixture(autouse=True)
+def _no_leftover_windows(qapp):
+    """A window a test leaves behind is styled again by every later setStyleSheet(): with hundreds
+    of them the whole folder takes half an hour."""
+    before = set(qapp.topLevelWidgets())
+    yield
+    for widget in qapp.topLevelWidgets():
+        if widget not in before:
+            widget.deleteLater()
+    qapp.sendPostedEvents(None, QEvent.Type.DeferredDelete)  # processEvents() leaves these waiting
 
 
 @pytest.fixture(autouse=True)

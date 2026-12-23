@@ -2,8 +2,8 @@
 
 Design: final and approved. Do not redesign; build exactly what the sources below say.
 Sources, in priority order:
-1. Owner decisions in `.hermes-handoff/LATEST.md`.
-2. `docs/design/visual-v4/spec-changes.md`, the delta on `.hermes-handoff/visual-v3/spec.md`.
+1. Owner decisions in `.handoff/LATEST.md`.
+2. `docs/design/visual-v4/spec-changes.md`, the delta on `.handoff/visual-v3/spec.md`.
 3. v3 `spec.md`, for everything the delta leaves unchanged: strings, keys, accessible names and behaviour tables.
 4. `mock.src.html`, for exact CSS sizes and the geometry functions (`frame`, `ring`, `dashed`, `place`, `layout`, `CUT`).
 
@@ -834,4 +834,4 @@ Open questions for the owner, none blocking:
 - The snap-layout flyout (R4), a Settings "Reduce motion" toggle (R10) and the star alternates (core/five/six/struck).
 - Any change to `core/models.py`, the `poecoach/2` schema, CLI, AI or the PoB worker.
 - Anything that touches the game client. The chrome work only handles messages for our own window.
-- Commits and pushes: the owner approves each one (LATEST.md). `.hermes-handoff/` goes in `.git/info/exclude`; stage files by name.
+- Commits and pushes: the owner approves each one (LATEST.md). `.handoff/` goes in `.git/info/exclude`; stage files by name.

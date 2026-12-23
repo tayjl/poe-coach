@@ -212,7 +212,7 @@ def test_no_stage_is_told_apart_from_no_guide(env, guide):
         assert s.live_state().stage_label is None
         assert s.no_stage() is chosen
         card = s.evaluate_item_text(_item("01"))
-        assert card.status.value == "no_guide"
+        assert card.status.value == "verdict"  # PoB answers without a guide too
         assert card.lines == ((NO_STAGE,) if chosen else ())
         s.refresh_page_data()
         assert s.page_data().no_stage is chosen

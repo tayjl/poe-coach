@@ -7,10 +7,11 @@ import sqlite3
 from datetime import datetime
 from typing import Any
 
-from PySide6.QtCore import QPoint, QRect, QRectF, Qt, Signal
+from PySide6.QtCore import QPoint, QRect, QRectF, Qt, QUrl, Signal
 from PySide6.QtGui import (
     QAction,
     QColor,
+    QDesktopServices,
     QFocusEvent,
     QFontMetrics,
     QKeyEvent,
@@ -29,20 +30,25 @@ from poecoach.core.services import (
     item_glance,
     item_glance_text,
 )
+from poecoach.ui.answerview import OTHER_BUILD, notes_of
 from poecoach.ui.art import symbol_for, symbol_image
-from poecoach.ui.card import PLAIN_STATES, SPOKEN
+from poecoach.ui.card import item_view
 from poecoach.ui.character import BlockHead, NamePlate, Stone
 from poecoach.ui.ledger import HeroPair
 from poecoach.ui.lootlist import (
+    ROW_WORDS,
     LootFilter,
     LootList,
+    certainty_of,
     fmt_delta,
+    old_tip,
     paint_tilde,
     paint_verdict_mark,
+    row_key,
 )
 from poecoach.ui.ornament import FocusVisible, frame_path, paint_focus_ring, stone_edges
+from poecoach.ui.prices import worth_text
 from poecoach.ui.theme import (
-    BAR_COLOURS,
     BLOCK_HI,
     BLOCK_TOP,
     BONE,
@@ -83,6 +89,7 @@ _CHIP_COLOURS = {
 }
 _METHOD_TIPS = {
     Method.POB: ("PoB", "Checked with Path of Building."),
+    # only on rows from an older version: every answer now rests on PoB
     Method.ROUGH: ("Rough", "Quick estimate from the item's own lines. Not checked with PoB."),
 }
 _NOT_SAVED = "Not saved, try again"
@@ -137,10 +144,10 @@ class _Raised(Stone):
 class _Mark(QWidget):
     def __init__(self, parent: QWidget) -> None:
         super().__init__(parent)
-        self.kind = ""
+        self.key, self.old = "cant_tell", False
 
     def paintEvent(self, event: QPaintEvent) -> None:  # noqa: N802
-        paint_verdict_mark(QPainter(self), QRectF(self.rect()), self.kind)
+        paint_verdict_mark(QPainter(self), QRectF(self.rect()), self.key, outline=self.old)
 
 
 class _Tile(QWidget):
@@ -331,7 +338,7 @@ class LootPage(QWidget):
         page.addWidget(self.main, 1)
         page.addStretch(0)  # keeps the plate at the left when the list is hidden
 
-        chain = [self.wear, *self.filter.buttons.values(), self.list.view]
+        chain = [self.wear, self.trade, *self.filter.buttons.values(), self.list.view]
         for a, b in zip(chain, chain[1:], strict=False):
             QWidget.setTabOrder(a, b)
 
@@ -348,6 +355,12 @@ class LootPage(QWidget):
         self.hero.setParent(card)
         self.chips = _Chips(card)
         self.more = _text(card, Role.SMALL, BONE_2)
+        self.worth = _text(card, Role.LABEL, BONE)
+        self.trade = _Button("Search on trade", card)
+        self.trade.setProperty("compact", True)
+        self.trade.setToolTip("Opens the trade site in your browser")
+        apply_font(self.trade, Role.BUTTON)
+        self.trade.clicked.connect(self._on_trade)
 
     def _build_worn(self) -> None:
         self.worn = worn = Stone()
@@ -465,17 +478,18 @@ class LootPage(QWidget):
     def _render_card(self, row: CardHistoryRow, width: int) -> None:
         c = self.compact
         verdict = row.verdict
-        kind = str(row.kind) if verdict else "unknown"
-        word = SPOKEN.get(kind, SPOKEN["unknown"])
+        key = row_key(row) if verdict else "cant_tell"
+        text, colour = ROW_WORDS[key]
+        word = " · ".join(filter(None, (text, certainty_of(row))))
         self.card.setAccessibleName(f"Verdict: {word}")
-        self.mark.kind = kind
-        self.mark.setVisible(kind in BAR_COLOURS)
+        self.mark.key, self.mark.old = key, bool(old_tip(row))
         self.mark.setGeometry(_PAD, 19, 16, 16)
         self.mark.update()
-        x = _PAD + 24 if kind in BAR_COLOURS else _PAD
+        x = _PAD + 24
         self.word.setText(word)
-        _colour(self.word, BAR_COLOURS.get(kind, BONE_2))
-        self.word.setToolTip(verdict.reason if verdict else "No stored verdict for this item")
+        _colour(self.word, colour)
+        tips = (verdict.reason, old_tip(row)) if verdict else ("No stored verdict for this item",)
+        self.word.setToolTip("\n".join(filter(None, tips)))
         self.word.setGeometry(x, 7, width - x - _PAD, 40)
 
         rarity = (row.rarity or "").title()
@@ -494,7 +508,11 @@ class LootPage(QWidget):
         label = self._label(row.slot) if row.slot else ""
         self.sub.setText(" · ".join(t for t in (label, rarity) if t))
         self.sub.setGeometry(x, y + 24, room, 18)
-        self._render_tags(verdict.chips if verdict else (), x, y + 42 + (2 if c else 5), room)
+        notes: tuple[str, ...] = ()
+        if verdict:  # an older check has its own badges
+            view = item_view(verdict, name=row.item_name)
+            notes = tuple(notes_of(view)) if verdict.answer else verdict.chips
+        self._render_tags(notes, x, y + 42 + (2 if c else 5), room)
 
         self.hero.set_changes(row)
         y = top + side + (5 if c else 7)
@@ -512,6 +530,15 @@ class LootPage(QWidget):
         self.more.setToolTip(f"{more} more stats on this item")
         self.more.setGeometry(_PAD, y + used + 1, width - 2 * _PAD, 18)
 
+        price, tip = worth_text(verdict.worth if verdict else None)
+        w = self.trade.sizeHint().width()
+        y = self.card.height() - 32
+        self.trade.setGeometry(width - _PAD - w, y, w, 24)
+        self.trade.setVisible(bool(row.item_text))
+        self.worth.setText(price)
+        self.worth.setToolTip(tip)
+        self.worth.setGeometry(_PAD, y, width - 2 * _PAD - w - 8, 24)
+
     def _render_tags(self, chips: tuple[str, ...], x: int, y: int, room: int) -> None:
         for tag in self.tags:
             tag.hide()
@@ -524,6 +551,7 @@ class LootPage(QWidget):
         def make(text: str) -> tuple[QLabel, int]:
             tag = v4_label(text, Role.SMALL)
             tag.setParent(self.tag_row)
+            tag.setIndent(0)  # with a border Qt adds one, and the text loses its end
             tag.setStyleSheet(
                 f"QLabel {{ background: {BLOCK_TOP}; border: 1px solid {IRON};"
                 f" color: {BONE}; padding: 0 5px; }}"
@@ -541,6 +569,7 @@ class LootPage(QWidget):
             rest = len(chips) - i - 1
             keep = 4 + _tag_width(tag, f"+{rest}") if rest else 0
             if at + w + keep > room:
+                tag.hide()
                 tag.deleteLater()
                 plus, w = make(f"+{rest + 1}")
                 plus.setToolTip("\n".join(chips[i:]))
@@ -597,13 +626,15 @@ class LootPage(QWidget):
 
     def _render_foot(self, row: CardHistoryRow, width: int) -> None:
         word, tip = _METHOD_TIPS[row.method]
+        if row.method == Method.ROUGH and row.verdict and row.verdict.answer:
+            word, tip = "", ""  # no numbers at all: the word on the card says it
         self.method.setText(word)
         self.method.setToolTip(tip)
-        self.method.setAccessibleName(f"{word}. {tip}")
+        self.method.setAccessibleName(f"{word}. {tip}" if word else "")
         method_w = self.method.sizeHint().width()
 
         slots = _slots_for(row)
-        usable = bool(slots and row.item_text and str(row.kind) != "unknown")
+        usable = bool(slots and row.item_text)
         match = self._services.worn_match(row.item_text) if usable else None
         self._replace = match.slot if match and match.kind == "changed" else None
         usable = match is not None and match.kind != "exact"  # exact: it is already on
@@ -665,6 +696,10 @@ class LootPage(QWidget):
         else:
             self.note.setGeometry(x, y, width - x - method_w - _PAD - 8, 28)
 
+    def _on_trade(self) -> None:
+        if self.row and (url := self._services.trade_url(self.row.item_text)):
+            QDesktopServices.openUrl(QUrl(url))
+
     # -- "I'm wearing this" ---------------------------------------------------------------------
 
     def _on_wear(self) -> None:
@@ -722,7 +757,7 @@ class LootPage(QWidget):
             return
         except ValueError as e:  # another pair's card, another character, unknown slot
             if getattr(e, "code", "") == "stale_card":
-                text = PLAIN_STATES["stale"][1]
+                text = OTHER_BUILD
                 self.refresh()
             else:
                 text = str(e)

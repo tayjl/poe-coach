@@ -13,9 +13,6 @@
   "expected": {
     "dps_pct": 22.1,
     "ehp_pct": 0.0,
-    "today": {
-      "kind": "upgrade"
-    },
     "answer": {
       "outcome": "better",
       "certainty": "likely"

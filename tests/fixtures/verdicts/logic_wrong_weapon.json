@@ -14,7 +14,8 @@
   "expected": {
     "outcome": "worse",
     "kind": "skip",
-    "stops": "Earthshatter"
+    "skill": "Earthshatter",
+    "spare_dps_pct": -45.4
   },
-  "source": "Game rule: Earthshatter is a mace skill, so no other weapon can use it. A mace can."
+  "source": "Game rule: Earthshatter is a mace skill, so no other weapon can use it. A mace can. The save has a spare mace in weapon set 2, which PoB, loading afresh, moves the skill to (2142 DPS against 3920)."
 }

@@ -428,7 +428,8 @@ def test_a_check_running_while_the_old_gear_is_cleared_is_dropped(env, svc, monk
         assert [r["verdict_json"] for r in now] == [r["verdict_json"] for r in saved]
     else:
         assert card is not fast and svc.last_card() is card
-        assert len(now) == len(saved) + 1
+        assert len(now) == len(saved)  # the quick card's own row got the answer
+        assert now[-1]["verdict_json"] != saved[-1]["verdict_json"]
 
 
 # -- a remade character: the passive tree from the log -----------------------------------

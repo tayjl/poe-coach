@@ -1,0 +1,41 @@
+name: Release build
+
+# Builds and uploads files to this workflow run. It never publishes a release.
+on:
+  workflow_dispatch:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - run: uv sync --locked --group package --extra mcp
+      - name: The tag matches the app version
+        if: github.ref_type == 'tag'
+        run: |
+          $version = uv run --locked python -c "import poecoach; print(poecoach.__version__)"
+          if ($env:GITHUB_REF_NAME -ne "v$version") { throw "Tag $env:GITHUB_REF_NAME, but the app is $version" }
+      - run: uv run --locked pytest -q -m "not pob"
+        env:
+          QT_QPA_PLATFORM: offscreen
+      - run: packaging\build.ps1 -Out "$env:RUNNER_TEMP\build" -RequireInstaller
+      - name: Collect the files and their SHA-256 sums
+        run: |
+          $files = New-Item -ItemType Directory "$env:RUNNER_TEMP\files"
+          Copy-Item "$env:RUNNER_TEMP\build\installer\*.exe" $files
+          $setup = (Get-ChildItem "$files\*-setup.exe").BaseName
+          Compress-Archive "$env:RUNNER_TEMP\build\dist\poe-coach" "$files\$($setup -replace '-setup$', '-portable').zip"
+          $sums = Get-ChildItem $files | ForEach-Object { "$((Get-FileHash $_).Hash.ToLower())  $($_.Name)" }
+          $sums | Set-Content "$files\SHA256SUMS.txt"
+          $sums
+      - uses: actions/upload-artifact@v7
+        with:
+          name: poe-coach
+          path: ${{ runner.temp }}/files
+          if-no-files-found: error

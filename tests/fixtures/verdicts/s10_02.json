@@ -7,16 +7,13 @@
   "expected": {
     "dps_pct": 0.0,
     "ehp_pct": 15.1,
-    "today": {
-      "kind": "upgrade",
-      "res_deltas": {
-        "fire": -13,
-        "cold": -13
-      }
-    },
     "answer": {
       "outcome": "better",
       "certainty": "likely"
+    },
+    "res_deltas": {
+      "fire": -13,
+      "cold": -13
     }
   },
   "source": "Design plan section 10, column 'New'. DPS/EHP: PoB numbers the plan recorded (experiments E3/E5/E6), re-measured by this test. Gates (stops, level, attributes, Spirit): PoB/game facts. The answer word is the written spec, checked for conformance; it is not independent proof."

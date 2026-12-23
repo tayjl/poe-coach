@@ -26,7 +26,15 @@ from poecoach.ui.skilllist import (
     paint_caret,
 )
 from poecoach.ui.theme import BONE, IRON_DIM, WARN, Role, apply_font
-from poecoach.ui.widgets import DASH, Job, JobSignals, set_props, v4_label
+from poecoach.ui.widgets import (
+    DASH,
+    Job,
+    JobSignals,
+    set_props,
+    stage_name,
+    stage_sign,
+    v4_label,
+)
 
 if TYPE_CHECKING:  # row types only: at run time the UI imports core.services
     from poecoach.core.services import MainSkill
@@ -125,11 +133,6 @@ class _AskButton(QPushButton):
     def paintEvent(self, event: QPaintEvent) -> None:  # noqa: N802
         super().paintEvent(event)
         paint_caret(QPainter(self), self.width() - 18, self.height(), self.underMouse())
-
-
-def _capital(stage: str | None) -> str:
-    """Guide files shout ("EARLY ENDGAME")."""
-    return (stage.capitalize() if stage.isupper() else stage) if stage else ""
 
 
 class SkillsPage(QWidget):
@@ -322,7 +325,7 @@ class SkillsPage(QWidget):
         self._level = level
         who = (mine and live.ascendancy) or pair.class_
         sub = " · ".join(s for s in (who, f"Level {level}" if level is not None else None) if s)
-        stage = _capital(live.stage_label) if mine else ""
+        stage = stage_sign(live.stage_label, self._services.page_data().panel) if mine else ""
         where = " · ".join(s for s in (stage, live.zone if mine else None) if s)
         self.plate.set_character(pair.character, sub or DASH, where)
 
@@ -380,13 +383,13 @@ class SkillsPage(QWidget):
         first = sum(c.stage is None for c in shown)  # where the next stage's begin
         self.group.setVisible(first < len(shown))
         if first < len(shown):
-            self.group_name.setText(_capital(shown[first].stage))
+            self.group_name.setText(stage_name(shown[first].stage))
             self._next_lay.removeWidget(self.group)
             before = self._next_lay.indexOf(self.changes[first])
             self._next_lay.insertWidget(before, self.group)
 
     def _render_foot(self, skills: SkillsData | None, paired: bool) -> None:
-        name = _capital(skills.stage) if skills else ""
+        name = stage_name(skills.stage) if skills else ""
         self.stage.setText(name or DASH)
         set_props(self.stage, tone=None if name else "muted")
         none = (

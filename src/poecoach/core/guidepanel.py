@@ -6,19 +6,29 @@ words. Unknown is None or empty, never 0. The stage is always the character's cu
 
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING
 
 from poecoach.calc.slots import POB_GEAR_SLOTS, POB_TO_BUILD, pob_slot
-from poecoach.core.models import BuildStats, CardHistoryRow, SlotView, StageView
+from poecoach.core.models import (
+    BuildStats,
+    CardHistoryRow,
+    Lead,
+    Method,
+    Outcome,
+    SlotView,
+    StageView,
+    Verdict,
+)
 from poecoach.core.skillspage import SkillsPage
 from poecoach.core.treepage import TreePage
 from poecoach.guide.lines import check_priorities, top_priorities
 from poecoach.guide.lookup import slot_kind
 from poecoach.guide.stages import Family, Stage, pick_stage
 from poecoach.ingest.buildfile import Slot
-from poecoach.ingest.itemtext import ParsedItem
+from poecoach.ingest.itemtext import ParsedItem, priority_stat_keys
 
 if TYPE_CHECKING:
     from poecoach.core.pairs import Pair
@@ -34,6 +44,7 @@ _OPEN_ORDER = (
     "Helmet",
     "Body Armour",
 )
+_ROLL = re.compile(r"[+-]?\d+(?:\.\d+)?%?")
 _RESISTS = ("fire", "cold", "lightning")  # as core/next_steps.py: chaos under cap is no gap
 _CHANGE_KINDS = {
     "add_skill": "add_skill",
@@ -79,6 +90,18 @@ class ModMark:
 
 
 @dataclass(frozen=True)
+class ModCompare:
+    """One guide mod on the worn and the last checked item. The value is the roll as text, "none"
+    when the item lacks the mod, None (its hit too) when the item can't be read."""
+
+    text: str
+    worn: str | None
+    new: str | None
+    worn_hit: bool | None
+    new_hit: bool | None
+
+
+@dataclass(frozen=True)
 class GearRow:
     slot: str
     label: str
@@ -92,6 +115,7 @@ class GearRow:
     worn_name: str | None
     worn_source: str | None
     worn_at: str | None
+    compare: tuple[ModCompare, ...] = ()  # only on the slot the current answer is about
 
 
 @dataclass(frozen=True)
@@ -105,7 +129,7 @@ class OpenSlot:
 
 @dataclass(frozen=True)
 class PanelAdvice:
-    kind: str  # resist | item (item arrives in O6)
+    kind: str  # resist | item (its name and numbers are GuidePanel.last's)
     slot: str | None
     label: str | None
     element: str | None
@@ -116,7 +140,8 @@ class PanelAdvice:
 @dataclass(frozen=True)
 class LastItem:
     name: str
-    current: bool  # False = "Earlier: <name>", no answer
+    current: bool  # False = "Earlier: <name>"
+    verdict: Verdict | None = None  # the card's own; its answer is None while PoB checks
 
 
 @dataclass(frozen=True)
@@ -170,10 +195,13 @@ def build_guide_panel(
     mismatch: bool = False,
     playing: str | None = None,
     switch_to: int | None = None,
+    last_verdict: Verdict | None = None,
+    last_item: ParsedItem | None = None,
 ) -> GuidePanel:
     """`family`, `stage` and `next_stage` are the services' own (current family and stage, next
     base stage); `stages` are all of the family's stages as views; `who` is the ascendancy, else
-    the class; `items` is PoB slot -> the parsed item of each view in `slots` that can be read."""
+    the class; `items` is PoB slot -> the parsed item of each view in `slots` that can be read;
+    `last_verdict` and `last_item` belong to `last_card_name`, the card that is still valid."""
     if not has_build:
         numbers = "no_build"
     elif engine_state not in ("ready", "update_available") or stats_error:
@@ -181,15 +209,15 @@ def build_guide_panel(
     else:
         numbers = "loading" if stats is None else "ready"
     if last_card_name:
-        last = LastItem(last_card_name, True)
+        last = LastItem(last_card_name, True, last_verdict)
     else:
-        last = LastItem(cards[0].item_name, False) if cards else None
+        last = LastItem(cards[0].item_name, False, cards[0].verdict) if cards else None
     if pair is not None and mismatch:
         # level, stage and title would all be someone else's: say nothing but who is who
         return GuidePanel(
             "other_character",
             numbers=numbers,
-            last=LastItem(last.name, False) if last else None,
+            last=replace(last, current=False) if last else None,
             character=pair.character,
             playing=playing,
             switch_to=switch_to,
@@ -247,7 +275,28 @@ def build_guide_panel(
         if found and found.ordinal != stage.ordinal:
             auto = found.label
     gear = _gear(stage, view, slots, items, level, has_build)
+    judged = last_verdict if last_card_name and numbers == "ready" else None
+    answer = judged.answer if judged else None
+    advice = []
+    if answer and answer.slot:
+        gear = tuple(
+            replace(row, compare=_compare(row, items.get(row.slot), last_item))
+            if row.slot == answer.slot
+            else row
+            for row in gear
+        )
+        if (
+            answer.outcome is Outcome.BETTER
+            and answer.lead is Lead.BUILD
+            and judged.method is Method.POB
+            and last_item not in items.values()  # worn by now
+        ):
+            advice.append(PanelAdvice("item", answer.slot, answer.slot, None, None, None))
     open_slots = _open_slots(stage, stats) if numbers == "ready" else ()
+
+    advice += [
+        PanelAdvice("resist", o.slot, o.label, o.element, o.value, o.cap) for o in open_slots
+    ]
 
     worn_known = any(v.item_text for v in slots)
     wanted = [r for r in gear if r.state in ("get", "partial")]
@@ -313,10 +362,7 @@ def build_guide_panel(
         counts=PanelCounts(gear_count, skill_count, tree_count),
         steps=tuple(steps),
         finished=finished,
-        advice=tuple(
-            PanelAdvice("resist", o.slot, o.label, o.element, o.value, o.cap)
-            for o in open_slots[:2]
-        ),
+        advice=tuple(advice[:2]),
     )
 
 
@@ -413,6 +459,44 @@ def _gear(
             )
         )
     return tuple(rows)
+
+
+def _compare(
+    row: GearRow, worn: ParsedItem | None, new: ParsedItem | None
+) -> tuple[ModCompare, ...]:
+    """The guide mods that can be checked, on both items."""
+    empty = row.worn_name is None  # a build is loaded: nothing is worn there
+    out = []
+    for mod in row.mods:
+        if keys := priority_stat_keys(mod.text):
+            old = ("none", False) if empty else _roll(worn, keys)
+            now = _roll(new, keys)
+            out.append(ModCompare(mod.text, old[0], now[0], old[1], now[1]))
+    return tuple(out)
+
+
+def _roll(item: ParsedItem | None, keys: list[str]) -> tuple[str | None, bool | None]:
+    """(what the item rolled for these stats, whether it has them)."""
+    if item is None or item.unidentified:
+        return None, None
+    found = [
+        _amount(m.text)
+        for m in (*item.implicits, *item.enchants, *item.runes, *item.explicits)
+        if m.stat_key in keys
+    ]
+    return (", ".join(found), True) if found else ("none", False)
+
+
+def _amount(text: str) -> str:
+    """What a mod line rolled: "+24 to maximum Life" -> "+24", "9% increased Attack Speed" -> "+9%",
+    "Adds 3 to 7 Fire Damage" -> "3–7"."""
+    rolls = _ROLL.findall(text)
+    if not rolls:
+        return "yes"
+    if len(rolls) == 1 and rolls[0][0] not in "+-":
+        sign = "+" if "increased" in text else "-" if "reduced" in text else ""
+        rolls = [sign + rolls[0]]
+    return "–".join(rolls).replace("-", "−")
 
 
 def _wearing(gs: Slot, worn: Mapping[str, SlotView], items: Mapping[str, ParsedItem]) -> str | None:

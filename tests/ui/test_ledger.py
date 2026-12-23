@@ -105,6 +105,12 @@ def test_hero_and_pools(make):
     assert shelf.cells["es"].toolTip() == "Energy shield"
 
 
+def test_unknown_ehp_is_a_dash_not_a_zero(make):
+    hero = make(HeroPair)
+    hero.set_stats(stats(ehp=None))
+    assert (hero.dps.value, hero.ehp.value) == ("12,110", DASH)
+
+
 def test_unknown_dps_is_a_dash_and_the_rest_still_shows(make):
     hero = make(HeroPair)
     hero.set_stats(stats(dps=None, dps_label="Per use"))

@@ -2,9 +2,9 @@ from pathlib import Path
 
 import pytest
 
-from poecoach.guide.lookup import guide_status
-from poecoach.guide.stages import group_families
-from poecoach.ingest.buildfile import scan_folder
+from poecoach.guide.lookup import guide_place, guide_status
+from poecoach.guide.stages import Family, Stage, group_families
+from poecoach.ingest.buildfile import BuildFile, Slot, scan_folder
 
 FIX = Path(__file__).parent.parent / "fixtures" / "build_lookup"
 
@@ -46,7 +46,7 @@ def test_later_stage_uses_interval_start(family):
 
 def test_earlier_only_when_past_stages_name_it(family):
     ref = guide_status(family, _stage(family, "early"), "Ring2", "Fake Signet", 40)
-    assert ref.status == "earlier"
+    assert (ref.status, ref.from_stage) == ("earlier", _stage(family, "act 2").label)
 
 
 def test_not_listed(family):
@@ -71,3 +71,24 @@ def test_no_stage_or_no_level(family):
     assert (
         guide_status(family, _stage(family, "act 1"), "Helm1", "Fake Crown", None).status == "now"
     )
+
+
+def _hands(**slots):
+    """A one-stage guide listing a unique per `.build` slot id."""
+    listed = tuple(Slot(s, unique_name=n) for s, n in slots.items())
+    build = BuildFile(Path("x.build"), "", "ACT 1", "x", "", "", slots=listed)
+    stage = Stage(0, "ACT 1", 1, 1, 1, 100, build)
+    return Family("k", "x", (stage,)), stage
+
+
+def test_a_hand_is_looked_up_in_the_weapon_set_that_was_compared():
+    fam, stage = _hands(Weapon2="Spare Mace", Offhand1="Side Wand")
+    assert guide_status(fam, stage, "Weapon1", "Spare Mace", 10).status == "not_listed"
+    assert guide_status(fam, stage, "Weapon", "Spare Mace", 10).status == "now"
+    # wanted, but in the set the numbers aren't about
+    ref, other_set = guide_place(fam, stage, ("Weapon1", "Offhand1"), "Spare Mace", 10)
+    assert (ref.status, ref.slot, other_set) == ("now", "Weapon2", True)
+    # a one-hander may be listed under either hand of the set
+    ref, other_set = guide_place(fam, stage, ("Weapon1", "Offhand1"), "Side Wand", 10)
+    assert (ref.status, ref.slot, other_set) == ("now", "Offhand1", False)
+    assert guide_place(fam, stage, ("Weapon1",), "Nope", 10)[0].status == "not_listed"

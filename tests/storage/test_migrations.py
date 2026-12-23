@@ -40,7 +40,7 @@ def test_v1_db_migrates_to_v2_and_keeps_rows(conn, monkeypatch):
         "VALUES (5, 3, 7, 'rough', 'skip')"
     )
 
-    assert db.migrate(conn) == 12
+    assert db.migrate(conn) == 13
 
     snap = conn.execute("SELECT * FROM snapshots WHERE id = 7").fetchone()
     assert (snap["xml"], snap["source"], snap["role"]) == ("<xml/>", "code", "mine")
@@ -54,9 +54,9 @@ def test_v1_db_migrates_to_v2_and_keeps_rows(conn, monkeypatch):
 
 
 def test_v3_rerun_is_noop(conn):
-    assert db.migrate(conn) == 12
-    assert db.migrate(conn) == 12
-    assert conn.execute("SELECT COUNT(*) FROM schema_version").fetchone()[0] == 12
+    assert db.migrate(conn) == 13
+    assert db.migrate(conn) == 13
+    assert conn.execute("SELECT COUNT(*) FROM schema_version").fetchone()[0] == 13
 
 
 def _apply_v2(conn, monkeypatch):
@@ -90,7 +90,7 @@ def test_v2_gear_overrides_migrate_to_captured_gear(conn, monkeypatch):
         "('t1', NULL, 'log_opened', '{}', 'Client.txt', 'g', 20)"
     )
 
-    assert db.migrate(conn) == 12
+    assert db.migrate(conn) == 13
 
     rows = conn.execute(
         "SELECT character_id, slot, raw, item_hash, ts FROM captured_gear ORDER BY 1, 2"
@@ -111,12 +111,12 @@ def test_v2_gear_overrides_migrate_to_captured_gear(conn, monkeypatch):
         None,
     )
 
-    assert db.migrate(conn) == 12  # a second run changes nothing
+    assert db.migrate(conn) == 13  # a second run changes nothing
     again = conn.execute(
         "SELECT character_id, slot, raw, item_hash, ts FROM captured_gear ORDER BY 1, 2"
     ).fetchall()
     assert [tuple(r) for r in again] == [tuple(r) for r in rows]
-    assert conn.execute("SELECT COUNT(*) FROM schema_version").fetchone()[0] == 12
+    assert conn.execute("SELECT COUNT(*) FROM schema_version").fetchone()[0] == 13
 
 
 def test_v3_adds_tables_and_character_columns(conn):
@@ -216,7 +216,7 @@ def test_v4_carries_newest_mine_overrides_to_my_character(conn, monkeypatch):
         "VALUES ('t0', 'log_opened', '{}', 'Client.txt', 'g', 1)"
     )
 
-    assert db.migrate(conn) == 12
+    assert db.migrate(conn) == 13
     expected = [("Helmet", "new hat", "h3", "t2"), ("Ring 1", "ring", "h4", "t2")]
     assert _gear(conn, "My character") == expected
     for table, n in (
@@ -228,15 +228,15 @@ def test_v4_carries_newest_mine_overrides_to_my_character(conn, monkeypatch):
     ):
         assert conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0] == n, table
 
-    assert db.migrate(conn) == 12  # second run is a no-op
+    assert db.migrate(conn) == 13  # second run is a no-op
     assert _gear(conn, "My character") == expected
-    assert conn.execute("SELECT COUNT(*) FROM schema_version").fetchone()[0] == 12
+    assert conn.execute("SELECT COUNT(*) FROM schema_version").fetchone()[0] == 13
 
 
 def test_v4_without_overrides_creates_no_character(conn, monkeypatch):
     _apply_v2(conn, monkeypatch)
     conn.execute("INSERT INTO snapshots (id, source, taken_at) VALUES (1, 'code', 't')")
-    assert db.migrate(conn) == 12
+    assert db.migrate(conn) == 13
     assert conn.execute("SELECT COUNT(*) FROM characters").fetchone()[0] == 0
 
 
@@ -256,7 +256,7 @@ def test_v4_does_not_overwrite_existing_captured_gear(conn, monkeypatch):
         "VALUES (1, 'Helmet', 'kept hat', 'hk', 't1')"
     )
 
-    assert db.migrate(conn) == 12
+    assert db.migrate(conn) == 13
 
     assert _gear(conn, "My character") == [
         ("Boots", "override boots", "hb", "t2"),
@@ -276,7 +276,7 @@ def test_v5_adds_the_calibration_result_column_and_keeps_old_rows(conn, monkeypa
         "VALUES (1, 't', '{}', '{}', 's')"
     )
 
-    assert db.migrate(conn) == 12
+    assert db.migrate(conn) == 13
 
     assert "result" in _cols(conn, "calibrations")
     assert conn.execute("SELECT result FROM calibrations").fetchone()[0] is None
@@ -315,7 +315,7 @@ def _pairs(conn):
 
 def _migrate_pair(conn):
     """Run 0007 and return the one pair it must have made."""
-    assert db.migrate(conn) == 12
+    assert db.migrate(conn) == 13
     assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
     (pair,) = _pairs(conn)
     return pair
@@ -387,7 +387,7 @@ def test_v7_makes_no_pair_when_there_is_something_to_choose(conn, monkeypatch, c
     _snap(conn, 1, path="a.xml", mtime=1)
     _settings(conn, {"mybuild.mode": "file", "mybuild.file": "a.xml"})
 
-    assert db.migrate(conn) == 12
+    assert db.migrate(conn) == 13
     assert _pairs(conn) == []
 
 
@@ -507,8 +507,8 @@ def test_two_connections_migrating_at_once_both_succeed(conn, monkeypatch, tmp_p
     with ThreadPoolExecutor(2) as pool:
         results = [f.result() for f in [pool.submit(run), pool.submit(run)]]
 
-    assert results == [12, 12]
-    assert read_version(conn) == 12
+    assert results == [13, 13]
+    assert read_version(conn) == 13
     assert _dump(conn) == before
     assert len(_pairs(conn)) == 1
 
@@ -526,7 +526,7 @@ def test_v7_seq_follows_time_and_a_capture_wins_a_tie(conn, monkeypatch):
         [(1, "Gloves", tie), (2, "Boots", "2026-04-01T00:00:00+00:00")],
     )
 
-    assert db.migrate(conn) == 12
+    assert db.migrate(conn) == 13
 
     rows = conn.execute(
         "SELECT seq, 'snap', id FROM snapshots UNION ALL "
@@ -630,18 +630,18 @@ def test_v8_keeps_old_evaluations_with_no_character(conn, monkeypatch):
     )
     before = _evaluations(conn)
 
-    assert db.migrate(conn) == 12
+    assert db.migrate(conn) == 13
 
     assert _evaluations(conn) == [row | {"character_id": None, "stale": 0} for row in before]
     assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
     schema = conn.execute("SELECT sql FROM sqlite_master ORDER BY name").fetchall()
     after = _evaluations(conn)
 
-    assert db.migrate(conn) == 12  # a second run changes nothing
+    assert db.migrate(conn) == 13  # a second run changes nothing
 
     assert conn.execute("SELECT sql FROM sqlite_master ORDER BY name").fetchall() == schema
     assert _evaluations(conn) == after
-    assert conn.execute("SELECT COUNT(*) FROM schema_version").fetchone()[0] == 12
+    assert conn.execute("SELECT COUNT(*) FROM schema_version").fetchone()[0] == 13
 
 
 def test_v8_deleting_a_character_keeps_its_evaluations(conn):
@@ -681,7 +681,7 @@ def test_v9_keeps_rows_and_asks_nothing(conn, monkeypatch):
         "VALUES (3, 'rough', 'skip', 1)"
     )
 
-    assert db.migrate(conn) == 12
+    assert db.migrate(conn) == 13
 
     for table in ("captured_gear", "evaluations"):
         assert [r["stale"] for r in conn.execute(f"SELECT stale FROM {table}")] == [0]
@@ -704,7 +704,7 @@ def test_v10_keeps_old_tree_revisions(conn, monkeypatch, old):
     )
     before = dict(conn.execute("SELECT * FROM tree_revisions").fetchone())
 
-    assert db.migrate(conn) == 12
+    assert db.migrate(conn) == 13
 
     after = dict(conn.execute("SELECT * FROM tree_revisions").fetchone())
     assert after == before | {"pair_id": None, "build_ref": "", "base_key": "", "log_seen": "[]"}
@@ -756,17 +756,17 @@ def test_v11_keeps_every_row_and_starts_automatic(conn, monkeypatch):
     )
     before = _all_rows(conn)
 
-    assert db.migrate(conn) == 12
+    assert db.migrate(conn) == 13
 
     after = _all_rows(conn)
     assert [p.pop("main_skills") for p in after["tracked_pairs"]] == [None, None]
     assert after == before
     assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
-    assert db.migrate(conn) == 12  # a second run changes nothing
+    assert db.migrate(conn) == 13  # a second run changes nothing
 
 
 def test_v11_fresh_database_has_a_nullable_text_column(conn):
-    assert db.migrate(conn) == 12
+    assert db.migrate(conn) == 13
     (col,) = [
         r for r in conn.execute("PRAGMA table_info(tracked_pairs)") if r["name"] == "main_skills"
     ]
@@ -808,15 +808,41 @@ def test_v12_keeps_every_row_and_adds_the_index(conn, monkeypatch):
     before = _all_rows(conn)
     assert not any("idx_evaluations_stale" in line for line in _plan(conn))
 
-    assert db.migrate(conn) == 12
+    assert db.migrate(conn) == 13
 
     assert _all_rows(conn) == before
     _assert_stale_index(conn)
     assert len(conn.execute(_REMADE_SQL, (1,)).fetchall()) == 1
     assert conn.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
-    assert db.migrate(conn) == 12  # a second run changes nothing
+    assert db.migrate(conn) == 13  # a second run changes nothing
 
 
 def test_v12_fresh_database_has_the_index(conn):
-    assert db.migrate(conn) == 12
+    assert db.migrate(conn) == 13
     _assert_stale_index(conn)
+
+
+# --- 0013: saved AI chats -----------------------------------------------------------------------
+
+
+def test_v13_keeps_old_chats(conn, monkeypatch):
+    all_migrations = db._migrations()
+    monkeypatch.setattr(db, "_migrations", lambda: all_migrations[:12])
+    assert db.migrate(conn) == 12
+    monkeypatch.setattr(db, "_migrations", lambda: all_migrations)
+    conn.execute("INSERT INTO ai_threads (id, title, created_at) VALUES (4, 'Better?', 't0')")
+    conn.execute(
+        "INSERT INTO ai_messages (thread_id, role, content, ts) "
+        "VALUES (4, 'user', 'Better?', 't0'), (4, 'assistant', 'Yes.', 't1')"
+    )
+    before = _all_rows(conn)
+
+    assert db.migrate(conn) == 13
+
+    after = _all_rows(conn)
+    assert [t.pop("character") for t in after["ai_threads"]] == [None]
+    for message in after["ai_messages"]:
+        assert [message.pop(k) for k in ("backend", "model", "problem")] == [None] * 3
+    assert after == before
+    assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
+    assert db.migrate(conn) == 13  # a second run changes nothing

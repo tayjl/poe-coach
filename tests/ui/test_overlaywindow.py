@@ -13,12 +13,19 @@ from conftest import FakeHotkeys, FakeWin32  # also sets QT_QPA_PLATFORM=offscre
 from PySide6.QtCore import QEvent, QObject, QPoint, QRect, Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QWidget
-from test_overlay import STAGES
+from test_overlay import STAGES, sample
 
-from poecoach.core.guidepanel import GuidePanel
+from poecoach.core.guidepanel import GuidePanel, PanelCounts
 from poecoach.platform import win32
 from poecoach.ui.app import HotkeyHub
-from poecoach.ui.overlaywindow import OVERLAY_HOTKEY_ID, Front, OverlayWindow
+from poecoach.ui.overlaystrip import strip_text
+from poecoach.ui.overlaywindow import (
+    FULLSCREEN,
+    OVERLAY_HOTKEY_ID,
+    VIEW_HOTKEY_ID,
+    Front,
+    OverlayWindow,
+)
 
 CTRL_G = (win32.MOD_CONTROL, ord("G"))
 F6 = (0, 0x75)
@@ -441,3 +448,227 @@ def test_hotkey_after_a_tray_open_that_is_still_waiting_shows_it(make):
 def test_cut_off_names_have_tooltips_without_focus(make):
     window, _ = make()
     assert window.testAttribute(Qt.WidgetAttribute.WA_AlwaysShowToolTips)
+
+
+# -- strip, hint, running, next view, fullscreen -------------------------------------------------
+
+
+def test_strip_is_off_by_default_and_click_through(make):
+    window, desk = make()
+    window.panel.set_panel(sample())
+    reads = desk.reads
+    window.tick()
+    assert not window.strip.isVisible() and desk.reads == reads
+    flags = window.strip.windowFlags()
+    for wanted in (
+        Qt.WindowType.WindowTransparentForInput,
+        Qt.WindowType.WindowDoesNotAcceptFocus,
+        Qt.WindowType.WindowStaysOnTopHint,
+    ):
+        assert flags & wanted == wanted
+
+
+def test_strip_takes_turns_with_the_panel_and_follows_the_game(make):
+    window, desk = make(strip=True)
+    window.panel.set_panel(sample())
+    window.tick()
+    strip = window.strip
+    assert strip.isVisible() and not window.isVisible() and not window.watch.isActive()
+    assert (strip.pos(), strip.width()) == (window.pos(), window.width())
+    window.toggle()
+    assert window.isVisible() and not strip.isVisible()
+    window.toggle()
+    assert strip.isVisible() and not window.isVisible()
+    desk.other()
+    window.tick()
+    assert not strip.isVisible()
+    desk.game()
+    window.tick()
+    assert strip.isVisible()
+    window.set_strip(False)
+    assert not strip.isVisible()
+    reads = desk.reads
+    window.tick()
+    assert desk.reads == reads
+
+
+def test_strip_is_hidden_without_a_guide(make):
+    window, _ = make(strip=True)
+    window.tick()
+    assert not window.strip.isVisible()  # no data yet
+    window.panel.set_panel(GuidePanel("no_guide"))
+    window.tick()
+    assert not window.strip.isVisible()
+
+
+def test_strip_is_drawn_again_only_when_its_lines_change(make, qapp):
+    window, _ = make(strip=True)
+    window.panel.set_panel(sample())
+    window.tick()
+    qapp.processEvents()
+    paints = Paints(window.strip)
+    for level in (38, 39, 40):
+        window.panel.set_panel(sample(level=level))
+        window.tick()
+        qapp.processEvents()
+    assert paints.count == 0
+    window.panel.set_panel(sample(steps=sample().steps[1:]))
+    window.tick()
+    qapp.processEvents()
+    assert paints.count == 1
+
+
+def test_strip_moves_with_the_panel(make):
+    window, _ = make(strip=True)
+    window.panel.set_panel(sample())
+    window.toggle()
+    window.panel.head.flip.click()
+    window.toggle()
+    assert window.strip.isVisible() and window.strip.pos() == window.pos() != QPoint(16, 151)
+
+
+@pytest.mark.parametrize(
+    ("over", "said"),
+    [
+        ({}, ("guide", ("Get Widowhail · Weapon", "Add Martial Tempo · Lightning Arrow"), True)),
+        (
+            dict(steps=(), counts=PanelCounts(0, 0, 0)),
+            ("ok", ("Done for Lv 33–51", "Next stage at Lv 52"), False),
+        ),
+        (
+            dict(steps=(), counts=PanelCounts(0, None, 0)),
+            ("unknown", ("Skills not checked",), False),
+        ),
+        (dict(steps=(), finished=True), ("ok", ("Guide complete",), False)),
+        (dict(status="level_unknown", level=None), ("unknown", ("Level unknown",), False)),
+        (dict(status="other_character"), None),
+        (dict(status="guide_missing"), None),
+    ],
+)
+def test_strip_words(over, said):
+    assert strip_text(sample(**over)) == said
+
+
+def test_hint_shows_once_for_eight_seconds(make):
+    window, desk = make(hint=True)
+    used = []
+    window.hint_shown.connect(lambda: used.append(1))
+    window.register_hotkey()
+    desk.other()
+    window.tick()
+    assert not window.strip.isVisible() and used == []
+    desk.game()
+    window.tick()
+    assert window.strip.isVisible() and used == [1]
+    assert window.strip.said.lines == ("Guide overlay", "Press Ctrl+G to open or close")
+    assert window.hint_timer.interval() == 8000 and window.hint_timer.isSingleShot()
+    window.hint_timer.stop()
+    window.hint_timer.timeout.emit()
+    assert not window.strip.isVisible()
+    reads = desk.reads
+    window.tick()
+    assert not window.strip.isVisible() and used == [1] and desk.reads == reads
+
+
+def test_hint_waits_for_a_screen_it_can_be_seen_on_and_ends_with_the_panel(make):
+    full = [True]
+    window, _ = make(hint=True, fullscreen=lambda: full[0])
+    used = []
+    window.hint_shown.connect(lambda: used.append(1))
+    window.register_hotkey()
+    window.tick()
+    assert used == [] and not window.strip.isVisible()
+    full[0] = False
+    window.toggle()  # the player found the hotkey alone
+    assert used == [1] and not window.hint_timer.isActive()
+    window.toggle()
+    window.tick()
+    assert not window.strip.isVisible()
+
+
+def test_last_known_once_the_games_window_is_gone(make):
+    there = {7}
+    window, desk = make(exists=lambda hwnd: hwnd in there)
+    window.panel.set_panel(sample())
+    desk.front = desk.front._replace(hwnd=7)
+    window.toggle()
+    assert window.panel.stage_bar.level.note == "your level"
+    there.clear()
+    desk.own()
+    window.tick()
+    assert window.panel.stage_bar.level.note == "last known"
+
+
+def test_next_view_hotkey(make):
+    hub = FakeHotkeys()
+    window, _ = make(hotkeys=hub)
+    window.panel.set_panel(sample())
+    window.register_hotkey()
+    assert window.register_view_hotkey(None) == "" and VIEW_HOTKEY_ID not in hub.callbacks
+    assert "Ctrl+G" in window.register_view_hotkey("Ctrl+G")  # the overlay's own
+    assert window.register_view_hotkey("Ctrl+H") == ""
+    hub.press(VIEW_HOTKEY_ID)
+    assert window.panel.view == "next"  # closed: nothing to change
+    window.toggle()
+    hub.press(VIEW_HOTKEY_ID)
+    assert window.panel.view == "gear"
+    window.shutdown()
+    assert hub.callbacks == {}
+
+
+@pytest.mark.parametrize("kind", ["overlay", "view"])
+def test_a_taken_hotkey_keeps_the_old_one(make, kind):
+    fake = FakeWin32()
+    window, _ = make(hotkeys=HotkeyHub(fake))
+    window.register_hotkey()
+    window.register_view_hotkey("Ctrl+H")
+    before = dict(fake.registered)
+    fake.taken = {(win32.MOD_CONTROL, ord("K"))}
+    said = window.try_hotkey(kind, "Ctrl+K")
+    assert said == "Ctrl+K is used by another app. Pick another."
+    assert fake.registered == before
+    assert (window.hotkey, window.view_hotkey) == ("Ctrl+G", "Ctrl+H")
+    assert window.try_hotkey(kind, "Ctrl+J") is None
+    assert (window.hotkey if kind == "overlay" else window.view_hotkey) == "Ctrl+J"
+    assert "Ctrl+J" in window.panel.head.close_.toolTip() or kind == "view"
+
+
+def test_fullscreen_is_said_at_most_once_a_minute(make):
+    now, full = [100.0], [True]
+    window, desk = make(fullscreen=lambda: full[0], clock=lambda: now[0])
+    said = []
+    window.blocked.connect(said.append)
+    window.toggle()
+    now[0] += 59
+    window.toggle()
+    assert said == [FULLSCREEN] and not window.isVisible()
+    now[0] += 1
+    window.toggle()
+    assert len(said) == 2
+    now[0] += 60
+    desk.other()
+    window.toggle()  # another program's fullscreen is not ours to talk about
+    assert len(said) == 2
+    desk.game()
+    full[0] = False
+    window.toggle()
+    full[0] = True
+    window.toggle()
+    assert not window.isVisible()  # it can still be closed
+
+
+def test_settings_apply_at_once(make):
+    window, _ = make(geometry={"one 1920x1080 @1": [500, 300]})
+    window.panel.set_panel(sample())
+    window.toggle()
+    assert window.pos() == QPoint(500, 300)
+    window.apply_setting("overlay.geometry", None)
+    assert window.pos() == QPoint(16, 151)
+    window.apply_setting("overlay.text", "large")
+    assert window.width() == window.strip.width() == 420
+    window.apply_setting("overlay.opacity", "see_through")
+    assert window.strip.windowOpacity() == window.windowOpacity() == pytest.approx(0.92, abs=0.005)
+    window.toggle()
+    window.apply_setting("overlay.strip", True)
+    window.tick()
+    assert window.strip.isVisible()

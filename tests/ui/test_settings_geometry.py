@@ -57,21 +57,28 @@ APP_STATES = ("copy", "hotkey", "hotkey_error", "download", "downloading", "lega
 
 SIX = ("", "Brannoc", "Ysolde", "Korvane", "Maelis", "Odrun", "Tesska")
 SIX += ("Hale", "Iri", "Jun", "Kesh", "Lorn")
-# spec §2 with the Engine slot: x, y, w, h in the window, custom 44 px strip
+# spec §2 with the Engine slot: x, y, w, h in the window, custom 44 px strip. The page also holds
+# Overlay, Game and AI below, so it scrolls: these are at the top, 10 px less for the scroll bar
 BOXES = {
     (1180, 760): {
-        "pairs": (8, 52, 480, 448),
-        "editor": (492, 52, 680, 448),
-        "card": (8, 504, 480, 248),
-        "engine": (492, 504, 680, 160),
-        "window": (492, 668, 680, 84),
+        "pairs": (8, 52, 480, 290),
+        "editor": (492, 52, 670, 290),
+        "card": (8, 346, 480, 248),
+        "engine": (492, 346, 670, 160),
+        "window": (492, 510, 670, 84),
+        "overlay": (8, 598, 480, 302),
+        "game": (492, 598, 670, 128),
+        "ai": (492, 730, 670, 170),
     },
     (960, 640): {
-        "pairs": (8, 52, 412, 328),
-        "editor": (424, 52, 528, 328),
-        "card": (8, 384, 412, 248),
-        "engine": (424, 384, 528, 160),
-        "window": (424, 548, 528, 84),
+        "pairs": (8, 52, 412, 290),
+        "editor": (424, 52, 518, 290),
+        "card": (8, 346, 412, 248),
+        "engine": (424, 346, 518, 160),
+        "window": (424, 510, 518, 84),
+        "overlay": (8, 598, 412, 302),
+        "game": (424, 598, 518, 128),
+        "ai": (424, 730, 518, 170),
     },
 }
 
@@ -202,16 +209,19 @@ def check(root: QWidget) -> None:
         elif isinstance(w, QCheckBox | QRadioButton):
             assert w.height() == 28, w.text()
         elif isinstance(w, QKeySequenceEdit):
-            assert (w.width(), w.height()) == (200, 32)
+            assert (w.width(), w.height()) in ((200, 32), (160, 32))
         elif isinstance(w, PairRow):
             assert w.height() == 48
         elif isinstance(w, QProgressBar):
             assert w.height() == 8
 
 
-def no_page_scroll(window: MainWindow) -> None:
-    area = window.settings.area
-    assert area.verticalScrollBar().maximum() == 0
+def first_screen(window: MainWindow) -> None:
+    """Pairs, Card, Engine and Window need no scrolling; nothing ever scrolls sideways."""
+    area, stone = window.settings.area, window.settings.stones["window"]
+    assert area.horizontalScrollBar().maximum() == 0
+    bottom = stone.mapTo(area.widget(), QPoint(0, 0)).y() + stone.height()
+    assert bottom <= area.viewport().height()
 
 
 @pytest.mark.parametrize("native", [True, False])
@@ -220,7 +230,7 @@ def no_page_scroll(window: MainWindow) -> None:
 def test_pairs_page(qtbot, services, size, state, native):
     w = open_pairs(qtbot, services, size, state, native)
     check(w.settings)
-    no_page_scroll(w)
+    first_screen(w)
     page = w.settings.pairs
     # the list is the stone's body; it scrolls inside, never the page
     assert page.list.geometry().bottom() >= page.stone.height() - 2
@@ -233,7 +243,7 @@ def test_pairs_page(qtbot, services, size, state, native):
 def test_app_page(qtbot, services, size, state):
     w = open_app(qtbot, services, size, state)
     check(w.settings)
-    no_page_scroll(w)
+    first_screen(w)
     # every App string is fixed and short: none may be cut
     cut = [x.full_text() for x in w.settings.findChildren(ElidedLabel) if x.text() != x.full_text()]
     assert cut == []
@@ -328,8 +338,10 @@ def test_word_budgets(qtbot, services):
     settle(qtbot)
     stones = w.settings.stones
     lower = sum(len(visible_words(stones[k])) for k in ("card", "engine", "window"))
-    assert lower <= 19 + 15 + 6
-    assert len(visible_words(w.settings.area.widget())) <= 51
+    assert lower <= 19 + 15 + 9
+    assert len(visible_words(stones["overlay"])) <= 20
+    assert len(visible_words(stones["game"])) <= 8
+    assert len(visible_words(stones["ai"])) <= 20
     services.state = PairState("other_character", services.pairs[0], "Stranger", ())
     w.tabs.setCurrentWidget(w.character)
     w.refresh(live())
@@ -358,7 +370,7 @@ def box_of(window: MainWindow, widget: QWidget) -> tuple[int, int, int, int]:
 
 
 @pytest.mark.parametrize("size", SIZES)
-def test_the_five_boxes(qtbot, services, size):
+def test_the_boxes(qtbot, services, size):
     w = open_settings(qtbot, services, size)
     s = w.settings
     widgets = {**s.stones, "editor": s.pairs.editor}
@@ -367,7 +379,7 @@ def test_the_five_boxes(qtbot, services, size):
 
 @pytest.mark.parametrize("size", SIZES)
 @pytest.mark.parametrize("case", ["rest", "twelve", "missing", "downloading", "refused"])
-def test_no_page_scroll_at_rest(qtbot, services, size, case):
+def test_the_first_screen_holds_what_a_new_player_needs(qtbot, services, size, case):
     status = FakeEngineStatus() if case in ("missing", "downloading") else READY
     w = open_settings(qtbot, services, size, "twelve" if case == "twelve" else "one", status)
     s = w.settings
@@ -379,7 +391,7 @@ def test_no_page_scroll_at_rest(qtbot, services, size, case):
         s._show_status("", "Ctrl+Alt+D is used by Exiled Exchange 2. Choose another key.")
     settle(qtbot)
     check(s)
-    no_page_scroll(w)
+    first_screen(w)
     assert s.status.text() == s.status.full_text()
 
 
@@ -439,9 +451,12 @@ def test_engine_link_scrolls_the_stone_into_view_in_the_tallest_state(qtbot, ser
     w.show_settings("engine")
     settle(qtbot)
     viewport = s.area.viewport()
-    top = s.stones["engine"].mapTo(viewport, QPoint(0, 0)).y()
+    for key in ("engine", "game", "ai"):
+        w.show_settings(key)
+        settle(qtbot)
+        top = s.stones[key].mapTo(viewport, QPoint(0, 0)).y()
+        assert 0 <= top and top + s.stones[key].height() <= viewport.height(), key
     assert s.area.verticalScrollBar().value() > 0
-    assert 0 <= top and top + s.stones["engine"].height() <= viewport.height()
 
 
 def test_pair_links(qtbot, services):
@@ -502,6 +517,16 @@ def test_tab_order(qtbot, services, size):
         s.engine_rollback,
         s.legacy_install,
         s.native_check,
+        s.start_check,
+        s.overlay.key_edit,
+        s.overlay.view_edit,
+        s.overlay.strip_check,
+        s.overlay.opacity.buttons["solid"],
+        s.overlay.text_size.buttons["auto"],
+        s.overlay.reset_button,
+        s.game.log_choose,
+        s.game.prices,
+        s.ai.backend,
     ]
     stops = tab_stops(w)
     # QKeySequenceEdit hands focus to its inner line edit
@@ -683,7 +708,7 @@ def test_bad_code_beside_saved_codes_adds_no_height(qtbot, services):
     page._failed(PobCodeError("That doesn't look like a PoB code."))
     settle(qtbot)
     assert [box_of(w, x)[:2] + box_of(w, x)[3:] for x in parts] == before
-    no_page_scroll(w)
+    first_screen(w)
     check(w.settings)
     assert ed.message.isVisibleTo(w)
     assert ed.message.text() == "✕ That doesn't look like a PoB code."  # whole, not elided

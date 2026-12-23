@@ -3,7 +3,7 @@ Status: approved 2026-12-20. Replaces roadmap 2.3/2.4.
 # Plan: verdict engine (replaces roadmap 2.3 and 2.4)
 
 Author: designer profile, 2026-12-20. User decisions in §9 override any conflicting text below.
-Binding rules: `.hermes.md`. Sources: architecture.md §1, §3, §6; STATUS.md; research 01–05 and
+Binding rules: `AGENTS.md`. Sources: architecture.md §1, §3, §6; STATUS.md; research 01–05 and
 `06-unique-verdict-data.md` (cited as R06 §n). Engine facts below were checked in the installed
 pinned copy `%LOCALAPPDATA%/poe-coach/engine/v0.26.0/` (from `engine/manager.py:123`
 `default_engine_root()` + `active.json`).
@@ -32,6 +32,7 @@ Leave alone: `heuristic.py`, `stages.pick_stage`, `engine/manager.py`, the card'
 code, the `pricing/` plan.
 
 ## 1. Verdict labels
+**Replaced (2026-12-23)** by [decision-engine-plan.md](decision-engine-plan.md) §1. The old kinds stay only in stored JSON.
 
 `VerdictKind` gains two values; the card bar always pairs icon + word (never colour alone; styling
 comes in the later visual pass).
@@ -51,6 +52,7 @@ matches an equipped item. Badges (chips, max 3, in this priority): `Build-enable
 `Needs level N`, `Old 0.5 tree`, `Gear from level N`, `Corrupted`, `Rough`.
 
 ## 2. Decision table (first matching row wins)
+**Replaced (2026-12-23)** by [decision-engine-plan.md](decision-engine-plan.md) §1.3 and §7. Without PoB numbers the answer is "Can't tell", never Rough.
 
 Notation: `G` = guide status of this unique for the matching slot (§4.3): `now | later | earlier |
 not_listed`. `D` = best PoB delta over candidate slots (rings: both; weapons: Weapon 1 / Weapon 2 of
@@ -96,6 +98,7 @@ out, PoB doesn't know the base, or the save is on the 0.5 tree without the add-o
 always shows (row 6). Guide rows 3–5 are definitive without the engine; only the numbers are rough.
 
 ## 3. Card content (lines, order, wording)
+**Replaced (2026-12-23)** by [decision-engine-plan.md](decision-engine-plan.md) §1; the card is `ui/answerview.py`.
 
 Order, top to bottom (each line omitted when empty):
 
@@ -113,7 +116,7 @@ Order, top to bottom (each line omitted when empty):
 12. Footer: `{PoB-checked | Rough} · {stage} · gear {age}` (+ `· Guide pick` for kind `guide_pick`).
 
 Line text is composed in the backend (`verdict/explain.py` → `Verdict.lines`) so the card, CLI and
-Hermes show the same words. The card only maps `kind` → bar word and renders lines in order.
+agents show the same words. The card only maps `kind` → bar word and renders lines in order.
 
 ### Examples (content only)
 
@@ -373,7 +376,7 @@ folder → "watched as My build"; correct R06 §6's Builds path note (§5.1 abov
 
 ## 9. Decisions (user, 2026-12-20)
 
-1. **Guide pick vs a clearly better worn item:** GUIDE PICK, with a warning line showing PoB's numbers (whenever §2 says Worse or Trade-off).
+1. (Refined on 2026-12-22, decision-engine-plan.md §7 and §14.) **Guide pick vs a clearly better worn item:** GUIDE PICK, with a warning line showing PoB's numbers (whenever §2 says Worse or Trade-off).
 2. **My build when there are several PoB2 saves:** the newest save, with a picker to pin one.
 3. **KEEP FOR LATER reach:** no level limit for the guide's uniques; 15 levels for other items (beyond 15, SKIP "Needs level N").
 4. **Copied item with the same name as a worn one but different mods:** update the slot automatically, and the card shows a visible "Updated your <slot>" line.

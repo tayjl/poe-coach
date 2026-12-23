@@ -37,7 +37,7 @@ def svc(tmp_path):
     log = tmp_path / "Client.txt"
     log.write_text("", encoding="utf-8")
     s = Services(db_path=tmp_path / "c.db", client_log=log, engine_root=tmp_path / "eng")
-    status = types.SimpleNamespace(active_version="v1")
+    status = types.SimpleNamespace(state="ready", active_version="v1")
     s._engine = types.SimpleNamespace(status=lambda: status, root=tmp_path / "eng")
     yield s
     s.close()

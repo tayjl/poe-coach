@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import replace
 
 import pytest
+from conftest import verdict
 from PySide6.QtCore import QEvent, QObject, Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QAbstractButton, QWidget
@@ -25,7 +26,7 @@ from poecoach.core.skillspage import GemRow, SkillChange, SkillRow, SkillsPage
 from poecoach.core.treepage import TreePage, TreeRun
 from poecoach.ui.overlay import AWAY_MS, VIEWS, OverlayPanel
 from poecoach.ui.overlay_views import HeadItem, RowItem
-from poecoach.ui.theme import IRON, IRON_DIM
+from poecoach.ui.theme import BONE, BONE_2, GOOD, IRON, IRON_DIM, WARN
 
 SCREENS = {"compact": (1280, 720), "normal": (1920, 1080), "large": (2560, 1440)}
 
@@ -486,6 +487,15 @@ def test_done_names_the_last_stage_only_when_it_is(qtbot, position, hi, sub):
     assert (done.title, done.sub) == (f"Done for Lv 33–{hi}", sub)
 
 
+@pytest.mark.parametrize(("size", "of"), [("normal", "Stage 3 of 4"), ("compact", "3 of 4")])
+def test_a_stage_set_by_hand_says_so(qtbot, size, of):
+    stage = PanelStage(2, 3, 4, "Act 3", 33, 51, True, "Act 4")
+    w = show(qtbot, sample(stage=stage), screen=SCREENS[size])
+    assert w.stage_bar.state == ("Act 3", f"Set by you · {of}")
+    click(w.stage_bar.prev)  # only looking: the sign is about the character's own stage
+    assert w.stage_bar.state[1].startswith("Just looking")
+
+
 def test_disabled_arrows_can_be_seen(qtbot):
     w = show(qtbot, GuidePanel("no_guide"))
     image = w.stage_bar.prev.grab().toImage()
@@ -493,3 +503,110 @@ def test_disabled_arrows_can_be_seen(qtbot):
         image.pixelColor(x, y).name() for x in range(image.width()) for y in range(image.height())
     }
     assert IRON.lower() in seen and IRON_DIM.lower() not in seen
+
+
+# -- the last checked item's answer --------------------------------------------------------------
+
+
+def last(outcome="better", *findings, current=True, name="Dire Grip", **kw) -> LastItem:
+    values = {"slot": "Gloves", "dps_pct": 6.2, "ehp_pct": 1.8, **kw}
+    return LastItem(name, current, verdict(outcome, *findings, **values))
+
+
+ITEM = PanelAdvice("item", "Gloves", "Gloves", None, None, None)
+
+
+@pytest.mark.parametrize(
+    ("item", "said", "colour"),
+    [
+        (last(), "Last item Dire Grip Better · Likely", GOOD),
+        (last("not_yet"), "Last item Dire Grip Not yet · Likely", WARN),
+        (last("cant_tell"), "Last item Dire Grip Can't tell", BONE_2),
+        (last("worse", lead="guide_pick"), "Last item Dire Grip Guide pick", BONE),
+        (last("same", lead="guide_keep"), "Last item Dire Grip Keep your guide pick", BONE),
+        (last(None), "Last item Dire Grip", BONE_2),  # PoB is still checking
+        (last(current=False), "Earlier: Dire Grip Better · Likely", BONE_2),
+    ],
+)
+def test_the_foot_says_the_cards_answer(qtbot, item, said, colour):
+    foot = show(qtbot, sample(last=item)).foot.last
+    assert foot.text() == said and foot.answer[2] == colour
+    assert bool(foot.answer[0]) == bool(foot.answer[1])  # a shape beside every word
+    assert foot.answer[1] in foot.toolTip()
+
+
+@pytest.mark.parametrize("numbers", ["loading", "failed", "no_build"])
+def test_without_numbers_no_answer_is_current(qtbot, numbers):
+    w = show(qtbot, sample(last=last(), numbers=numbers, advice=(ITEM,)))
+    assert w.foot.last.text() == "Earlier: Dire Grip Better · Likely"
+    assert w.foot.last.answer[2] == BONE_2
+    assert "Dire Grip" not in texts(w)
+    w.show_view("gear")
+    assert w.body.view.pops[("gear", "Gloves")].title == "Gloves · the guide wants"
+
+
+def test_no_build_says_cant_tell(qtbot):
+    w = show(qtbot, sample(last=last("cant_tell"), numbers="no_build"))
+    assert w.foot.last.text() == "Last item Dire Grip Can't tell"
+
+
+def test_item_advice_row_opens_the_comparison(qtbot):
+    w = show(qtbot, sample(last=last(), advice=(ITEM, *sample().advice)))
+    row = rows(w)[3]
+    assert (row.spec.figure, row.spec.title, row.spec.sub) == (
+        "+6% DPS",
+        "Wear Dire Grip",
+        "Gloves · Better · Likely",
+    )
+    assert rows(w)[4].spec.title == "Ring 2: add fire resistance"
+    click(row)
+    assert w.view == "gear" and w.body.pop_key == ("gear", "Gloves")
+    w.set_panel(sample(last=last(dps_pct=-4, ehp_pct=12), advice=(ITEM,)))
+    w.show_view("next")
+    assert rows(w)[3].spec.figure == "+12% EHP"
+    w.set_panel(sample(last=last(dps_pct=0, ehp_pct=None), advice=(ITEM,)))
+    assert (rows(w)[3].spec.figure, rows(w)[3].spec.mark) == ("", "▲")
+
+
+def test_advice_for_a_slot_without_a_row_opens_at_the_top(qtbot):
+    advice = (replace(ITEM, slot="Charm 1", label="Charm 1"),)
+    w = show(qtbot, sample(last=last(slot="Charm 1"), advice=advice))
+    click(rows(w)[3])
+    assert w.body.pop_key == ("last", "Charm 1") and w.body.box is not None
+
+
+def test_no_answer_outside_the_foot_while_looking(qtbot):
+    w = show(qtbot, sample(last=last(), advice=(ITEM,)))
+    w.step_stage(1)
+    for view in VIEWS:
+        w.show_view(view)
+        pops = [p.title + str(p.lines) for p in w.body.view.pops.values()]
+        assert not any("Better" in t or "Dire Grip" in t for t in (texts(w), *pops))
+    assert w.foot.last.text() == "Last item Dire Grip Better · Likely"
+
+
+@pytest.mark.parametrize(
+    ("screen", "text", "size", "k"),
+    [
+        ((1920, 1080), "large", (420, 670), 1.15),
+        ((1280, 720), "large", (342, 446), 1.15),
+        ((2560, 1440), "normal", (360, 640), 1.0),
+        ((1280, 720), "normal", (300, 446), 1.0),
+    ],
+)
+def test_text_size(qtbot, screen, text, size, k):
+    w = show(qtbot, screen=screen)
+    w.set_text(text)
+    assert (w.width(), w.height(), w.body.m.k) == (*size, k)
+    w.set_text("auto")
+    w.set_screen(1920, 1080)
+    assert w.width() == 360
+
+
+def test_next_view_goes_round(qtbot):
+    w = show(qtbot)
+    seen = []
+    for _ in range(5):
+        w.next_view()
+        seen.append(w.view)
+    assert seen == ["gear", "skills", "tree", "next", "gear"]

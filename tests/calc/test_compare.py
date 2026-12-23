@@ -7,23 +7,12 @@ from xml.etree import ElementTree
 import pytest
 from pobhelpers import FIXTURES
 
-from poecoach.calc.compare import SlotDelta, best, candidate_slots, compare, weigh
+from poecoach.calc.compare import candidate_slots, compare
 from poecoach.calc.engine import EngineError
 from poecoach.ingest.pobxml import penalty_for_act, set_resistance_penalty
 
 ITEMS = Path(__file__).parent.parent / "fixtures" / "items"
 ELEMENTS = ("Fire", "Cold", "Lightning", "Chaos")
-
-
-def _delta(slot, dps, ehp):
-    zero = dict.fromkeys(ELEMENTS, 0)
-    return SlotDelta(slot, dps, ehp, 0, 0, zero, zero)
-
-
-def _best_slot(deltas):
-    picked = best(deltas)
-    assert picked is not None
-    return picked.slot
 
 
 # -- pure ------------------------------------------------------------------------------------
@@ -51,55 +40,6 @@ def test_candidate_slots():
     assert candidate_slots("Shields", 2) == ("Weapon 2 Swap",)
     assert candidate_slots("Helmets") == ()
     assert candidate_slots(None) == ()
-
-
-@pytest.mark.parametrize(
-    ("dps", "ehp", "expected"),
-    [
-        (4, -30, "worse"),
-        (-25.9, 4.1, "worse"),
-        (4.9, -16.4, "worse"),
-        (13.2, -8.5, "trade_off"),
-        (-31.2, 29.1, "trade_off"),
-        (5, -2.1, "better"),
-        (0, 9.4, "better"),
-        (20, -5, "better"),
-        (0, 0, "same"),
-        (2.9, -2.9, "same"),  # inside the dead band
-        (3, 0, "better"),  # on its edge
-        (0, -3, "worse"),
-        (-100, 50, "worse"),  # nothing left of one side: no math error
-        (-100, -100, "worse"),
-    ],
-)
-def test_weigh(dps, ehp, expected):
-    assert weigh(dps, ehp)[0] == expected
-
-
-def test_weigh_is_symmetric():
-    # Swapping back is the inverse change, so it must give the mirrored answer and net.
-    mirror = {"better": "worse", "worse": "better", "same": "same", "trade_off": "trade_off"}
-    for dps, ehp in [(13.2, -8.5), (4.9, -16.4), (20, 0), (50, 50)]:
-        back = [(100 / (100 + x) - 1) * 100 for x in (dps, ehp)]
-        answer, net = weigh(dps, ehp)
-        answer_back, net_back = weigh(*back)
-        assert answer_back == mirror[answer] and net_back == pytest.approx(-net)
-
-
-def test_best_orders_by_answer_then_net():
-    # A gain on one side no longer hides a loss on the other.
-    assert _best_slot([_delta("Ring 1", 6, -3), _delta("Ring 2", -1, 4)]) == "Ring 2"
-    assert _best_slot([_delta("Ring 1", 22.1, -8.1), _delta("Ring 2", 22.1, 0)]) == "Ring 2"
-    # Both Better: the larger net wins. Then Better > trade-off > same > worse.
-    assert _best_slot([_delta("Ring 1", 30, 0), _delta("Ring 2", 60, -10)]) == "Ring 2"
-    assert _best_slot([_delta("Ring 1", 40, -15), _delta("Ring 2", 4, 0)]) == "Ring 2"
-    assert _best_slot([_delta("Ring 1", 0, 0), _delta("Ring 2", 13, -9)]) == "Ring 2"
-    assert _best_slot([_delta("Ring 1", 4, -30), _delta("Ring 2", 0, 0)]) == "Ring 2"
-    assert _best_slot([_delta("Ring 1", 5, 1), _delta("Ring 2", 2, 9)]) == "Ring 2"
-    # weapon slots: the one that loses less when both are worse
-    assert _best_slot([_delta("Weapon 1", -30, 0), _delta("Weapon 2", -10, 0)]) == "Weapon 2"
-    assert _best_slot([_delta("Ring 1", 3, 3), _delta("Ring 2", 3, 3)]) == "Ring 1"  # tie: first
-    assert best([]) is None
 
 
 def test_facts_pob_did_not_give_stay_unknown():
@@ -132,10 +72,6 @@ def test_facts_pob_did_not_give_stay_unknown():
     assert d.minion_limit is None
 
 
-def test_a_slot_that_loses_the_skill_is_picked_last_and_only_returned_when_all_do():
-    assert _best_slot([_delta("Weapon 1", None, 50), _delta("Weapon 2", -90, 0)]) == "Weapon 2"
-
-
 # -- engine ----------------------------------------------------------------------------------
 
 
@@ -158,7 +94,7 @@ def test_jane_lich_resists_match_the_gui_saved_values(load_fixture, capsys):
 
 
 @pytest.mark.pob
-def test_ring_is_checked_in_both_slots_and_best_is_returned(pob_client, load_fixture):
+def test_ring_is_checked_in_both_slots(pob_client, load_fixture):
     load_fixture("jane_lich.xml")
     deltas = compare(pob_client, _ring(), candidate_slots("Rings"))
     assert [d.slot for d in deltas] == ["Ring 1", "Ring 2"]
@@ -166,9 +102,6 @@ def test_ring_is_checked_in_both_slots_and_best_is_returned(pob_client, load_fix
         assert set(d.resists) == set(ELEMENTS)
         # gap is the distance to PoB's cap, which is 75 for elements on this build
         assert d.resist_gap["Fire"] == 75 - d.resists["Fire"]
-    pick = best(deltas)
-    assert pick is not None and pick in deltas
-    assert max(pick.dps_pct, pick.ehp_pct) == max(max(d.dps_pct, d.ehp_pct) for d in deltas)
 
 
 @pytest.mark.pob

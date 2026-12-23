@@ -51,7 +51,7 @@ from poecoach.ui.theme import (
     font,
 )
 from poecoach.ui.treecanvas import TreeCanvas
-from poecoach.ui.widgets import DASH, set_props, v4_label
+from poecoach.ui.widgets import DASH, set_props, stage_sign, v4_label
 
 if TYPE_CHECKING:  # types only: at run time the UI imports core.services
     from poecoach.core.treepage import TreePage as TreeData
@@ -729,9 +729,7 @@ class TreePage(QWidget):
         level = mine.level if mine and mine.level is not None else pair.level
         who = (mine and mine.ascendancy) or pair.class_
         sub = " · ".join(s for s in (who, f"Level {level}" if level is not None else None) if s)
-        stage = (mine and mine.stage_label) or ""
-        if stage.isupper():  # guide files shout
-            stage = stage.capitalize()
+        stage = stage_sign(mine and mine.stage_label, self._services.page_data().panel)
         where = " · ".join(s for s in (stage, mine.zone if mine else None) if s)
         self.plate.set_character(pair.character, sub or DASH, where)
         return mine

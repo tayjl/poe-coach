@@ -6,6 +6,7 @@ import pytest
 from poecoach.core.models import (
     SCHEMA,
     ActionSource,
+    Answer,
     AttributeDelta,
     BuildState,
     BuildStats,
@@ -15,15 +16,18 @@ from poecoach.core.models import (
     CaptureResult,
     CaptureSlot,
     CardHistoryRow,
+    Certainty,
     Confidence,
     EngineState,
     EngineStatus,
     Estimate,
+    Finding,
     GuideRef,
     LiveState,
     Method,
     NextAction,
     NumberSource,
+    Outcome,
     PriceBand,
     QuestRow,
     QuestSummary,
@@ -202,14 +206,14 @@ def test_live_state_ascendancy_round_trips_and_defaults_to_none():
 
 def test_wrong_schema_rejected():
     data = json.loads(TIER.to_json())
-    data["schema"] = "poecoach/5"
+    data["schema"] = "poecoach/6"
     with pytest.raises(ValueError):
         RareTier.from_json(json.dumps(data))
 
 
-@pytest.mark.parametrize("old", ["poecoach/1", "poecoach/2", "poecoach/3"])
-def test_schema_is_v4_and_older_dicts_load(old):
-    assert SCHEMA == "poecoach/4"
+@pytest.mark.parametrize("old", ["poecoach/1", "poecoach/2", "poecoach/3", "poecoach/4"])
+def test_schema_is_v5_and_older_dicts_load(old):
+    assert SCHEMA == "poecoach/5"
     data = json.loads(TIER.to_json())
     data["schema"] = old
     assert RareTier.from_dict(data) == TIER
@@ -221,7 +225,22 @@ def test_schema_is_v4_and_older_dicts_load(old):
     assert row.verdict is None
     verdict = Verdict.from_dict({"schema": old, "kind": "skip", "method": "pob"})
     assert (verdict.main_skill, verdict.extra_dps) == (None, ())
+    assert (verdict.answer, verdict.guide_match) == (None, None)
     assert BuildStats.from_dict({"schema": old, "dps": 12.5}).dps == 12.5
+
+
+def test_a_verdict_carries_its_answer():
+    a = Answer(
+        Outcome.NOT_YET,
+        certainty=Certainty.LIKELY,
+        slot="Belt",
+        then=Outcome.BETTER,
+        findings=(Finding("level", "gate", before=50, need=60),),
+        checks_done=True,
+    )
+    v = Verdict(VerdictKind.LATER, Method.POB, answer=a, guide_match=(2, 3))
+    assert Verdict.from_json(v.to_json()) == v
+    assert v.to_dict()["answer"]["outcome"] == "not_yet"
 
 
 def test_unknown_dps_is_null_never_zero():

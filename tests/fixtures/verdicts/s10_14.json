@@ -7,10 +7,6 @@
   "expected": {
     "dps_pct": 0.0,
     "ehp_pct": 15.1,
-    "today": {
-      "kind": "sidegrade",
-      "code": "replaces_guide_pick"
-    },
     "answer": {
       "outcome": "better",
       "lead": "guide_keep"

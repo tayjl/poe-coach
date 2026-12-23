@@ -1,4 +1,4 @@
-"""Shared contract models (architecture.md §3). JSON carries `"schema": "poecoach/4"`."""
+"""Shared contract models (architecture.md §3). JSON carries `"schema": "poecoach/5"`."""
 
 from __future__ import annotations
 
@@ -7,9 +7,9 @@ from dataclasses import dataclass, field, fields
 from enum import StrEnum
 from typing import Any, Self
 
-SCHEMA = "poecoach/4"
-# /1 to /3 rows and CLI output still load; only /4 is written
-_READABLE_SCHEMAS = ("poecoach/1", "poecoach/2", "poecoach/3", SCHEMA)
+SCHEMA = "poecoach/5"
+# /1 to /4 rows and CLI output still load (their verdicts have no answer); only /5 is written
+_READABLE_SCHEMAS = ("poecoach/1", "poecoach/2", "poecoach/3", "poecoach/4", SCHEMA)
 
 
 class VerdictKind(StrEnum):
@@ -23,7 +23,7 @@ class VerdictKind(StrEnum):
 
 
 class Method(StrEnum):
-    ROUGH = "rough"
+    ROUGH = "rough"  # no PoB numbers; a verdict without an answer was a guess (before /5)
     POB = "pob"
 
 
@@ -322,6 +322,10 @@ class Verdict(_Model):
     chips: tuple[str, ...] = ()  # badges for the card, max 3, in priority order (§1)
     main_skill: str | None = None  # the skill dps_pct is about
     extra_dps: tuple[tuple[str, float | None], ...] = ()  # (skill, dps_pct)
+    # The decision engine's answer; `kind` is derived from it. None = PoB is still checking, or a
+    # verdict from before /5.
+    answer: Answer | None = None
+    guide_match: tuple[int, int] | None = None  # (has, wants): the guide's mods on a rare or magic
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> Self:
@@ -361,6 +365,8 @@ class Verdict(_Model):
             chips=tuple(data.get("chips", ())),
             main_skill=data.get("main_skill"),
             extra_dps=tuple((name, pct) for name, pct in data.get("extra_dps", ())),
+            answer=_opt(Answer, data.get("answer")),
+            guide_match=tuple(match) if (match := data.get("guide_match")) else None,
         )
 
 
@@ -710,7 +716,7 @@ class CalibrationResult(_Model):
 class StatDelta(_Model):
     life: int = 0
     es: int = 0
-    ehp: float = 0.0
+    ehp: float | None = None  # None: PoB has no usable number
     dps_pct: float = 0.0
     res: dict[str, float] = field(default_factory=dict)
 
@@ -720,7 +726,7 @@ class StatDelta(_Model):
         return cls(
             life=data.get("life", 0),
             es=data.get("es", 0),
-            ehp=data.get("ehp", 0.0),
+            ehp=data.get("ehp"),
             dps_pct=data.get("dps_pct", 0.0),
             res=dict(data.get("res") or {}),
         )
@@ -920,7 +926,7 @@ class BuildStats(_Model):
     es: int = 0
     mana: int = 0
     spirit: int = 0
-    ehp: float = 0.0
+    ehp: float | None = None  # None: PoB has no usable number
     dps: float | None = None  # None: unknown
     dps_label: str = "DPS"
     str_: int = 0
@@ -957,7 +963,7 @@ class BuildStats(_Model):
             es=data.get("es", 0),
             mana=data.get("mana", 0),
             spirit=data.get("spirit", 0),
-            ehp=data.get("ehp", 0.0),
+            ehp=data.get("ehp"),
             dps=data.get("dps"),
             dps_label=data.get("dps_label", "DPS"),
             str_=data.get("str", 0),

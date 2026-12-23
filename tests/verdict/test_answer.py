@@ -129,6 +129,18 @@ def test_ex05_bow_stops_the_skill():
     assert (a.findings[0].code, a.findings[0].subject) == ("skill_stops", "Earthshatter")
 
 
+@pytest.mark.parametrize(("dps", "ehp"), [(-45, -47), (0, 0), (30, 20)])
+def test_an_item_the_main_skill_cannot_use_is_worse_and_says_why(dps, ehp):
+    # cold rising to its need would read Better on its own: it is the other weapon set's doing
+    s = slot(dps, ehp, falls_back=("Earthshatter", 2), resists=resists(cold=(60, 75)))
+    a = answer(facts(s))
+    assert (a.outcome, a.certainty) == (W, LIKELY)
+    assert subjects(a, "falls_back") == ["Earthshatter"]
+    assert (a.findings[0].code == "falls_back") is (dps >= 0)
+    # a slot that can use it is the one to talk about
+    assert answer(facts(s, slot(-5, -5, "Weapon 2"))).slot == "Weapon 2"
+
+
 def test_ex06_damage_ring():
     assert answer(facts(slot(13.2, -8.5))).outcome is T
 

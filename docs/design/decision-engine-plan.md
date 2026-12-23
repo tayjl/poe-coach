@@ -36,7 +36,8 @@ change the answer. No AI, no price.
 ### 1.1 Three kinds of fact
 | Fact | Treatment | Source |
 |---|---|---|
-| Main skill has no number after the swap | **Gate**: Worse, "Stops {skill}" | worker NO_DPS [C calc/worker/headless.lua:220-221] |
+| Main skill has no number after the swap, in any weapon set | **Gate**: Worse, "Stops {skill}" | worker `stops` |
+| Main skill can't use the item, but another weapon set can use the skill (§14, 2026-12-23) | **Gate**: always Worse, with that set's lower DPS and "{skill} falls back to weapon set 2". Never a gain: a stronger spare weapon is not the item's doing | worker `falls_back` |
 | Item level above character level | **Gate**: Not yet | parsed item; PoB ignores it [E1] |
 | Str/Dex/Int newly short, for this item, a gem or other gear | **Gate**: Not yet, "14 Dexterity short" | `ReqX` against `X` [E3] |
 | Spirit newly short, or shorter than before | **Gate**: Not yet, "an aura turns off" | `SpiritUnreserved` [E1] |
@@ -156,7 +157,8 @@ Until labels exist, `Sure` never rests on a weight or the ratio. Only two kinds 
 1. **The main skill stops** in every legal slot, and the build had a number before.
 2. **One-sided**: Better with nothing measured going down, or Worse with nothing measured going up, beyond 0.5% rounding.
    "Measured" is DPS, chosen extra skills, EHP, movement, the five max hits, four resistances, mana, mana and life regeneration,
-   energy shield recharge, leech and stun threshold. A number missing on one side counts as a loss. An unread or conditional line
+   energy shield recharge, leech, stun threshold, mana cost per second (higher is worse) and the
+   minion limit. A number missing on one side counts as a loss. An unread or conditional line
    that could tip it (on the worn item for Better, on the new item for Worse) also rules it out.
 
 Both also need: the ±1 point test holds; gear at most 5 levels old; Spirit and attributes not already short in the base build; no
@@ -307,7 +309,7 @@ class Lead(StrEnum):      BUILD="build"; GUIDE_PICK="guide_pick"; GUIDE_KEEP="gu
 
 class Finding(_Model):
     code: str                     # skill_stops | level | attribute | spirit | resist_below_need | resist_drop | mana | side_loss | extra_skill |
-                                  # condition | unread | close_call | old_gear | runes | grants | no_build | no_engine | main_skill | other_set | ...
+                                  # condition | worn_condition | unread | close_call | old_gear | runes | grants | no_build | no_engine | main_skill | other_set | ...
     role: str                     # gate | weighed | note | refuse
     subject: str | None = None    # "fire", "dex", "Earthshatter", "low life"
     before: float | None = None   # None = unknown, never 0
@@ -350,6 +352,12 @@ class Answer(_Model):
 | PoB itself is wrong or behind a patch | We can only be as right as PoB. Show the engine version; calibration lowers certainty |
 
 ## 13. Build steps
+**State (2026-12-23): steps 1 to 9 are built; step 10 waits for a public test version.** Where the code differs from the text below:
+- Step 7 lives in `verdict/certainty.py`, called through `Services.finish_checks` after the first answer is on screen. Not proven:
+  "p95 rises by at most 10 ms under load".
+- Step 8 is `calc/statrank.py`; the player opens it with "Best stats" on a pinned item on the Character page.
+- Step 9 is `calc/pairs_search.py`; "What would make this work?" is in the pinned card's detail. Its partners are the items copied
+  in the last 7 days whose answer wasn't Worse or Can't tell, at most 6 (`Services._partners`).
 Every step also runs `uv run ruff check . && uv run ruff format --check .` and `uv run pytest -q`.
 ### Step 1: stop the one-sided "Upgrade" (backend; stands alone, no schema or UI change)
 - Files: `calc/compare.py:131-136` (`best`), `verdict/decide.py:78, 93-101, 112-143`, `core/services.py:3608-3652` (`_judge`),
@@ -436,7 +444,6 @@ Every step also runs `uv run ruff check . && uv run ruff format --check .` and `
 - Accept: off by default; nothing leaves the PC without the player's own action; our answer is never shown before a blind choice;
   tuning and reporting use different players. Until every bar in §8.2 is met: Sure stays as §6.1 and no accuracy claim is made.
 
-After step 5, update `docs/design/verdict-engine.md` §2, §3 and §9.1 to match (step 1 already changes the row 3 warning there).
 
 ## 14. Decided (owner, 2026-12-22)
 | Question | Owner's words | What it means here |
@@ -444,5 +451,6 @@ After step 5, update `docs/design/verdict-engine.md` §2, §3 and §9.1 to match
 | Who leads when guide and build disagree? | "uniques from guides should override, but everything else should prioritise the engine." | §7. Refines §9.1 of 2026-12-20: only uniques wanted now lead, and the build's numbers always show |
 | No PoB numbers: rough answer or "Can't tell"? | "sure, show can't tell." | §6.2: Can't tell, the guide's line and one fix. Rough goes in step 5 |
 | Who labels the benchmark? | "i don't unfortunately" (knows no experienced players) | §8: proof without people first, limited Sure (§6.1), blind opt-in labels later (step 10), no accuracy claim until then |
+| Wrong weapon, but the skill still works from the other weapon set (2026-12-23)? | "Show the lower DPS" | §1.1: "Stops" only when no weapon set can use the skill. Replaces §10 rows 5 and 12: Titan's bow is Worse, Likely, -45% DPS, because his spare mace is in set 2 |
 
 No open question. Case 9 of §7 (a rare against a worn guide pick) is our reading of "should override"; it is one row to switch.

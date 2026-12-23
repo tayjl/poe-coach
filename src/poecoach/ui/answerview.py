@@ -10,7 +10,7 @@ from __future__ import annotations
 import math
 import re
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -26,8 +26,18 @@ from PySide6.QtGui import (
 )
 from PySide6.QtWidgets import QFrame, QLabel, QPushButton, QToolButton, QWidget
 
-from poecoach.core.models import Answer, Certainty, Finding, Lead, Outcome
+from poecoach.core.models import (
+    Answer,
+    Certainty,
+    Finding,
+    Lead,
+    Outcome,
+    PriceBand,
+    RareTier,
+)
+from poecoach.core.services import NO_STAGE
 from poecoach.ui.ornament import dashed_path, ring_path
+from poecoach.ui.prices import worth_saying, worth_text
 from poecoach.ui.theme import (
     BAD,
     BLOCK,
@@ -51,7 +61,7 @@ from poecoach.ui.theme import (
     apply_font,
     font,
 )
-from poecoach.ui.widgets import DASH, ElidedLabel, MarkLabel
+from poecoach.ui.widgets import DASH, SET_BY_YOU, ElidedLabel, MarkLabel, stage_name
 
 WIDTH, REST_HEIGHT, EDGE = 300, 180, 2
 X, RIGHT = 14, 286  # the content column
@@ -77,25 +87,42 @@ ANSWERS = {
 GUIDE_WORDS = {Lead.GUIDE_PICK: "★ Guide pick", Lead.GUIDE_KEEP: "★ Keep your guide pick"}
 CHECKING = "Checking…"
 NO_GUIDE = "No guide"
-NO_GUIDE_INFO = (
-    "No guide found, so this only checks resistances. "
-    "Load a build in the game's Build Planner for guide-aware advice."
-)
+NO_GUIDE_INFO = "Load a build in the game's Build Planner to see what your guide says about items."
+NO_STAGE_INFO = "Your guide has no stage for your level yet."
 COPY_AGAIN = "Copy the item again"
+OTHER_BUILD = "This was for another build"
 
-# refusal code -> (the one fix, why the numbers are dashes). Other codes get the last pair.
+# refusal code (verdict/explain.py REFUSALS has them all) -> (the one fix, why the numbers are
+# dashes). Other codes get the last pair.
 REFUSALS = {
     "unidentified": ("Identify it first", "No numbers for an unidentified item"),
     "no_build": ("Add your build", "poe-coach has no build to compare with"),
+    "bad_build": ("PoB can't load your build", "Path of Building can't load your build"),
+    "tree_version": ("Tree not in PoB", "Path of Building lacks your tree version"),
+    "legacy_tree": ("Add the 0.5 tree in Settings", "Your build is on the old 0.5 tree"),
     "main_skill": ("Pick a main skill", "No main skill is picked"),
+    "main_skill_gone": ("Pick a main skill", "Your main skill is gone from your build"),
+    "no_skill": ("No damage skill found", "Path of Building found no damage skill in your build"),
     "no_dps": ("No DPS number", "Path of Building has no DPS number for {}"),
-    "no_engine": ("No PoB numbers", "Path of Building gave no numbers"),
+    "no_engine": ("Install PoB in Settings", "Path of Building isn't installed"),
     "no_numbers": ("No PoB numbers", "Path of Building gave no numbers"),
+    "timeout": ("PoB too slow, copy it again", "Path of Building took too long"),
+    "crashed": ("PoB stopped, copy it again", "Path of Building stopped during the check"),
+    "weapon_set": ("Weapon set not known", "It isn't known which one your main skill uses"),
+    "needs_one_hander": ("Needs a one-hander", "You wear a two-handed weapon"),
+    "needs_bow": ("Needs a bow", "Quivers only go with a bow"),
+    "illegal_slot": ("Not with your weapon", "It can't be held with your main hand"),
+    "unknown_base": ("Base not in PoB", "Path of Building doesn't know this base"),
+    "worn_unknown": ("Worn item not in PoB", "Path of Building doesn't know what you wear there"),
+    "not_compared": ("Not compared yet", "This kind of item isn't compared yet"),
     "unread": ("PoB can't read a line", "{}"),
     "grants": ("No number for {}", "Path of Building gives {} no number"),
     "stage": ("Set your stage", "The answer depends on your stage"),
-    "other_set": ("Not compared: other weapon set", "Only your active weapon set is compared"),
+    "other_set": ("In your other weapon set", "Only your active weapon set is compared"),
 }
+FIX_ASK = "What would make this work?"
+FIX_LOOKING = "Trying it with your recent items"
+FIX_NONE = "Nothing you copied lately makes it work"
 UNKNOWN_REFUSAL = ("Can't check this item", "No numbers")
 
 SIDE_LOSSES = {
@@ -110,7 +137,10 @@ SIDE_LOSSES = {
     "max_hit_cold": "Lower max cold hit",
     "max_hit_lightning": "Lower max lightning hit",
     "max_hit_chaos": "Lower max chaos hit",
+    "mana_cost": "Skills cost more mana",
+    "minion_limit": "Fewer minions",
 }
+CONDITIONS = ("condition", "worn_condition")  # on the new item, on the worn one
 UNCHECKED = {
     "level": "level",
     "attributes": "attributes",
@@ -128,7 +158,22 @@ UNCHECKED = {
     "calibration": "calibration",
     "stage": "stage",
 }
-GATE_ORDER = ("level", "attribute", "spirit")
+WOULD_BE = {"better": "Better", "worse": "Worse", "trade_off": "Trade-off", "same": "Same"}
+GATE_ORDER = ("level", "attribute", "attribute_at_least", "spirit")
+# What a guide-led card must show, in this order; with `replaces_guide`, unread lines and the
+# unchecked facts that could stop the player from wearing it.
+MUST_SHOW = (
+    "skill_stops",
+    "falls_back",
+    "resist_below_need",
+    "other_character",
+    *GATE_ORDER,
+    "attribute_check",
+    "grants_lost",
+    "comes_off",
+    "ignored",
+)
+MUST_CHECK = ("level", "attributes", "spirit", "stage")
 RARITY = {"normal": R_NORMAL, "magic": R_MAGIC, "rare": R_RARE, "unique": R_UNIQUE}
 SHORT_SLOT = {"Body Armour": "Body"}  # the one slot name too wide for its cell
 
@@ -189,7 +234,7 @@ class _Marked:
             x += advance
 
 
-class _Label(_Marked, MarkLabel):
+class ShapeLabel(_Marked, MarkLabel):
     pass
 
 
@@ -210,11 +255,15 @@ class AnswerView:
     life: int | None = None
     es: int | None = None
     compared_to: str | None = None  # "Eagle Loop (Rare)"
-    stage: str | None = None  # None: no guide
+    stage: str | None = None  # None: no guide, or
+    no_stage: bool = False  # a guide with nothing for the character now
     set_by_hand: bool | None = None
     main_skill: str | None = None
     guide_matches: tuple[int, int] | None = None  # rares and magic: (hits, total)
-    guide_stage: str | None = None  # the act a later/earlier guide unique belongs to
+    worth: PriceBand | RareTier | None = None
+    fixable: bool = False  # another item could turn the answer: offer to look for it
+    guide: str | None = None  # uniques: now | later | earlier | not_listed
+    guide_stage: str | None = None  # when a later or earlier guide unique is worn: "Act 4"
     pending: bool = False
     outdated: bool = False
     not_saved: bool = False
@@ -230,20 +279,16 @@ class _Line:
     colour: str = BONE_2
 
 
-def _round(x: float) -> int:
+def whole(x: float) -> int:
     """Half away from zero: −8.5 reads −9."""
     return int(math.copysign(math.floor(abs(x) + 0.5), x))
 
 
-def _pct(x: float) -> str:
-    n = _round(x)
+def pct_text(x: float) -> str:
+    n = whole(x)
     if n > 999:
         return ">999%"
     return f"{'+' if n > 0 else '−' if n < 0 else ''}{abs(n)}%"
-
-
-def _sentence(text: str) -> str:
-    return text.capitalize() if text.isupper() else text
 
 
 def _word(outcome: Outcome) -> str:
@@ -282,7 +327,9 @@ def _gates(findings: list[Finding]) -> str:
             parts.append(f"Needs level {f.need:.0f}{far}" if f.need is not None else "Level short")
         else:
             what = "Spirit" if f.code == "spirit" else str(f.subject)
-            parts.append(f"{f.after:.0f} {what}" if f.after is not None else f"{what} short")
+            least = "+" if f.code == "attribute_at_least" else ""
+            known = f.after is not None
+            parts.append(f"{f.after:.0f}{least} {what}" if known else f"{what} short")
     # "short" is said once; "Needs level 60" already says it for the rest
     if parts and found[0].code != "level" and not parts[-1].endswith("short"):
         parts[-1] += " short"
@@ -297,11 +344,31 @@ def _key(f: Finding) -> str:
     return f"{f.code}:{f.subject}"
 
 
+def _when(name: str) -> str:
+    """PoB's name for a condition: "KilledRecently" -> "if killed recently"."""
+    words = re.sub(r"(?<=[a-z])(?=[A-Z])", " ", name).replace(":", " ").lower()
+    return f"on {words}" if words.startswith(("low ", "full ")) else f"if {words}"
+
+
+def _only_counts(found: Sequence[Finding]) -> str:
+    """All conditions in one line: one mod alone can name nine of them ("Affected by Ailments")."""
+    phrases = [_when(str(f.subject)) for f in found]
+    ifs = [p.removeprefix("if ") for p in phrases if p.startswith("if ")]
+    parts = [p for p in phrases if not p.startswith("if ")]
+    if ifs:
+        *most, last = ifs
+        parts.append("if " + (f"{', '.join(most)} or {last}" if most else last))
+    whose = "Yours only" if found[0].code == "worn_condition" else "Only"  # `found` is of one code
+    return f"{whose} counts {' or '.join(parts)}"
+
+
 def _say(f: Finding) -> str:
     """One finding in the card's words; empty for one that has none."""
     match f.code:
         case "skill_stops":
             return f"⚠ Stops {f.subject}"
+        case "falls_back":
+            return f"⚠ {f.subject} falls back to weapon set {f.after:.0f}" if f.after else ""
         case "resist_below_need" | "resist_drop":
             if f.after is None or f.need is None:
                 return ""
@@ -312,9 +379,14 @@ def _say(f: Finding) -> str:
         case "mana" | "side_loss":
             return SIDE_LOSSES.get(str(f.subject), "")
         case "extra_skill":
-            return f"{f.subject} {_pct(f.after)} DPS" if f.after is not None else ""
-        case "condition":
-            return f"Only counts on {f.subject}"
+            return f"{f.subject} {pct_text(f.after)} DPS" if f.after is not None else ""
+        case "condition" | "worn_condition":
+            return _only_counts([f])
+        case "condition_better" | "condition_worse" | "condition_trade_off" | "condition_same":
+            return f"{WOULD_BE[f.code.removeprefix('condition_')]} {_when(str(f.subject))}"
+        case "runes_better" | "runes_trade_off" | "runes_same":
+            what = str(f.subject).replace("_", " and ")
+            return f"{WOULD_BE[f.code.removeprefix('runes_')]} with the same {what}"
         case "unread":
             return f"PoB doesn't count: {f.subject}"
         case "close_call":
@@ -332,31 +404,63 @@ def _say(f: Finding) -> str:
             return f"Grants {f.subject}"
         case "grants_lost":
             return f"Loses {f.subject}"
-        case "level" | "attribute" | "spirit":
+        case "attribute_check":
+            return f"Check your {f.subject}"
+        case "comes_off":
+            return f"{f.subject} comes off"
+        case "ignored":
+            return f"Not counted: your saved {f.subject}"
+        case "other_character":
+            return f"Compared for {f.subject}"
+        case "old_tree":
+            return "On the old 0.5 tree"
+        case "level" | "attribute" | "attribute_at_least" | "spirit":
             return _gates([f])
     return ""
 
 
-def _unchecked(findings: tuple[Finding, ...]) -> str:
+def _unchecked(findings: tuple[Finding, ...], only: tuple[str, ...] = ()) -> str:
     subjects = [str(f.subject) for f in findings if f.code == "unchecked"]
-    names = [UNCHECKED.get(s, s) for s in subjects]
+    names = [UNCHECKED.get(s, s) for s in subjects if not only or s in only]
     return f"Not checked: {', '.join(dict.fromkeys(names))}" if names else ""
 
 
 def warnings_of(a: Answer) -> list[_Line]:
     """Everything a guide-led card must show, in the spec's order."""
     out = [
-        _Line(_key(f), _say(f), WARN)
-        for code in ("skill_stops", "resist_below_need")
+        _Line(_key(f), f"⚠ {_say(f).removeprefix('⚠ ')}", WARN)
+        for code in MUST_SHOW
         for f in a.findings
         if f.code == code and _say(f)
     ]
     if a.replaces_guide:
         out.append(_Line("replaces", f"⚠ Replaces {a.replaces_guide}", WARN))
     out += [_Line(_key(f), f"⚠ {_say(f)}", WARN) for f in a.findings if f.code == "unread"]
-    if text := _unchecked(a.findings):
+    if text := _unchecked(a.findings, MUST_CHECK):
         out.append(_Line("unchecked", f"⚠ {text}", WARN))
     return out
+
+
+def fix_text(pair: Any) -> str:
+    """A pair of items found by the search: only ever "if you still have it"."""
+    if pair is None:
+        return FIX_NONE
+    numbers = f"{pct_text(pair.dps_pct)} DPS · {pct_text(pair.ehp_pct)} EHP"
+    return f"{_word(Outcome.BETTER)} if you still have {pair.partner}: {numbers}"
+
+
+def notes_of(view: AnswerView) -> list[str]:
+    """Row B, then every finding in the card's words: what the Loot page lists."""
+    a = view.answer
+    texts = [row_b(view)[0]]
+    if a is not None:
+        for f in a.findings:
+            if f.code in CONDITIONS:  # said once, for all of them
+                texts.append(_only_counts([g for g in a.findings if g.code == f.code]))
+            elif f.role != "refuse":
+                texts.append(_say(f).removeprefix("⚠ "))
+        texts.append(_unchecked(a.findings))
+    return [t for t in dict.fromkeys(texts) if t]
 
 
 def _fit_warnings(a: Answer) -> tuple[str, list[_Line]]:
@@ -394,9 +498,14 @@ def row_a(a: Answer) -> tuple[str, str, set[str]]:
             continue
         if first.code == "unread":
             return "PoB doesn't count a line", BONE_2, set()  # the line itself is in the detail
+        if first.code in CONDITIONS:
+            if len(same) > 2:  # the detail says when
+                whose = "Some of your mods" if first.code == "worn_condition" else "Some mods"
+                return f"{whose} don't always count", BONE_2, set()
+            return _only_counts(same), BONE_2, {_key(f) for f in same}
         shown = same[:2]
         text = " · ".join(_say(f) for f in shown)
-        if first.code in ("skill_stops", "resist_below_need"):
+        if first.code in ("skill_stops", "falls_back", "resist_below_need"):
             text = "⚠ " + text.replace("⚠ ", "")
             return text, WARN, {_key(f) for f in shown}
         return text, BONE_2, {_key(f) for f in shown}
@@ -408,8 +517,14 @@ def row_b(view: AnswerView) -> tuple[str, str]:
     hits = ""
     if view.guide_matches:
         hits = "★ Guide: matches {} of {}".format(*view.guide_matches)
-    if a is None:
-        return hits, BONE_2
+    stage = view.guide_stage and stage_name(view.guide_stage)
+    waits = {
+        "later": f"★ Guide: from {stage}, keep it" if stage else "★ Guide: for later, keep it",
+        "earlier": f"★ Guide: replaced after {stage}" if stage else "★ Guide: already replaced",
+    }
+    if a is None:  # what the guide says is known before the numbers are
+        early = {"now": "★ Guide pick", "not_listed": "★ Guide: not listed", **waits}
+        return hits or early.get(view.guide, ""), BONE_2
     if a.lead is not Lead.BUILD:
         word = certainty_word(view)
         if a.outcome is Outcome.CANT_TELL:
@@ -417,17 +532,14 @@ def row_b(view: AnswerView) -> tuple[str, str]:
         text = f"Build: {_word(a.outcome)}" + (f" · {word}" if word else "")
         return text, ANSWERS[a.outcome][3]
     wanted = a.guide == "now"
-    stage = view.guide_stage and _sentence(view.guide_stage)
     if a.outcome is Outcome.NOT_YET and wanted:
         text = "★ Guide pick once you can use it"
     elif a.replaces_guide and wanted:
         text = "★ Both are guide picks"
     elif a.replaces_guide:
         text = f"★ You wear guide pick {a.replaces_guide}"
-    elif a.guide == "later":
-        text = f"★ Guide: from {stage}, keep it" if stage else "★ Guide: for later, keep it"
-    elif a.guide == "earlier":
-        text = f"★ Guide: replaced after {stage}" if stage else "★ Guide: from an earlier stage"
+    elif a.guide in waits:
+        text = waits[a.guide]
     elif hits:
         text = hits
     elif a.guide == "not_listed":
@@ -449,16 +561,25 @@ def detail_lines(view: AnswerView, said: set[str], then_shown: bool) -> list[_Li
         out.append(_Line("then", f"Then {_word(a.then)}", ANSWERS[a.then][3]))
     if a.slot and view.compared_to:
         out.append(_Line("compared", f"vs your {a.slot}: {view.compared_to}"))
+    if (text := worth_text(view.worth)[0]) and (row_a(a)[0] or not worth_saying(view.worth)):
+        out.append(_Line("worth", text))
     if a.outcome is not Outcome.CANT_TELL:
-        if a.move_pct is not None and _round(a.move_pct):
-            out.append(_Line("move", f"Move speed {_pct(a.move_pct)}"))
+        if a.move_pct is not None and whole(a.move_pct):
+            out.append(_Line("move", f"Move speed {pct_text(a.move_pct)}"))
         for key, value, word in (("life", view.life, "life"), ("es", view.es, "ES")):
             if value:
                 out.append(_Line(key, f"{'+' if value > 0 else '−'}{abs(value)} {word}"))
+    conditions = {
+        code: [f for f in a.findings if f.code == code and _key(f) not in said]
+        for code in CONDITIONS
+    }
     for f in a.findings:
         if f.role in ("weighed", "refuse") or f.code == "unchecked" or _key(f) in said:
             continue
-        if text := _say(f):
+        if f.code in CONDITIONS:
+            if f is conditions[f.code][0]:
+                out.append(_Line(f"{f.code}s", _only_counts(conditions[f.code])))
+        elif text := _say(f):
             out.append(_Line(_key(f), text))
     if "unchecked" not in said and (text := _unchecked(a.findings)):
         out.append(_Line("unchecked", text))
@@ -509,6 +630,13 @@ class _Cell(QWidget):
         p.end()
 
 
+def paint_edge(p: QPainter, r: QRectF, waiting: bool) -> None:
+    """The card's edge: solid IRON, or dashed EMBER while a capture awaits a copy."""
+    p.setPen(Qt.PenStyle.NoPen)
+    p.setBrush(QColor(EMBER if waiting else IRON))
+    p.drawPath(dashed_path(r, EDGE) if waiting else ring_path(r, 0, 0, EDGE))
+
+
 def _ink(label: QLabel, colour: str) -> None:
     sheet = f"QLabel {{ color: {colour}; background: transparent; }}"
     if label.styleSheet() != sheet:  # re-applying a sheet repaints
@@ -530,6 +658,7 @@ class AnswerPanel(QWidget):
     pin_toggled = Signal(bool)
     close_requested = Signal()
     detail_changed = Signal(bool)  # the height changed: is the detail open now
+    fix_requested = Signal()  # "What would make this work?"
 
     def __init__(
         self,
@@ -574,7 +703,7 @@ class AnswerPanel(QWidget):
         self.bar = QFrame(self.frame)
         self.bar.setObjectName("answerbar")
         self.bar.setGeometry(EDGE, 28, WIDTH - 2 * EDGE, 32)
-        self.word_label = _Label(self.bar)
+        self.word_label = ShapeLabel(self.bar)
         apply_font(self.word_label, Role.HEADING)
         self.certainty_label = QLabel(self.bar)
         apply_font(self.certainty_label, Role.STATUS)
@@ -596,6 +725,13 @@ class AnswerPanel(QWidget):
         apply_font(self.tag_label, Role.SMALL)
 
         self.detail_labels: list[QLabel] = []
+        self._fix = ""  # what the search found, once asked
+        self.fix_button = QPushButton(FIX_ASK, self.frame)
+        self.fix_button.setProperty("compact", True)
+        apply_font(self.fix_button, Role.BUTTON)
+        self.fix_button.setToolTip("Tries it together with items you copied in the last 7 days")
+        self.fix_button.hide()
+        self.fix_button.clicked.connect(self._on_fix)
 
     def _label(self, role: Role, at: QRect) -> ElidedLabel:
         label = _Elided()
@@ -633,6 +769,17 @@ class AnswerPanel(QWidget):
             self._show_detail(self.view)
         self.pin_toggled.emit(checked)
 
+    def _on_fix(self) -> None:
+        if self._clock() - self._changed_at >= CLICK_GUARD_MS:
+            self.show_fix(FIX_LOOKING)
+            self.fix_requested.emit()
+
+    def show_fix(self, text: str) -> None:
+        """What the search says, in place of its button."""
+        self._fix = text
+        if self.view is not None:
+            self._show_detail(self.view)
+
     def _save(self, signal: Any, slot: str) -> None:
         if self._clock() - self._changed_at >= CLICK_GUARD_MS:
             signal.emit(slot)
@@ -648,6 +795,8 @@ class AnswerPanel(QWidget):
             self.guard_clicks()
         if self._seen is None or self._seen[0] != item:
             self._order = []
+        if view != self.view:
+            self._fix = ""
         rebuild = self._seen is None or self._seen[1] != buttons
         self._seen = (item, buttons)
         self.view = view
@@ -733,11 +882,11 @@ class AnswerPanel(QWidget):
             unit = (label, BONE_2, Role.STATUS)
             if value is None:
                 parts = ((DASH, BONE_3, Role.VALUE), unit)
-            elif not _round(value):
+            elif not whole(value):
                 parts = (("0%", BONE_2, Role.VALUE), unit)
             else:
                 glyph = ("▲", GOOD) if value > 0 else ("▼", BAD)
-                parts = ((*glyph, Role.STATUS), (_pct(value), BONE, Role.VALUE), unit)
+                parts = ((*glyph, Role.STATUS), (pct_text(value), BONE, Role.VALUE), unit)
             cell.set(parts, tip)
         slot = a.slot if a and not view.outdated else None
         compared = view.compared_to
@@ -752,7 +901,7 @@ class AnswerPanel(QWidget):
         if view.outdated:
             first, second = ("Your build changed", BONE), (COPY_AGAIN, BONE_2)
         elif view.not_saved:
-            first, second = ("This was for another build", BONE), (COPY_AGAIN, BONE_2)
+            first, second = (OTHER_BUILD, BONE), (COPY_AGAIN, BONE_2)
         elif view.worn_slot and view.replace_slot:
             # "Replace" only changes what poe-coach has on record for the slot
             first, second = (f"Update your saved {view.replace_slot}?", BONE), ("", BONE)
@@ -760,6 +909,8 @@ class AnswerPanel(QWidget):
             first = second = ("", BONE)
         else:
             first = row_a(a)[:2] if a else ("", BONE)
+            if a and not first[0] and worth_saying(view.worth):
+                first = (worth_text(view.worth)[0], BONE_2)
             second = row_b(view)
         _put(self.row_a_label, *first)
         _put(self.row_b_label, *second)
@@ -827,9 +978,11 @@ class AnswerPanel(QWidget):
         """(stage, tag) in full."""
         if view.outdated or view.worn_slot:
             return "", ""
-        stage = _sentence(view.stage) if view.stage else NO_GUIDE
+        if not view.name:  # nothing is known of the copy yet
+            return "", CHECKING
+        stage = stage_name(view.stage) if view.stage else NO_STAGE if view.no_stage else NO_GUIDE
         if view.set_by_hand:
-            stage = f"Set by you · {stage}"
+            stage = SET_BY_YOU + stage
         a = view.answer
         if a is None:
             tag = CHECKING
@@ -859,7 +1012,7 @@ class AnswerPanel(QWidget):
         if over(stage, tag) and skill and tag == f"PoB · {skill}":
             tag = skill
         if over(stage, tag):
-            prefix = "Set by you · " if view.set_by_hand and stage else ""
+            prefix = SET_BY_YOU if view.set_by_hand and stage else ""
             used = tag_fm.horizontalAdvance(tag) + chrome + gap if tag else 0
             room = max(90, ROOM - used - fm.horizontalAdvance(prefix))
             name = stage[len(prefix) :]
@@ -870,7 +1023,7 @@ class AnswerPanel(QWidget):
         self.stage_label.setText(stage)
         self.stage_label.setGeometry(X, 156, fm.horizontalAdvance(stage) + 1, 22)
         if not view.stage and full_stage:
-            self.stage_label.setToolTip(NO_GUIDE_INFO)
+            self.stage_label.setToolTip(NO_STAGE_INFO if view.no_stage else NO_GUIDE_INFO)
         else:
             self.stage_label.setToolTip(full_stage if stage != full_stage else "")
         self.tag_label.setText(tag)
@@ -928,9 +1081,12 @@ class AnswerPanel(QWidget):
             if dropped:
                 kept.append(_Line("more", f"+{dropped} more in Loot"))
             lines = kept
+        ask = self.pinned and view.fixable and not (view.outdated or view.not_saved)
+        if ask and self._fix:
+            lines = [*lines, _Line("fix", self._fix)]
 
         while len(self.detail_labels) < len(lines):
-            label = _Label(self.frame)
+            label = ShapeLabel(self.frame)
             apply_font(label, Role.STATUS)
             label.setWordWrap(True)
             label.setAlignment(Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignLeft)
@@ -947,12 +1103,18 @@ class AnswerPanel(QWidget):
             label.setGeometry(X, y, ROOM, height)
             label.show()
             y += height
-        height = y + 10 if lines else REST_HEIGHT
+        ask = ask and not self._fix
+        self.fix_button.setVisible(ask)
+        if ask:
+            self.fix_button.setGeometry(X, y + 4, self.fix_button.sizeHint().width(), 24)
+            y += 32
+        opened = bool(lines) or ask
+        height = y + 10 if opened else REST_HEIGHT
         was = self.height()
         if height != was:
             self.setFixedHeight(height)
             self.update()
-            self.detail_changed.emit(bool(lines))
+            self.detail_changed.emit(opened)
         self.frame.setFixedHeight(height)
 
     def shown_detail(self) -> list[str]:
@@ -999,9 +1161,5 @@ class AnswerPanel(QWidget):
         p.fillRect(QRect(EDGE, 156, WIDTH - 2 * EDGE, 22), QColor(BLOCK_HI))
         if self.height() > REST_HEIGHT:
             p.fillRect(QRect(X, 178, ROOM, 1), QColor(IRON_DIM))
-        r = QRectF(self.rect())
-        waiting = self._edge == "waiting"
-        p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(QColor(EMBER if waiting else IRON))
-        p.drawPath(dashed_path(r, EDGE) if waiting else ring_path(r, 0, 0, EDGE))
+        paint_edge(p, QRectF(self.rect()), self._edge == "waiting")
         p.end()

@@ -6,21 +6,12 @@
   },
   "slot": "Weapon 1",
   "expected": {
-    "dps_pct": null,
-    "ehp_pct": null,
-    "today": {
-      "kind": "guide_pick",
-      "warning": "Stops Earthshatter."
-    },
+    "dps_pct": -45.4,
+    "ehp_pct": -46.9,
     "answer": {
       "outcome": "not_yet",
       "then": "worse",
       "gates": [
-        [
-          "skill_stops",
-          "Earthshatter",
-          null
-        ],
         [
           "attribute",
           "dex",
@@ -29,7 +20,7 @@
       ]
     }
   },
-  "source": "Design plan section 10, column 'New'. DPS/EHP: PoB numbers the plan recorded (experiments E3/E5/E6), re-measured by this test. Gates (stops, level, attributes, Spirit): PoB/game facts. The answer word is the written spec, checked for conformance; it is not independent proof. Unsafe fixture (plan 8.3): regression only, excluded from the shares. Rows 10-14: the plan derives them from section 7 (owner's guide rule) and did not run them. The bow is a rare fixture marked Unique to stand in for a guide bow. Plan 10 says Guide pick, but the bow needs 163 Dex and Titan has 28 (game rule), so plan 7 row 3 (Not yet) applies; 'today' stays the plan's row.",
+  "source": "Design plan section 10, column 'New'. DPS/EHP: PoB numbers the plan recorded (experiments E3/E5/E6), re-measured by this test. Gates (stops, level, attributes, Spirit): PoB/game facts. The answer word is the written spec, checked for conformance; it is not independent proof. Unsafe fixture (plan 8.3): regression only, excluded from the shares. Rows 10-14: the plan derives them from section 7 (owner's guide rule) and did not run them. The bow is a rare fixture marked Unique to stand in for a guide bow. Plan 10 says Guide pick, but the bow needs 163 Dex and Titan has 28 (game rule), so plan 7 row 3 (Not yet) applies. Owner, 2026-12-23: the spare mace in weapon set 2 still runs Earthshatter, so the card shows the lower DPS instead of Stops.",
   "guide": {
     "status": "now",
     "unique_name": "Oblivion Branch",

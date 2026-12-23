@@ -8,9 +8,6 @@
   "expected": {
     "dps_pct": null,
     "ehp_pct": null,
-    "today": {
-      "kind": "later"
-    },
     "answer": {
       "outcome": "not_yet",
       "certainty": "likely",

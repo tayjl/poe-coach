@@ -51,6 +51,8 @@ class LuaHost:
     def __init__(self, engine_dir: Path, user_dir: Path) -> None:
         # Lua loads lua-utf8.dll and PoB loads Data/, Modules/ relative to the engine folder.
         os.add_dll_directory(str(engine_dir))
+        # Lua asks for ".\lua-utf8.dll", and a frozen exe doesn't search the current folder.
+        ctypes.windll.kernel32.SetDllDirectoryW(str(engine_dir))
         os.chdir(engine_dir)
         user_dir.mkdir(parents=True, exist_ok=True)
         lib = ctypes.CDLL(str(engine_dir / "lua51.dll"))

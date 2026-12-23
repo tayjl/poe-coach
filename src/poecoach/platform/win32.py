@@ -24,6 +24,8 @@ _QT_KEY_F1 = 0x01000030
 _QT_KEY_F24 = 0x01000047
 _QT_KEY_ESCAPE = 0x01000000
 _QUNS_RUNNING_D3D_FULL_SCREEN = 3
+_ERROR_ALREADY_EXISTS = 183
+_ASFW_ANY = 0xFFFFFFFF
 
 if IS_WINDOWS:
     import ctypes
@@ -39,15 +41,39 @@ if IS_WINDOWS:
     _user32.UnregisterHotKey.argtypes = [wintypes.HWND, ctypes.c_int]
     _user32.VkKeyScanW.argtypes = [wintypes.WCHAR]
     _user32.ShowWindow.argtypes = [wintypes.HWND, ctypes.c_int]
+    _user32.AllowSetForegroundWindow.argtypes = [wintypes.DWORD]
     _kernel32.OpenProcess.restype = wintypes.HANDLE
     _kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
     _kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+    _kernel32.CreateEventW.restype = wintypes.HANDLE
+    _kernel32.CreateEventW.argtypes = [
+        wintypes.LPVOID,
+        wintypes.BOOL,
+        wintypes.BOOL,
+        wintypes.LPCWSTR,
+    ]
+    _kernel32.SetEvent.argtypes = [wintypes.HANDLE]
     _kernel32.QueryFullProcessImageNameW.argtypes = [
         wintypes.HANDLE,
         wintypes.DWORD,
         wintypes.LPWSTR,
         ctypes.POINTER(wintypes.DWORD),
     ]
+
+
+def claim_instance(name: str, wake: bool = True) -> int | None:
+    """Be the one running copy called `name`: returns the event the next copy will set, held until
+    this process ends. None = another copy has it; `wake` has just told it to show itself."""
+    if not IS_WINDOWS:
+        return 0
+    handle = _kernel32.CreateEventW(None, False, False, "Local\\" + name)
+    if handle and ctypes.get_last_error() == _ERROR_ALREADY_EXISTS:
+        if wake:
+            _user32.AllowSetForegroundWindow(_ASFW_ANY)  # or its window opens behind this one
+            _kernel32.SetEvent(handle)
+        _kernel32.CloseHandle(handle)
+        return None
+    return handle or 0
 
 
 def exe_matches_poe(exe: str | None) -> bool:

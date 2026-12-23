@@ -10,19 +10,26 @@ import pytest
 from poecoach.core.guidepanel import (
     GuidePanel,
     LastItem,
+    ModCompare,
     ModMark,
     OpenSlot,
     PanelAdvice,
     PanelCounts,
     PanelStep,
+    _amount,
     build_guide_panel,
 )
 from poecoach.core.models import (
+    Answer,
     BuildStats,
     CardHistoryRow,
+    Certainty,
+    Lead,
     Method,
+    Outcome,
     SlotView,
     StageView,
+    Verdict,
     VerdictKind,
 )
 from poecoach.core.pairs import Pair, PairSource
@@ -443,3 +450,106 @@ def test_without_a_build_nothing_says_add_or_points():
     panel = _panel(has_build=False, skills=skills, tree=tree)
     assert panel.steps == ()
     assert panel.counts == PanelCounts()
+
+
+# -- the last checked item's answer ------------------------------------------------------
+
+
+NEW_RING = _item("01_ring_rare_advanced.txt")
+
+
+def _verdict(outcome=Outcome.BETTER, method=Method.POB, **kw):
+    kw.setdefault("slot", "Ring 1")
+    answer = Answer(outcome, certainty=Certainty.LIKELY, **kw)
+    return Verdict(VerdictKind.UPGRADE, method, dps_pct=6.2, answer=answer)
+
+
+def _judged(*slots, verdict=None, **kw):
+    kw.setdefault("worn", [("Ring 1", RING)])
+    kw.setdefault("last_card_name", NEW_RING.name)
+    kw.setdefault("last_item", NEW_RING)
+    return _panel(*slots, last_verdict=verdict or _verdict(), **kw)
+
+
+def test_the_cards_verdict_is_passed_through_untouched():
+    verdict = _verdict()
+    assert _judged(verdict=verdict).last.verdict is verdict
+    kind, method = VerdictKind.UPGRADE, Method.POB
+    row = CardHistoryRow(1, "t", "Old Ring", kind, method, verdict=verdict)
+    assert _panel(cards=(row,)).last == LastItem("Old Ring", False, verdict)
+
+
+def test_a_better_item_is_advice_above_the_resistances():
+    panel = _judged(_slot("Ring2"), stats=STATS)
+    assert [(a.kind, a.slot) for a in panel.advice] == [("item", "Ring 1"), ("resist", "Ring 1")]
+
+
+@pytest.mark.parametrize(
+    "kw",
+    [
+        {"verdict": _verdict(Outcome.TRADE_OFF)},
+        {"verdict": _verdict(Outcome.NOT_YET, then=Outcome.BETTER)},
+        {"verdict": _verdict(lead=Lead.GUIDE_PICK)},
+        {"verdict": _verdict(lead=Lead.GUIDE_KEEP)},
+        {"verdict": _verdict(method=Method.ROUGH)},
+        {"verdict": Verdict(VerdictKind.UPGRADE, Method.POB)},  # PoB is still checking
+        {"stats": None},
+        {"stats_error": "boom"},
+        {"has_build": False},
+        {"last_card_name": None},  # out of date
+        {"worn": [("Ring 1", NEW_RING)]},  # worn by now
+    ],
+)
+def test_what_is_no_advice(kw):
+    assert _judged(**kw).advice == ()
+
+
+LINES = ["+#% to Lightning Resistance", "+# to maximum Life", "#% increased Mana Regeneration Rate"]
+
+
+def test_guide_mods_of_the_worn_and_the_new_item():
+    panel = _judged(_slot("Ring1", lines=LINES), _slot("Belt1", lines=LINES), last_item=RING)
+    ring, belt = panel.gear
+    assert ring.compare == (
+        ModCompare(LINES[0], "+13%", "+13%", True, True),
+        ModCompare(LINES[1], "none", "none", False, False),
+        ModCompare(LINES[2], "+38%", "+38%", True, True),
+    )
+    assert belt.compare == ()
+
+
+def test_an_item_that_cannot_be_read_is_unknown_and_an_empty_slot_has_none():
+    wanted = _slot("Ring1", lines=LINES[:1])
+    for kw in ({"items": {}}, {"worn": [("Ring 1", UNIDENTIFIED)]}):
+        (row,) = _judged(wanted, last_item=RING, **kw).gear[0].compare
+        assert (row.worn, row.worn_hit, row.new_hit) == (None, None, True)
+    (row,) = _judged(wanted, last_item=None).gear[0].compare
+    assert (row.new, row.new_hit) == (None, None)
+    (row,) = _judged(wanted, worn=(), last_item=RING).gear[0].compare
+    assert (row.worn, row.worn_hit) == ("none", False)
+
+
+def test_no_comparison_without_a_current_answer():
+    wanted = _slot("Ring1", lines=LINES)
+    for kw in ({"stats": None}, {"has_build": False}, {"last_card_name": None}):
+        assert _judged(wanted, **kw).gear[0].compare == ()
+
+
+@pytest.mark.parametrize(
+    ("text", "said"),
+    [
+        ("+24 to maximum Life", "+24"),
+        ("9% increased Attack Speed", "+9%"),
+        ("15% reduced Attribute Requirements", "−15%"),
+        ("-5% to Fire Resistance", "−5%"),
+        ("Adds 3 to 7 Fire Damage", "3–7"),
+        ("Cannot be Frozen", "yes"),
+    ],
+)
+def test_amounts(text, said):
+    assert _amount(text) == said
+
+
+def test_another_characters_answer_is_not_current():
+    last = _fixture_panel(mismatch=True, last_card_name="X", last_verdict=_verdict()).last
+    assert (last.current, last.verdict) == (False, _verdict())

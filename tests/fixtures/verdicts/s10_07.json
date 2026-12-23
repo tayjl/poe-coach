@@ -7,9 +7,6 @@
   "expected": {
     "dps_pct": 4.9,
     "ehp_pct": -16.4,
-    "today": {
-      "kind": "skip"
-    },
     "answer": {
       "outcome": "worse",
       "certainty": "likely",

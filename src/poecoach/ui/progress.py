@@ -56,7 +56,15 @@ from poecoach.ui.theme import (
     font,
     left_width,
 )
-from poecoach.ui.widgets import DASH, Job, JobSignals, set_props, v4_label
+from poecoach.ui.widgets import (
+    DASH,
+    Job,
+    JobSignals,
+    set_props,
+    stage_name,
+    stage_sign,
+    v4_label,
+)
 
 READY = True  # the window gives the page a tab only when this is True
 
@@ -388,6 +396,7 @@ class _SlotRow(QWidget):
 
 class ProgressPage(QWidget):
     data_stale = Signal()  # the page wrote something (set_quest): re-read the page data
+    stage_set = Signal()  # another guide stage: a card worked out before this is now wrong
     open_pairs = Signal(object)  # the pair to edit in Settings; None: just open Pairs
 
     def __init__(self, services: Any) -> None:
@@ -443,7 +452,7 @@ class ProgressPage(QWidget):
         self.level = LevelPlot()
         page.addWidget(self.level)
 
-        order = [*self.tiles, *(r.button for r in self.rows), self.guide_button]
+        order = [*self.tiles, *(r.button for r in self.rows), self.guide_button, self.stage_button]
         for a, b in zip(order, order[1:], strict=False):
             QWidget.setTabOrder(a, b)
 
@@ -494,6 +503,8 @@ class ProgressPage(QWidget):
         self.guide_head = BlockHead("Guide")
         self.guide_head.aside.setToolTip("Your guide's stage for this level")
         stone.body.addWidget(self.guide_head)
+        self.fits = v4_label("", Role.BODY, "warn", elide=True)
+        stone.body.addWidget(self.fits)
         total = QHBoxLayout()
         total.setSpacing(8)
         self.guide_total = v4_label("", Role.BIG, height=36)
@@ -517,7 +528,16 @@ class ProgressPage(QWidget):
         set_props(self.guide_button, compact=True)
         self.guide_button.setFixedHeight(28)
         self.guide_button.clicked.connect(lambda: self.open_pairs.emit(self._pair_id))
-        self.foot.body.addWidget(self.guide_button, 0, Qt.AlignmentFlag.AlignLeft)
+        self.stage_button = QPushButton("Change stage")
+        set_props(self.stage_button, compact=True)
+        self.stage_button.setFixedHeight(28)
+        self.stage_button.clicked.connect(self._choose_stage)
+        buttons = QHBoxLayout()
+        buttons.setSpacing(6)
+        buttons.addWidget(self.guide_button)
+        buttons.addWidget(self.stage_button)
+        buttons.addStretch(1)
+        self.foot.body.addLayout(buttons)
         column.addWidget(self.foot)
         return self.side
 
@@ -630,9 +650,12 @@ class ProgressPage(QWidget):
             cell.setVisible(i < len(totals))
 
     def _show_guide(self, stage: str) -> None:
-        if stage.isupper():  # guide files shout ("EARLY ENDGAME")
-            stage = stage.capitalize()
-        self.guide_head.set_aside(stage)
+        panel = self.data.panel
+        self.guide_head.set_aside(stage_sign(stage, panel))
+        auto = panel.stage.auto if panel and panel.stage else None
+        self.fits.setText(f"Your level fits {stage_name(auto)}" if auto else "")
+        self.fits.setVisible(bool(auto))
+        self.stage_button.setVisible(bool(panel and panel.stages))
         total, known = self.data.guide_total, bool(self.data.quests)
         no_stage, skills = self.data.no_stage, self.data.skills
         # A stage with nothing to count is still a guide: only no stage at all means none.
@@ -705,23 +728,57 @@ class ProgressPage(QWidget):
         menu.popup(row.button.mapToGlobal(QPoint(0, row.button.height() + 2)))
         menu.setActiveAction(menu.actions()[0])
 
+    def _choose_stage(self) -> None:
+        """The one place that changes which guide stage item checks use."""
+        panel, gen = self.data.panel, self.data.pair_gen
+        now = panel.stage
+        menu = self.menu = QMenu(self)
+        menu.addAction("Use this stage").setEnabled(False)
+        # each label once: the choice is stored by label
+        stages = {s.label.lower(): s for s in reversed(panel.stages)}
+        labels = [None, *(s.label for s in panel.stages if stages[s.label.lower()] is s)]
+        for label in labels:
+            text = "Automatic"
+            if label is not None:
+                s = stages[label.lower()]
+                text = f"{stage_name(label)} · Lv {s.lvl_min}–{s.lvl_max}"
+            action = menu.addAction(text)
+            action.setData(label)
+            action.setCheckable(True)
+            chosen = now.label if now is not None and now.by_hand else None
+            action.setChecked(label == chosen)
+        menu.triggered.connect(lambda a: self._save_stage(a.data(), gen))
+        menu.aboutToHide.connect(menu.deleteLater)
+        button = self.stage_button
+        menu.popup(button.mapToGlobal(QPoint(0, button.height() + 2)))
+
+    def _save_stage(self, label: str | None, gen: int | None) -> None:
+        if self._save(lambda: self._services.set_stage_pin(label, pair_gen=gen)):
+            self.stage_set.emit()
+
     def _write(self, key: str, value: str, gen: int | None) -> None:
+        self._save(lambda: self._services.set_quest(key, value, pair_gen=gen))
+
+    def _save(self, write: Any) -> bool:
+        saved = False
         try:
-            self._services.set_quest(key, value, pair_gen=gen)
+            write()
         except ValueError as e:  # PairError and QuestError
             stale = isinstance(e, PairError) and e.code == "stale_card"
             self._message = STALE if stale else f"! {e}"
             self.refresh()
         except sqlite3.OperationalError:  # locked by another process: nothing was written
-            log.warning("quest answer not saved", exc_info=True)
+            log.warning("answer not saved", exc_info=True)
             self._message = NOT_SAVED
             self.message.setText(NOT_SAVED)
-            return
+            return False
         else:
+            saved = True
             self._written = time.monotonic()
             self._message = ""
             self.message.setText("")
         self.data_stale.emit()
+        return saved
 
     # -- events ---------------------------------------------------------------------------------
 

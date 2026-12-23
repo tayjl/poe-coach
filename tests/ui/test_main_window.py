@@ -17,7 +17,7 @@ from test_skills import assert_agrees, fixture_page, paired
 from poecoach.core.models import LiveState
 from poecoach.core.services import MainSkill, PageData, SkillDps, SkillsPage
 from poecoach.core.skillspage import SkillRow
-from poecoach.ui import loot, progress, skills, tree
+from poecoach.ui import ask, loot, progress, skills, tree
 from poecoach.ui.app import PoeCoachApp
 from poecoach.ui.character import ENGINE_OFF, NOT_SEEN
 from poecoach.ui.main_window import MainWindow
@@ -51,7 +51,7 @@ def test_window_basics(window):
     assert (window.width(), window.height()) == (1180, 760)
     assert (window.minimumWidth(), window.minimumHeight()) == (960, 640)
     names = [window.tabs.tabText(i) for i in range(window.tabs.count())]
-    pages = ["Character", "Skills", "Tree", "Progress"] + (["Loot"] if loot.READY else [])
+    pages = ["Character", "Skills", "Tree", "Progress", "Loot", "Ask"]
     assert names == [*pages, "Settings"]
     assert [window.strip.tabs.tabText(i) for i in range(window.strip.tabs.count())] == pages
 
@@ -125,8 +125,11 @@ def test_log_not_found_empty_state(window):
     assert window.character.empty_title.text() == "Can't find the game log"
     assert window.character.empty_body.text() == (
         "poe-coach looks for Client.txt in your Steam or standalone Path of Exile 2 folder. "
-        "Start the game once, then restart poe-coach."
+        "Start the game once, or choose the file in Settings."
     )
+    window.character.log_button.click()
+    assert window.tabs.currentWidget() is window.settings
+    assert window.focusWidget() is window.settings.game.log_choose
 
 
 def test_a_live_event_updates_the_page_and_focus_stays(window, qtbot):
@@ -168,7 +171,7 @@ def tab_names(window):
 
 
 def test_ready_pages_get_tabs_in_order(full):
-    assert tab_names(full) == ["Character", "Skills", "Tree", "Progress", "Loot"]
+    assert tab_names(full) == ["Character", "Skills", "Tree", "Progress", "Loot", "Ask"]
     names = [full.strip.tabs.accessibleTabName(i) for i in range(full.strip.tabs.count())]
     assert names == tab_names(full)
 
@@ -177,7 +180,7 @@ def test_skills_is_on_and_the_next_rail_opens_it(all_ready, qtbot, services):
     window = MainWindow(services)
     qtbot.addWidget(window)
     assert skills.READY and tree.READY
-    assert window.tabs.count() == 6  # five pages and Settings
+    assert window.tabs.count() == 7  # six pages and Settings
     window.character._go("tab:skills")  # the Next rail opens tabs by name
     assert isinstance(window.tabs.currentWidget(), skills.SkillsPage)
 
@@ -185,7 +188,7 @@ def test_skills_is_on_and_the_next_rail_opens_it(all_ready, qtbot, services):
 def test_skills_and_tree_come_before_progress(all_ready, qtbot, services):
     window = MainWindow(services)
     qtbot.addWidget(window)
-    assert tab_names(window) == ["Character", "Skills", "Tree", "Progress", "Loot"]
+    assert tab_names(window) == ["Character", "Skills", "Tree", "Progress", "Loot", "Ask"]
     services.page = PageData(guide_total=3)
     window.request_page_refresh()
     assert [window.tabs.widget(i).data.guide_total for i in (1, 2)] == [3, 3]
@@ -200,7 +203,7 @@ def test_arrow_keys_move_between_tabs(full, qtbot):
     qtbot.keyClick(bar, Qt.Key.Key_Left)
     assert full.tabs.currentIndex() == 0
     qtbot.keyClick(bar, Qt.Key.Key_Left)
-    assert full.tabs.currentIndex() == 4  # wraps over the pages, never into Settings
+    assert full.tabs.currentIndex() == 5  # wraps over the pages, never into Settings
 
 
 def test_ctrl_tab_changes_page(full, qtbot):
@@ -248,6 +251,7 @@ def alone(monkeypatch):
     monkeypatch.setattr(progress, "READY", False)
     monkeypatch.setattr(loot, "READY", False)
     monkeypatch.setattr(tree, "READY", False)
+    monkeypatch.setattr(ask, "READY", False)
 
 
 @pytest.mark.parametrize("how", ["click", "key"])

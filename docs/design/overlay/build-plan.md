@@ -213,6 +213,11 @@ Numbers are targets (judgement), not measurements. Judge them with every core bu
   with a CPU burner on all cores, and again by the owner in game.
 
 ## 6. Steps and the merged order
+**State (2026-12-23): O1 to O6 are built. O0 and the owner's session of O7 need the real game** (§9 lists), so whether the game leaves
+the panel's clicks alone is still unknown. O7's other half is done: §5's times under load are met (figures in `docs/STATUS.md`), and
+every view was looked at for 1920 × 1080, 3440 × 1440 and 1280 × 720 at 100, 125 and 150%. Differences from the spec: no `from <stat>` reason line, the comparison's column heads are
+`You wear` and `New`, and the strip is hidden when the guide file is missing or another character is being played.
+
 Every repo step also runs `uv run ruff check . && uv run ruff format --check .` and `uv run pytest -q`.
 
 ### One order for both plans

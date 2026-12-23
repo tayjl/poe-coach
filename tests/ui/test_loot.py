@@ -1,18 +1,30 @@
 from __future__ import annotations
 
+import dataclasses
 import sqlite3
 from datetime import UTC, datetime, timedelta
 
 import pytest
-from conftest import FakeServices
+from conftest import KINDS, FakeServices, answer
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QApplication, QLabel
 from words import visible_words, words
 
-from poecoach.core.models import Method, SlotView, Verdict, VerdictKind, WornRef
+from poecoach.core.models import (
+    Confidence,
+    Finding,
+    Method,
+    PriceBand,
+    SlotView,
+    Verdict,
+    VerdictKind,
+    WornRef,
+)
 from poecoach.core.pairs import PairError, PairState
 from poecoach.core.services import CardHistoryRow, PageData, item_glance_text
+from poecoach.ui import loot
 from poecoach.ui.loot import LootPage
+from poecoach.ui.lootlist import OLD_TIP
 from poecoach.ui.theme import BAD, BONE, GOOD, QSS
 from poecoach.verdict.worn import WornMatch, match_worn
 
@@ -32,15 +44,21 @@ WORN = item("Doom Knot", "Ruby Ring", life=55, res=20)
 RINGS = ("Ring 1", "Ring 2")
 
 
-def verdict(kind: str = "upgrade", **kw) -> Verdict:
+def verdict(outcome: str = "better", *findings: Finding, lead: str = "build", **kw) -> Verdict:
     kw.setdefault("method", Method.POB)
     kw.setdefault("compared_to", WornRef("Ring 2", "Doom Knot", "rare"))
     kw.setdefault("reason", "More life for your stage.")
-    return Verdict(kind=VerdictKind(kind), **kw)
+    kind = VerdictKind(KINDS.get(outcome, "sidegrade"))
+    return Verdict(kind=kind, answer=answer(outcome, *findings, lead=lead), **kw)
 
 
-def card(i: int = 1, kind: str = "upgrade", text: str = NEW, **kw) -> CardHistoryRow:
-    kw.setdefault("verdict", verdict(kind))
+def old_verdict(kind: str = "upgrade", **kw) -> Verdict:
+    """From before there were answers."""
+    return Verdict(kind=VerdictKind(kind), method=kw.pop("method", Method.ROUGH), **kw)
+
+
+def card(i: int = 1, outcome: str = "better", text: str = NEW, **kw) -> CardHistoryRow:
+    kw.setdefault("verdict", verdict(outcome))
     kw.setdefault("item_name", "Gale Loop")
     kw.setdefault("method", Method.POB)
     kw.setdefault("slot", "Ring 2")
@@ -49,7 +67,8 @@ def card(i: int = 1, kind: str = "upgrade", text: str = NEW, **kw) -> CardHistor
     kw.setdefault("dps_pct", 4.0)
     kw.setdefault("ehp_pct", -11.0)
     at = (NOW - timedelta(minutes=5 * i)).isoformat()
-    return CardHistoryRow(id=1000 - i, at=at, kind=VerdictKind(kind), item_text=text, **kw)
+    kind = kw["verdict"].kind if kw["verdict"] else VerdictKind.UNKNOWN
+    return CardHistoryRow(id=1000 - i, at=at, kind=kind, item_text=text, **kw)
 
 
 def slot(name: str, text: str = WORN, worn: str = "Doom Knot", base: str = "Ruby Ring"):
@@ -110,13 +129,15 @@ def test_stones_match_the_spec(qtbot, compact):
 
 
 def test_card_shows_the_current_row(qtbot):
-    page = make(qtbot, LootServices(card(), card(2, "skip", method=Method.ROUGH)))
-    assert page.card.accessibleName() == "Verdict: Upgrade"
+    before = card(2, method=Method.ROUGH, verdict=old_verdict("skip"))
+    page = make(qtbot, LootServices(card(), before))
+    assert page.card.accessibleName() == "Verdict: Better · Likely" and not page.mark.old
     assert (page.name.full_text(), page.sub.full_text()) == ("Gale Loop", "Ring 2 · Rare")
     assert (page.hero.dps.value, page.hero.ehp.value) == ("+4%", "−11%")
     assert page.method.text() == "PoB" and page.word.toolTip() == "More life for your stage."
     qtbot.keyClick(page.list.view, Qt.Key.Key_Down)
-    assert page.card.accessibleName() == "Verdict: Skip" and page.method.text() == "Rough"
+    assert page.card.accessibleName() == "Verdict: Worse" and page.method.text() == "Rough"
+    assert page.mark.old and OLD_TIP in page.word.toolTip()
     # rough: the "~" is painted apart from the number, and still spoken
     assert page.hero.ehp.value == "−11%" and "~−11%" in page.hero.ehp.accessibleName()
     assert page.hero.dps.lead > 0 and page.hero.ehp.lead == 0
@@ -125,8 +146,8 @@ def test_card_shows_the_current_row(qtbot):
 
 
 def test_no_stored_verdict(qtbot):
-    page = make(qtbot, LootServices(card(kind="unknown", verdict=None)))
-    assert page.card.accessibleName() == "Verdict: No verdict"
+    page = make(qtbot, LootServices(card(verdict=None, candidate_slots=(), slot=None)))
+    assert page.card.accessibleName() == "Verdict: Can't tell"
     assert (page.hero.dps.value, page.hero.ehp.value) == ("–", "–")
     assert page.worn_none.full_text() == "–" and not page.worn_chips.isVisible()
     assert not page.wear.isVisible() and not page.tags
@@ -140,7 +161,7 @@ def test_nothing_worn(qtbot):
 
 def test_tags_that_do_not_fit_become_a_count(qtbot):
     chips = ("Corrupted", "Needs level 71", "Old 0.5 tree")
-    page = make(qtbot, LootServices(card(verdict=verdict(chips=chips))))
+    page = make(qtbot, LootServices(card(verdict=old_verdict(chips=chips))))
     shown = [t.text() for t in page.tags]
     hidden = int(shown[-1].removeprefix("+"))
     assert shown[:-1] == list(chips[: 3 - hidden])
@@ -149,6 +170,32 @@ def test_tags_that_do_not_fit_become_a_count(qtbot):
     assert all(t.fontMetrics().horizontalAdvance(t.text()) <= t.width() for t in page.tags)
     assert page.tag_row.accessibleName() == ", ".join(chips)
     assert page.name.y() == 54 + 64 - 21  # tags never move the name
+
+
+def test_the_findings_are_all_to_hand(qtbot):
+    """The card on the overlay ends in "+3 more in Loot": here they are."""
+    found = (
+        Finding("skill_stops", "gate", "Earthshatter"),
+        Finding("mana", "note", "mana", 5, 3),
+        Finding("unread", "note", "Gain Arcane Surge when you use a Mana Flask"),
+        Finding("unchecked", "note", "sockets"),
+    )
+    page = make(qtbot, LootServices(card(verdict=verdict("worse", *found, lead="guide_pick"))))
+    assert page.card.accessibleName() == "Verdict: Guide pick"
+    assert page.tag_row.accessibleName() == (
+        "Build: ▼ Worse · Likely, Stops Earthshatter, Less mana, PoB doesn't count: Gain Arcane "
+        "Surge when you use a Mana Flask, Not checked: sockets"
+    )
+    assert "Less mana" in page.tags[-1].toolTip()
+
+
+def test_cant_tell_can_still_be_worn_and_claims_no_check(qtbot):
+    refuse = Finding("unknown_base", "refuse")
+    made = verdict("cant_tell", refuse, method=Method.ROUGH, compared_to=None)
+    row = card(verdict=made, method=Method.ROUGH, dps_pct=None, ehp_pct=None)
+    page = make(qtbot, LootServices(row))
+    assert page.card.accessibleName() == "Verdict: Can't tell"
+    assert page.wear.isVisible() and page.method.text() == ""
 
 
 def test_worn_chips_only_while_the_worn_item_is_unchanged(qtbot):
@@ -245,16 +292,16 @@ def test_stale_card_writes_nothing_and_says_so(qtbot):
     page.data_stale.connect(lambda: stale.append(1))
     page.wear.click()
     assert services.equipped == [] and stale == []
-    assert page.note.full_text() == "Card was for another pair"
+    assert page.note.full_text() == "This was for another build"
     services.page = PageData()  # the new pair has nothing yet
     page.refresh()
     assert page.row is None and page.card.isHidden()
 
 
 def test_filter_narrows_the_list_and_the_card_follows(qtbot):
-    page = make(qtbot, LootServices(card(), card(2, "skip")))
-    page.filter.buttons["skip"].click()
-    assert page.card.accessibleName() == "Verdict: Skip" and page.row.id == 998
+    page = make(qtbot, LootServices(card(), card(2, "worse")))
+    page.filter.buttons["worse"].click()
+    assert page.card.accessibleName() == "Verdict: Worse · Likely" and page.row.id == 998
 
 
 def test_empty_state(qtbot):
@@ -281,10 +328,12 @@ def test_no_pair_shows_only_the_plate(qtbot, status, title):
 
 
 def test_tab_order_and_budget(qtbot):
-    cards = [card(i, "skip" if i % 2 else "upgrade") for i in range(14)]
+    cards = [card(i, "worse" if i % 2 else "better") for i in range(14)]
     page = make(qtbot, LootServices(*cards))
     page.wear.setFocus()
     qtbot.keyClick(page.wear, Qt.Key.Key_Tab)
+    assert page.focusWidget() is page.trade
+    qtbot.keyClick(page.trade, Qt.Key.Key_Tab)
     assert page.focusWidget() is page.filter.buttons["all"]
     qtbot.keyClick(page.focusWidget(), Qt.Key.Key_Tab)
     assert page.focusWidget() is page.list.view
@@ -293,16 +342,42 @@ def test_tab_order_and_budget(qtbot):
     assert len(visible_words(page) + painted) <= 72
 
 
-def test_compact_keeps_the_filter_words_whole(qtbot):
-    cards = [card(i, k) for i, k in enumerate(["upgrade", "guide_pick", "sidegrade", "skip"] * 12)]
-    page = make(qtbot, LootServices(*cards), compact=True)
-    assert page.filter.width() == 542
+@pytest.mark.parametrize("compact", [False, True])
+def test_the_filter_words_are_whole(qtbot, compact):
+    outcomes = ["better", "trade_off", "worse", "not_yet"] * 12
+    page = make(qtbot, LootServices(*(card(i, o) for i, o in enumerate(outcomes))), compact)
+    assert page.filter.width() <= page.main.width() - 14  # the bar's own padding
+    trade_off = page.filter.buttons["trade_off"]  # the count goes to the tooltip when compact
+    assert "12" in (trade_off.toolTip() if compact else trade_off.text())
     for b in page.filter.buttons.values():
         need = b.fontMetrics().horizontalAdvance(b.text()) + b.iconSize().width() * (
             not b.icon().isNull()
         )
         print(b.text(), b.width(), b.sizeHint().width(), need)
         assert b.width() >= need + 4, b.text()
+
+
+# -- what it is worth ------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("compact", [False, True])
+def test_the_price_stands_beside_the_trade_search(qtbot, monkeypatch, compact):
+    priced = card(0, "worse")
+    band = PriceBand(38.0, 38.0, 14, Confidence.LOW, "poe2scout", "2026-12-22T10:00:00+00:00")
+    verdict = dataclasses.replace(priced.verdict, worth=band)
+    page = make(qtbot, LootServices(dataclasses.replace(priced, verdict=verdict)), compact)
+    assert page.worth.text() == "~38 ex · Unsure" and "poe2scout" in page.worth.toolTip()
+    assert page.worth.width() >= page.worth.sizeHint().width()
+    assert not page.worth.geometry().intersects(page.trade.geometry())
+    opened = []
+    monkeypatch.setattr(loot.QDesktopServices, "openUrl", lambda url: opened.append(url.toString()))
+    page.trade.click()
+    assert opened == ["https://example.invalid/trade"]
+
+
+def test_an_item_without_a_known_price_says_nothing(qtbot):
+    page = make(qtbot, LootServices(card(0, "worse")))
+    assert page.worth.text() == "" and page.trade.isVisible()
 
 
 # -- reviewed bugs ---------------------------------------------------------------------------------

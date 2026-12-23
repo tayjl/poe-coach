@@ -162,7 +162,7 @@ def test_hint_and_accessible_name(panel):
 
 
 def test_every_stone_is_on_one_page(panel):
-    assert list(panel.stones) == ["pairs", "card", "engine", "window"]
+    assert list(panel.stones) == ["pairs", "card", "engine", "window", "game", "overlay", "ai"]
     assert all(stone.isVisibleTo(panel) for stone in panel.stones.values())
 
 

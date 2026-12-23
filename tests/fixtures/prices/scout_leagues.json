@@ -1,0 +1,78 @@
+[
+ {
+  "Value": "Runes of Aldur",
+  "ShortName": "runes",
+  "IsCurrent": false,
+  "DivinePrice": 352.6931495317268,
+  "ChaosDivinePrice": 2.574402551326473,
+  "BaseCurrencyApiId": "exalted",
+  "BaseCurrencyBaseItemTypeId": "Metadata/Items/Currency/CurrencyAddModToRare",
+  "BaseCurrencyText": "Exalted Orb",
+  "ExaltedCurrencyText": "Exalted Orb",
+  "DivineCurrencyText": "Divine Orb",
+  "ChaosCurrencyText": "Chaos Orb",
+  "DefaultCurrency": {
+   "ApiId": "exalted",
+   "BaseItemTypeId": "Metadata/Items/Currency/CurrencyAddModToRare",
+   "Text": "Exalted Orb",
+   "RelativePrice": 1
+  }
+ },
+ {
+  "Value": "Conquerors of Wraeclast",
+  "ShortName": "conquerors",
+  "IsCurrent": true,
+  "DivinePrice": 312.62212424016394,
+  "ChaosDivinePrice": 27.569409320056188,
+  "BaseCurrencyApiId": "exalted",
+  "BaseCurrencyBaseItemTypeId": "Metadata/Items/Currency/CurrencyAddModToRare",
+  "BaseCurrencyText": "Exalted Orb",
+  "ExaltedCurrencyText": "Exalted Orb",
+  "DivineCurrencyText": "Divine Orb",
+  "ChaosCurrencyText": "Chaos Orb",
+  "DefaultCurrency": {
+   "ApiId": "exalted",
+   "BaseItemTypeId": "Metadata/Items/Currency/CurrencyAddModToRare",
+   "Text": "Exalted Orb",
+   "RelativePrice": 1
+  }
+ },
+ {
+  "Value": "HC Conquerors of Wraeclast",
+  "ShortName": "conquerorshc",
+  "IsCurrent": true,
+  "DivinePrice": 116.29865716763142,
+  "ChaosDivinePrice": 18.693542242015788,
+  "BaseCurrencyApiId": "exalted",
+  "BaseCurrencyBaseItemTypeId": "Metadata/Items/Currency/CurrencyAddModToRare",
+  "BaseCurrencyText": "Exalted Orb",
+  "ExaltedCurrencyText": "Exalted Orb",
+  "DivineCurrencyText": "Divine Orb",
+  "ChaosCurrencyText": "Chaos Orb",
+  "DefaultCurrency": {
+   "ApiId": "exalted",
+   "BaseItemTypeId": "Metadata/Items/Currency/CurrencyAddModToRare",
+   "Text": "Exalted Orb",
+   "RelativePrice": 1
+  }
+ },
+ {
+  "Value": "Standard",
+  "ShortName": "standard",
+  "IsCurrent": false,
+  "DivinePrice": 26.666666666666668,
+  "ChaosDivinePrice": 8.88888888888889,
+  "BaseCurrencyApiId": "exalted",
+  "BaseCurrencyBaseItemTypeId": "Metadata/Items/Currency/CurrencyAddModToRare",
+  "BaseCurrencyText": "Exalted Orb",
+  "ExaltedCurrencyText": "Exalted Orb",
+  "DivineCurrencyText": "Divine Orb",
+  "ChaosCurrencyText": "Chaos Orb",
+  "DefaultCurrency": {
+   "ApiId": "exalted",
+   "BaseItemTypeId": "Metadata/Items/Currency/CurrencyAddModToRare",
+   "Text": "Exalted Orb",
+   "RelativePrice": 1
+  }
+ }
+]

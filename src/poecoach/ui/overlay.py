@@ -20,6 +20,8 @@ from PySide6.QtGui import (
 )
 from PySide6.QtWidgets import QAbstractButton, QWidget
 
+from poecoach.core.models import Outcome
+from poecoach.ui.answerview import whole
 from poecoach.ui.overlay_views import (
     Body,
     Button,
@@ -33,9 +35,14 @@ from poecoach.ui.overlay_views import (
     Section,
     State,
     View,
+    answer_figures,
+    answer_of,
+    answer_word,
+    current_answer,
     draw_text,
     face,
     gear_view,
+    item_pop_key,
     looking_view,
     metrics_for,
     paint_mark,
@@ -61,9 +68,11 @@ from poecoach.ui.theme import (
     WARN,
     Role,
 )
+from poecoach.ui.widgets import SET_BY_YOU
 
 if TYPE_CHECKING:  # model types only: at run time the UI reads core through services
-    from poecoach.core.guidepanel import GuidePanel, PanelStep
+    from poecoach.core.guidepanel import GuidePanel, PanelAdvice, PanelStep
+    from poecoach.ui.answerview import AnswerView
 
 VIEWS = ("next", "gear", "skills", "tree")
 AWAY_MS = 1000  # a pop-up closes this long after the pointer leaves the panel
@@ -293,25 +302,36 @@ class _LastItem(QAbstractButton):
         super().__init__(parent)
         self.m = metrics_for(1920, 1080)
         self.lead, self.name = "", ""
+        self.answer = ("", "", BONE_2)  # mark, words, colour
         self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.setAttribute(Qt.WidgetAttribute.WA_Hover)
 
-    def set_state(self, lead: str, name: str) -> None:
-        if (lead, name) != (self.lead, self.name):
-            self.lead, self.name = lead, name
-            self.setText(f"{lead} {name}".strip())
+    def set_state(self, lead: str, name: str, answer=("", "", BONE_2)) -> None:
+        if (lead, name, answer) != (self.lead, self.name, self.answer):
+            self.lead, self.name, self.answer = lead, name, answer
+            self.setText(" ".join(filter(None, (lead, name, answer[1]))))
             self.setEnabled(bool(name))
-            self.setToolTip(name)
+            self.setToolTip("\n".join(filter(None, (name, answer[1]))))
             self.update()
 
     def paintEvent(self, event: QPaintEvent) -> None:  # noqa: N802
         p, k, h = QPainter(self), self.m.k, self.height()
         small = face(Role.SMALL, k)
         hover = self.isEnabled() and self.underMouse()
-        width = text_width(small, self.lead) + 2
+        mark, word, colour = self.answer
+        bold = face(Role.BODY, k, 600)
+        end = self.width()
+        if word:  # never cut: the name gives way
+            end -= text_width(small, word) + 1
+            draw_text(p, QRectF(end, 0, self.width() - end, h), word, small, colour)
+            end -= round(12 * k) + 4
+            paint_mark(p, mark, end, (h - 12 * k) / 2, 12 * k, colour)
+            end -= 8
+        width = text_width(small, self.lead) + 8
+        if self.lead == "Last item" and word and end - width < text_width(bold, self.name):
+            width = 0  # the name says it is the last item; "Earlier:" always stays
         draw_text(p, QRectF(0, 0, width, h), self.lead, small, BONE if hover else BONE_2)
-        x = width + 6
-        draw_text(p, QRectF(x, 0, self.width() - x, h), self.name, face(Role.BODY, k, 600), BONE)
+        draw_text(p, QRectF(width, 0, end - width, h), self.name, bold, BONE)
 
 
 class _Foot(_Part):
@@ -446,8 +466,10 @@ def _next_advice(panel: GuidePanel) -> list:
         ]
     rows: list = [head]
     for a in panel.advice[:2]:
-        if a.kind != "resist":
-            continue  # the checked item's row arrives with the engine's answer
+        if a.kind == "item":
+            if view := current_answer(panel):
+                rows.append(_item_row(a, view))
+            continue
         rows.append(
             Row(
                 f"{slot_name(a.slot, a.label)}: add {a.element} resistance",
@@ -461,6 +483,23 @@ def _next_advice(panel: GuidePanel) -> list:
             )
         )
     return rows if len(rows) > 1 else []
+
+
+def _item_row(a: PanelAdvice, view: AnswerView) -> Row:
+    gains = [(value, text) for value, text in answer_figures(view) if whole(value) > 0]
+    figure = max(gains)[1] if gains else ""
+    where, word = slot_name(a.slot, a.label), answer_word(view)[1]
+    return Row(
+        f"Wear {view.name}",
+        f"{where} · {word}",
+        "tall",
+        figure=figure,
+        figure_colour=GOOD,
+        mark="" if figure else "▲",  # better for another reason than its numbers
+        mark_colour=GOOD,
+        action=("item", a.slot),
+        spoken=", ".join(filter(None, (f"Wear {view.name}", where, word, figure))),
+    )
 
 
 def next_view(panel: GuidePanel) -> View:
@@ -558,6 +597,7 @@ class OverlayPanel(QWidget):
         self._look: int | None = None  # ordinal of the stage being looked at
         self._running = True
         self._hotkey = "Ctrl+G"
+        self._screen, self._text = (1920, 1080), "auto"
         self._drawn: tuple = ()
         self._away = 0
         self.head = _HeadBar(self)  # public: the holder drags the panel by it
@@ -586,7 +626,8 @@ class OverlayPanel(QWidget):
 
     def set_screen(self, width: int, height: int) -> None:
         """Size the panel for a screen, in Qt logical pixels."""
-        m = metrics_for(width, height)
+        self._screen = (width, height)
+        m = metrics_for(width, height, self._text)
         inner = m.width - 2 * _EDGE
         parts = (self.head, self.stage_bar, self.tab_bar, self.foot)
         for part in parts:
@@ -613,6 +654,16 @@ class OverlayPanel(QWidget):
         self._drawn = ()
         self._render()
 
+    def set_text(self, size: str) -> None:
+        """The player's text size: "auto" | "normal" | "large"."""
+        if size != self._text:
+            self._text = size
+            self.set_screen(*self._screen)
+
+    @property
+    def model(self) -> GuidePanel | None:
+        return self._panel
+
     def set_panel(self, panel: GuidePanel) -> None:
         if panel == self._panel:
             return
@@ -628,6 +679,8 @@ class OverlayPanel(QWidget):
 
     def set_running(self, running: bool) -> None:
         """False: the level is only the last one known."""
+        if running == self._running:
+            return
         self._running = running
         if self.isVisible():
             self._render()
@@ -712,7 +765,8 @@ class OverlayPanel(QWidget):
             if looking:
                 sub = f"Just looking · {of}"
             else:
-                sub = f"{of} · Lv {stage.lvl_min}–{stage.lvl_max}"
+                by_hand = panel.stage.by_hand  # then its level range says little
+                sub = SET_BY_YOU + of if by_hand else f"{of} · Lv {stage.lvl_min}–{stage.lvl_max}"
         elif panel.status == "no_guide":
             label, sub = "No guide", ""
         elif panel.status == "other_character":
@@ -755,9 +809,20 @@ class OverlayPanel(QWidget):
         if last is None:
             self.foot.last.set_state("No item checked yet", "")
         else:
-            # no answer words yet, and none would be current without numbers
-            current = last.current and panel.numbers not in ("loading", "failed")
-            self.foot.last.set_state("Last item" if current else "Earlier:", last.name)
+            mark, word, colour = "", "", BONE_2
+            view = answer_of(last)
+            if view:
+                mark, word, colour = answer_word(view)
+            # without numbers no answer is current; "Can't tell" is all a missing build can say
+            unsure = view is None or view.answer.outcome is Outcome.CANT_TELL
+            current = last.current and (
+                panel.numbers == "ready" or (panel.numbers == "no_build" and unsure)
+            )
+            self.foot.last.set_state(
+                "Last item" if current else "Earlier:",
+                last.name,
+                (mark, word, colour if current else BONE_2),
+            )
         self.foot.set_state(self._hotkey)
 
     def _activate(self, action: tuple) -> None:
@@ -769,6 +834,9 @@ class OverlayPanel(QWidget):
         elif kind == "open":
             self.show_view("gear")
             self.body.open_pop(("open", rest[0]))
+        elif kind == "item":
+            self.show_view("gear")
+            self.body.open_pop(item_pop_key(rest[0], self.body.view.pops))
         elif kind == "switch":
             self.body.close_pop()
             self.switch_requested.emit(rest[0])
@@ -812,6 +880,9 @@ class OverlayPanel(QWidget):
             self.pointer_timer.start()
         else:
             self.pointer_timer.stop()
+
+    def next_view(self) -> None:
+        self.show_view(VIEWS[(VIEWS.index(self.view) + 1) % len(VIEWS)])
 
     def _pointer_inside(self) -> bool:
         return self.rect().contains(self.mapFromGlobal(QCursor.pos()))
