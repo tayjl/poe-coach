@@ -68,7 +68,7 @@ from poecoach.ui.theme import (
     WARN,
     Role,
 )
-from poecoach.ui.widgets import SET_BY_YOU
+from poecoach.ui.widgets import SET_BY_YOU, by_hand_text
 
 if TYPE_CHECKING:  # model types only: at run time the UI reads core through services
     from poecoach.core.guidepanel import GuidePanel, PanelAdvice, PanelStep
@@ -88,6 +88,7 @@ _KEY = Pop(
         PopLine("done", "ok", GOOD),
         PopLine("to do", "get", WARN),
         PopLine("later", "later"),
+        PopLine("the guide sets no stats", "open"),
         PopLine("not checked", "unknown"),
     ),
 )
@@ -396,6 +397,8 @@ def _next_guide(panel: GuidePanel) -> list:
             State("Guide complete", "Nothing left in this guide. Advice still updates.", "ok", GOOD)
         )
         return rows
+    said = by_hand_text(panel, " in the app")
+    ready = [Note(said)] if said else []
     for number, step in enumerate(panel.steps[:3], 1):
         row = next((g for g in panel.gear if g.slot == step.target), None)
         mods = f"{row.hit} of {row.total} guide mods" if row else ""
@@ -429,9 +432,9 @@ def _next_guide(panel: GuidePanel) -> list:
             elif panel.stage.lvl_max < _TOP_LEVEL:
                 sub = f"Next stage at Lv {panel.stage.lvl_max + 1}"
             rows.append(Row(done, sub, "tall", mark="ok", mark_colour=GOOD))
-        return rows
+        return rows + ready
     if not verbs:
-        return rows
+        return rows + ready
     shown = {step.view for step in panel.steps}
     links, total = [], 0
     for view, count in (("gear", counts.gear), ("skills", counts.skills)):
@@ -441,7 +444,7 @@ def _next_guide(panel: GuidePanel) -> list:
             links.append((f"{view.capitalize()} {rest}", view))
     if links:
         rows.append(MoreLine(f"{total} more:", tuple(links)))
-    return rows
+    return rows + ready
 
 
 def _next_advice(panel: GuidePanel) -> list:

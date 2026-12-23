@@ -36,6 +36,7 @@ from PySide6.QtWidgets import (
 from poecoach.core.services import NO_STAGE, PairError, QuestRow, SlotView, item_class
 from poecoach.ui.art import symbol_for, symbol_image
 from poecoach.ui.character import BlockHead, NamePlate, Stone
+from poecoach.ui.itemtip import place_under
 from poecoach.ui.levelplot import LevelPlot
 from poecoach.ui.ornament import FocusVisible, paint_focus_ring, stone_edges
 from poecoach.ui.quests import ACTS
@@ -56,10 +57,13 @@ from poecoach.ui.theme import (
     font,
     left_width,
 )
+from poecoach.ui.uniques import StageUniques
 from poecoach.ui.widgets import (
     DASH,
     Job,
     JobSignals,
+    by_hand_text,
+    mod_words,
     set_props,
     stage_name,
     stage_sign,
@@ -389,7 +393,8 @@ class _SlotRow(QWidget):
         self.value.setText(f"{hit}/{n}")
         self.pips.hit, self.pips.total = hit, n
         self.pips.update()
-        tip = f"Missing: {', '.join(view.mods_missing)}" if view.mods_missing else "All matched"
+        missing = ", ".join(map(mod_words, view.mods_missing))
+        tip = f"Missing: {missing}" if missing else "All matched"
         self.setToolTip(tip)
         self.setAccessibleName(f"{view.label} {hit} of {n} guide stats. {tip}")
 
@@ -452,7 +457,13 @@ class ProgressPage(QWidget):
         self.level = LevelPlot()
         page.addWidget(self.level)
 
-        order = [*self.tiles, *(r.button for r in self.rows), self.guide_button, self.stage_button]
+        order = [
+            *self.tiles,
+            *(r.button for r in self.rows),
+            self.guide_button,
+            self.stage_button,
+            self.uniques_button,
+        ]
         for a, b in zip(order, order[1:], strict=False):
             QWidget.setTabOrder(a, b)
 
@@ -536,6 +547,12 @@ class ProgressPage(QWidget):
         buttons.setSpacing(6)
         buttons.addWidget(self.guide_button)
         buttons.addWidget(self.stage_button)
+        self.uniques_button = QPushButton("Uniques")
+        set_props(self.uniques_button, compact=True)
+        self.uniques_button.setFixedHeight(28)
+        self.uniques_button.setToolTip("Every unique the guide wants, by stage")
+        self.uniques_button.clicked.connect(self._show_uniques)
+        buttons.addWidget(self.uniques_button)
         buttons.addStretch(1)
         self.foot.body.addLayout(buttons)
         column.addWidget(self.foot)
@@ -653,9 +670,11 @@ class ProgressPage(QWidget):
         panel = self.data.panel
         self.guide_head.set_aside(stage_sign(stage, panel))
         auto = panel.stage.auto if panel and panel.stage else None
-        self.fits.setText(f"Your level fits {stage_name(auto)}" if auto else "")
-        self.fits.setVisible(bool(auto))
+        said = f"Your level fits {stage_name(auto)}" if auto else by_hand_text(panel)
+        _set(self.fits, said, "warn" if auto else "text2")
+        self.fits.setVisible(bool(said))
         self.stage_button.setVisible(bool(panel and panel.stages))
+        self.uniques_button.setVisible(bool(panel and panel.uniques))
         total, known = self.data.guide_total, bool(self.data.quests)
         no_stage, skills = self.data.no_stage, self.data.skills
         # A stage with nothing to count is still a guide: only no stage at all means none.
@@ -751,6 +770,12 @@ class ProgressPage(QWidget):
         menu.aboutToHide.connect(menu.deleteLater)
         button = self.stage_button
         menu.popup(button.mapToGlobal(QPoint(0, button.height() + 2)))
+
+    def _show_uniques(self) -> None:
+        popup = StageUniques(self.data.panel.uniques, self.uniques_button)
+        x = self.foot.mapToGlobal(QPoint(0, 0)).x()
+        place_under(popup, self.uniques_button, x, self.foot.width(), popup.area)
+        popup.show()
 
     def _save_stage(self, label: str | None, gen: int | None) -> None:
         if self._save(lambda: self._services.set_stage_pin(label, pair_gen=gen)):

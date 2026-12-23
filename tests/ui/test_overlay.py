@@ -610,3 +610,11 @@ def test_next_view_goes_round(qtbot):
         w.next_view()
         seen.append(w.view)
     assert seen == ["gear", "skills", "tree", "next", "gear"]
+
+
+@pytest.mark.parametrize("steps", [sample().steps, ()])
+def test_a_stage_only_the_player_can_leave_is_said_once(qtbot, steps):
+    stage = PanelStage(1, 2, 4, "Early Endgame", 58, 100, False, None, "ENDGAME")
+    w = show(qtbot, sample(stage=stage, steps=steps, counts=PanelCounts(0, 0, 0)))
+    assert texts(w).count("Ready for Endgame? Change stage in the app.") == 1
+    assert "Ready for" not in texts(show(qtbot))

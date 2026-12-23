@@ -1071,7 +1071,7 @@ class GuideTarget(_Model):
     label: str
     unique_name: str | None = None
     item_name: str | None = None  # the guide's base type, for a rare target
-    priorities: tuple[str, ...] = ()  # top mods in rank order
+    priorities: tuple[str, ...] = ()  # every mod the guide lists, in rank order
     from_level: int | None = None
 
     @classmethod

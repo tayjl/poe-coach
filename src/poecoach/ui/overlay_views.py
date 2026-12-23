@@ -7,7 +7,6 @@ flags, no timer.
 
 from __future__ import annotations
 
-import re
 from collections.abc import Hashable
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING
@@ -62,7 +61,7 @@ from poecoach.ui.theme import (
     font,
 )
 from poecoach.ui.tree import _why
-from poecoach.ui.widgets import DASH
+from poecoach.ui.widgets import DASH, mod_words
 
 if TYPE_CHECKING:  # row types only: at run time the UI reads core through services
     from poecoach.core.guidepanel import GearRow, GuidePanel, LastItem, OpenSlot
@@ -150,6 +149,7 @@ _LINES = {
     "ok": (((2.5, 8.5), (6, 12), (13.5, 4)),),
     "plus": (((8, 2), (8, 14)), ((2, 8), (14, 8))),
     "close": (((3, 3), (13, 13)), ((13, 3), (3, 13))),
+    "open": (((4.5, 8), (11.5, 8)),),
     "advice": (((8, 2), (14, 8), (8, 14), (2, 8), (8, 2)),),
     "flip": (
         ((2, 5.5), (13, 5.5)),
@@ -1176,8 +1176,10 @@ _STATES = {
     "partial": ("part", WARN),
     "get": ("get", WARN),
     "later": ("later", BONE_2),
+    "open": ("open", BONE_2),
     "unknown": ("unknown", BONE_2),
 }
+NO_STATS = "No set stats"  # the guide names a base at most
 _MOD_MARKS = {"hit": ("ok", GOOD), "missing": ("get", WARN), "unknown": ("unknown", BONE_2)}
 
 
@@ -1197,8 +1199,6 @@ _SHORT_SLOTS = {
     "Weapon 2 Swap": "Off II",
     "Body Armour": "Body",
 }
-# a number the guide leaves open reads as a placeholder ("+# to maximum Life")
-_OPEN_NUMBER = re.compile(r"^[+-]?#%?\s*(?:to\s+)?")
 
 
 def slot_name(slot: str, label: str | None = None) -> str:
@@ -1292,7 +1292,7 @@ def _answer_pop(slot: str, label: str, view: AnswerView, row: GearRow | None) ->
             for value, hit in ((c.worn, c.worn_hit), (c.new, c.new_hit)):
                 state = "unknown" if hit is None else "hit" if hit else "missing"
                 cells.append((*_MOD_MARKS[state], DASH if value is None else value))
-            lines.append(PopCompare(_OPEN_NUMBER.sub("", c.text), tuple(cells)))
+            lines.append(PopCompare(mod_words(c.text), tuple(cells)))
         lines.append(PopCompare("Guide mods", tuple(("", "", n) for n in hits), small=True))
     if row:
         lines += _wear_line(row)
@@ -1307,6 +1307,13 @@ def _wear_line(row: GearRow) -> list[PopLine]:
     return [PopLine(text, colour=BONE_2, small=True)]
 
 
+def _wanted(row: GearRow) -> str:
+    """The unique, else "Rare". A slot without stats, a flask and a charm go by the base."""
+    if row.unique or not row.base:
+        return row.unique or "Rare"
+    return row.base if not row.mods or row.slot.startswith(("Flask", "Charm")) else "Rare"
+
+
 def _gear_status(row: GearRow) -> tuple[str, str, str]:
     """(word, colour, chip)"""
     if row.state == "later":
@@ -1315,10 +1322,18 @@ def _gear_status(row: GearRow) -> tuple[str, str, str]:
         return "Copy item to check", BONE_2, ""
     if row.state == "get":
         return "Get", WARN, ""
+    if row.state == "open":
+        return NO_STATS, BONE_2, ""
     colour = GOOD if row.state == "worn" else WARN
     if row.total:
         return f"{row.hit} of {row.total} mods", colour, ""
     return "Worn", colour, ""
+
+
+def _no_stats(base: str | None) -> list[PopLine]:
+    """A slot the guide lists without a stat to look for."""
+    said = PopLine("The guide lists no stats here", colour=BONE_2, small=True)
+    return [PopLine(base), said] if base else [said]
 
 
 def _gear_pop(row: GearRow) -> Pop:
@@ -1330,9 +1345,14 @@ def _gear_pop(row: GearRow) -> Pop:
             kind = f"from Lv {row.from_level}"
         lines.append(PopLine(row.unique, mark, colour, R_UNIQUE, kind))
     else:
-        lines += [
-            PopLine(_OPEN_NUMBER.sub("", mod.text), *_MOD_MARKS[mod.state]) for mod in row.mods
-        ]
+        lines += [PopLine(mod_words(mod.text), *_MOD_MARKS[mod.state]) for mod in row.mods]
+        if row.more:
+            lines.append(PopLine("Also in the guide", colour=BONE_2, small=True))
+            lines += [
+                PopLine(mod_words(mod.text), *_MOD_MARKS[mod.state], small=True) for mod in row.more
+            ]
+        if not row.mods:
+            lines += _no_stats(row.base)
     if row.state == "unknown":
         lines.append(
             PopLine("Copy item to check: hover it in game, Ctrl+C", colour=BONE_2, small=True)
@@ -1363,7 +1383,7 @@ def gear_view(panel: GuidePanel) -> View:
         pops[key] = _gear_pop(g)
         rows.append(
             Row(
-                g.unique or "Rare",
+                _wanted(g),
                 mark=mark,
                 mark_colour=mark_colour,
                 slot=slot_name(g.slot, g.label),
@@ -1377,7 +1397,7 @@ def gear_view(panel: GuidePanel) -> View:
                 spoken=", ".join(
                     filter(
                         None,
-                        (slot_name(g.slot, g.label), g.unique or "rare", word or chip or g.state),
+                        (slot_name(g.slot, g.label), _wanted(g), word or chip or g.state),
                     )
                 ),
             )
@@ -1602,7 +1622,9 @@ def _later_chip(level: int | None) -> str:
 
 
 def _target_word(t: GuideTarget) -> str:
-    return "unique" if t.unique_name else plural(len(t.priorities), "mod")
+    if t.unique_name:
+        return "unique"
+    return plural(len(t.priorities), "mod") if t.priorities else NO_STATS
 
 
 def _passives(n: int) -> str:
@@ -1627,7 +1649,9 @@ def looking_view(view: str, stage: StageView) -> View:
         for i, t in enumerate(stage.targets):
             key = ("look", i)
             lines = [PopLine(t.unique_name, colour=R_UNIQUE)] if t.unique_name else []
-            lines += [PopLine(text) for text in ([] if t.unique_name else t.priorities)]
+            if not t.unique_name:
+                lines += [PopLine(mod_words(text)) for text in t.priorities]
+                lines += [] if t.priorities else _no_stats(t.item_name)
             pops[key] = Pop(f"{slot_name(t.slot, t.label)} · guide for {stage.label}", tuple(lines))
             chip = _later_chip(t.from_level)
             rows.append(

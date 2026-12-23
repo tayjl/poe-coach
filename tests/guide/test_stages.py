@@ -3,7 +3,15 @@ from pathlib import Path
 
 import pytest
 
-from poecoach.guide.stages import group_families, pick_stage
+from poecoach.guide.stages import (
+    build_family,
+    group_families,
+    may_go_on,
+    next_stage,
+    pick_stage,
+    pinned_stage,
+    told_apart_by_hand,
+)
 from poecoach.ingest.buildfile import BuildFile, scan_folder
 
 FIX = Path(__file__).parent.parent / "fixtures" / "build"
@@ -374,3 +382,139 @@ def test_real_buildplanner_folder():
     assert [s.rank for s in stages] == sorted(s.rank for s in stages)
     shield = [f for f in fams if any("shield wall" in s.build.path.name.lower() for s in f.stages)]
     assert shield and all(f is not lich[0] for f in shield)
+
+
+def _listing(name, *lists, link="https://mobalytics.gg/x"):
+    from poecoach.ingest.buildfile import PriorityLine, Slot
+
+    ids = ("Weapon1", "Gloves1", "Ring1", "Ring2")
+    slots = tuple(
+        Slot(i, None, None, "Base", tuple(PriorityLine(n, t) for n, t in enumerate(texts, 1)))
+        for i, texts in zip(ids, lists, strict=False)
+    )
+    return replace(_bf(name, link=link), slots=slots)
+
+
+@pytest.mark.parametrize(
+    ("lists", "kept"),
+    [
+        # Mobalytics' levelling files: the author's own magic items
+        ([["Adds 1 to 4 Physical Damage"], ["Adds 1 to 4 Physical Damage"], ["+10 to Life"]], 0),
+        ([["Adds 1 to 4 Physical Damage", "8% increased Attack Speed"], ["+10 to Life"]], 3),
+        # written by hand, one wish per slot
+        ([["increased Physical Damage"], ["maximum Life"], ["Cold Resistance"]], 3),
+        ([["Adds 1 to 4 Physical Damage"], ["+10 to Life"]], 2),  # too few to tell
+    ],
+)
+def test_example_items_are_not_stats_to_aim_for(lists, kept):
+    (fam,) = group_families([_listing("ACT 1 - x", *lists)])
+    slots = fam.stages[0].build.slots
+    assert sum(len(s.priorities) for s in slots) == kept
+    assert {s.item_name for s in slots} == {"Base"}
+
+
+ONE_EACH = (["+5 to Level of all Minion Skills"], ["35% increased Movement Speed"], ["+3 to Life"])
+
+
+@pytest.mark.parametrize(
+    ("name", "link"),
+    [
+        ("ENDGAME - x", "https://mobalytics.gg/x"),  # one stat each is a wish by then
+        ("ACT 1 - x", "https://maxroll.gg/x"),
+        ("ACT 1 - x", ""),  # a pasted code or a file of one's own
+    ],
+)
+def test_one_stat_per_slot_is_only_an_example_in_mobalytics_levelling_files(name, link):
+    (fam,) = group_families([_listing(name, *ONE_EACH, link=link)])
+    assert [p.text_raw for s in fam.stages[0].build.slots for p in s.priorities] == [
+        t for (t,) in ONE_EACH
+    ]
+
+
+def test_only_endgame_stages_that_start_together_need_the_player():
+    names = ("ACT 1 - x", "EARLY ENDGAME - x", "ENDGAME - x", "LATE ENDGAME - x")
+    floors = (1, 58, 58, 75)
+    (fam,) = group_families([_bf(n, f) for n, f in zip(names, floors, strict=True)])
+    act, early, end, late = fam.stages
+    assert told_apart_by_hand(early, end)
+    assert not told_apart_by_hand(act, early) and not told_apart_by_hand(end, late)
+    assert pick_stage(fam, None, 95) is late and pick_stage(fam, None, 70) is early
+
+
+def test_a_title_all_files_share_is_not_part_of_the_stage():
+    """Maxroll: "<guide> - Campaign", "<guide> - Early Mapping"."""
+    (fam,) = group_families([_bf("My - Guide - Campaign", 45), _bf("My - Guide - Mapping", 60)])
+    assert [s.label for s in fam.stages] == ["Campaign", "Mapping"]
+    assert pick_stage(fam, None, 70).label == "Mapping"
+    (alone,) = group_families([_bf("My Guide - Campaign")])
+    assert alone.stages[0].label == "My Guide - Campaign"
+    (mixed,) = group_families([_bf("A - One"), _bf("B - Two")])
+    assert {s.label for s in mixed.stages} == {"A - One", "B - Two"}
+
+
+def _maxroll(*names, floor=60):
+    (fam,) = group_families([_bf(f"My Guide - {n}", floor) for n in names])
+    return fam
+
+
+def test_maxroll_stages_follow_each_other():
+    fam = _maxroll("Endgame", "Campaign", "Early Mapping")
+    assert [s.label for s in fam.stages] == ["Campaign", "Early Mapping", "Endgame"]
+    campaign, mapping, end = fam.stages
+    assert next_stage(fam, campaign) is mapping and next_stage(fam, mapping) is end
+    assert next_stage(fam, end) is None and not may_go_on(fam, end)
+    assert told_apart_by_hand(mapping, end) and not told_apart_by_hand(campaign, mapping)
+    assert pick_stage(fam, None, 90) is mapping  # nothing says when to move on
+    assert pick_stage(fam, 3, 40) is campaign
+
+
+def test_an_order_only_the_names_give_is_not_named():
+    fam = _maxroll("Bossing", "Farming")
+    first, last = fam.stages
+    assert next_stage(fam, first) is None and may_go_on(fam, first)
+    assert not may_go_on(fam, last)
+    later = group_families([_bf("G - Bossing", 60), _bf("G - Farming", 80)])[0]
+    assert next_stage(later, later.stages[0]) is later.stages[1]  # its level says so
+
+
+@pytest.mark.parametrize("pin", ["My Guide - Endgame", "endgame"])
+def test_a_stage_set_by_hand_survives_a_shorter_or_longer_label(pin):
+    for fam in (_maxroll("Early Mapping", "Endgame"), _maxroll("Endgame")):
+        assert pick_stage(fam, None, 90, pin).title == "My Guide - Endgame"
+    assert pinned_stage(_maxroll("Early Mapping"), pin) is None
+    assert pinned_stage(_maxroll("Early Mapping"), None) is None
+
+
+@pytest.mark.parametrize(
+    ("heads", "tail", "act", "level", "picked"),
+    [
+        (("ACT 1", "ACT 2", "BOSSING"), "Leveling", None, 20, "ACT 2"),
+        (("ACT 1", "ENDGAME", "BOSSING"), "Endgame", None, 90, "ENDGAME"),
+        (("ACT 1", "ACT 2", "GEAR"), "Act 1-3", 2, 20, "ACT 2"),
+        (("ACT 1", "ENDGAME", "BOSSING", "GEAR"), "Endgame", None, 90, "ENDGAME"),
+    ],
+)
+def test_a_guides_own_title_is_not_a_stage(heads, tail, act, level, picked):
+    floors = {"ACT 1": 1, "ACT 2": 15, "ENDGAME": 65}
+    (fam,) = group_families([_bf(f"{h} - Titan - {tail}", floors.get(h, 1)) for h in heads])
+    assert fam.stages[0].label == "ACT 1"
+    assert pick_stage(fam, act, level).label == picked
+    # nor does a stage set by hand land on a file for its title
+    assert pinned_stage(fam, "Leveling") is None and pinned_stage(fam, "Act 1-3") is None
+
+
+def test_nothing_that_may_be_for_levelling_follows_endgame():
+    fam = _maxroll("Campaign (1)", "Early Mapping", "Endgame", "Starter")
+    assert [s.label for s in fam.stages] == ["Campaign (1)", "Early Mapping", "Endgame", "Starter"]
+    assert next_stage(fam, fam.stages[2]) is None and may_go_on(fam, fam.stages[2])
+
+
+def test_level_ranges_at_the_end_of_a_name_count():
+    fam = _maxroll("Lvl 1-22", "Lvl 23-45", "Lvl 46-65", floor=1)
+    assert [(s.lvl_min, s.lvl_max) for s in fam.stages] == [(1, 22), (23, 45), (46, 100)]
+    assert pick_stage(fam, None, 50).label == "Lvl 46-65"
+
+
+def test_a_label_beats_a_longer_name_that_ends_the_same():
+    fam = build_family("k", [_bf("ENDGAME - x"), _bf("Low Life - ENDGAME")])
+    assert pinned_stage(fam, "ENDGAME").label == "ENDGAME"

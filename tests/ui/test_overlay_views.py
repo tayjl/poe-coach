@@ -24,14 +24,14 @@ from test_overlay import (
     texts,
 )
 
-from poecoach.core.guidepanel import ModCompare, OpenSlot, PanelCounts
+from poecoach.core.guidepanel import ModCompare, ModMark, OpenSlot, PanelCounts
 from poecoach.core.models import Finding
 from poecoach.core.skillspage import SkillsPage
 from poecoach.core.treepage import TreePage, TreeRun
 from poecoach.ui.overlay import VIEWS
 from poecoach.ui.overlay_views import Row, face
-from poecoach.ui.theme import PIT, QSS, Role
-from poecoach.ui.widgets import DASH
+from poecoach.ui.theme import BONE_2, PIT, QSS, Role
+from poecoach.ui.widgets import DASH, mod_words
 
 SHOTS = os.environ.get("POECOACH_OVERLAY_SHOTS")
 
@@ -405,7 +405,7 @@ def test_mods_lose_their_number_placeholder(qtbot):
     w = show(qtbot, sample())
     w.show_view("gear")
     w.body.open_pop(("gear", "Gloves"))
-    assert [ln.text for ln in w.body.box.pop.lines][:2] == ["maximum Life", "Fire Resistance"]
+    assert [ln.text for ln in w.body.box.pop.lines][:2] == ["Maximum Life", "Fire Resistance"]
 
 
 def test_weapon_set_two_and_unnamed_and_no_points_yet(qtbot):
@@ -468,8 +468,8 @@ def test_the_comparison_has_the_answer_first(qtbot, screen):
     columns = [(ln.text, *(c[2] for c in ln.cells)) for ln in pop.lines if hasattr(ln, "cells")]
     assert columns == [
         ("", "You wear", "New"),
-        ("maximum Life", "+24", "+62"),
-        ("increased Attack Speed", "none", "+9%"),
+        ("Maximum Life", "+24", "+62"),
+        ("Increased Attack Speed", "none", "+9%"),
         ("Guide mods", "1 of 2", "2 of 2"),
     ]
     assert pop.lines[-1].text.startswith("You wear Sample Worn Item")
@@ -500,3 +500,52 @@ def test_comparison_words_are_the_cards(qtbot):
 def test_an_earlier_answer_is_not_compared(qtbot):
     w = _compared(qtbot, last(current=False), LIFE)
     assert w.body.box.pop.title == "Gloves · the guide wants"
+
+
+def _gear_with(qtbot, *gear, screen=(1920, 1080)):
+    w = show(qtbot, sample(gear=gear, open_slots=(), last=None), screen=screen)
+    w.show_view("gear")
+    return w
+
+
+@pytest.mark.parametrize("screen", [(1920, 1080), (1280, 720)])
+def test_stats_after_the_third_are_set_apart(qtbot, screen):
+    more = tuple(ModMark(f"# to Extra {n}", "missing") for n in range(5))
+    w = _gear_with(qtbot, _gear("Amulet", "partial", more=more), screen=screen)
+    w.body.open_pop(("gear", "Amulet"))
+    lines = [line.text for line in w.body.box.pop.lines]
+    assert lines[:3] == ["Maximum Life", "Fire Resistance", "Also in the guide"]
+    assert lines[3:8] == [f"Extra {n}" for n in range(5)]
+    box, body = w.body.box, w.body
+    assert box.mapTo(body, box.rect().bottomLeft()).y() <= body.height()  # nothing is cut
+
+
+def test_a_slot_without_stats_goes_by_its_base_in_line_with_the_rest(qtbot):
+    gear = (
+        _gear("Gloves", "partial"),
+        _gear("Boots", "open", hit=0, total=0, mods=(), base="Padded Leggings"),
+        _gear("Flask 1", "worn", hit=1, total=1, mods=(ModMark("x", "hit"),), base="Life Flask"),
+    )
+    w = _gear_with(qtbot, *gear)
+    specs = [r.spec for r in rows(w)]
+    assert [s.title for s in specs] == ["Rare", "Padded Leggings", "Life Flask"]
+    assert (specs[1].right, specs[1].right_colour) == ("No set stats", BONE_2)
+    assert all(s.mark for s in specs)  # a row without a mark would start further left
+    w.body.open_pop(("gear", "Boots"))
+    lines = [line.text for line in w.body.box.pop.lines]
+    assert lines[:2] == ["Padded Leggings", "The guide lists no stats here"]
+
+
+@pytest.mark.parametrize(
+    ("raw", "read"),
+    [
+        ("# to maximum Life", "Maximum Life"),
+        ("+#% total Resistance", "Total Resistance"),
+        ("#% increased Armour", "Increased Armour"),
+        ("1 to Level of all Minion Skills", "+1 to Level of all Minion Skills"),
+        ("+160 to maximum Life", "+160 to maximum Life"),
+        ("Adds 1 to 4 Physical Damage", "Adds 1 to 4 Physical Damage"),
+    ],
+)
+def test_mod_words(raw, read):
+    assert mod_words(raw) == read

@@ -111,15 +111,46 @@ def stat_key_for(text: str) -> str | None:
 
 _LEADING_LIST = re.compile(r"^\s*(?:\d+[.)]|[-*\u2022])\s+")
 _ALTERNATIVES = re.compile(r"\s+or\s+|/", re.IGNORECASE)
+_ELEMENTAL = (
+    "#% to all Elemental Resistances",
+    "#% to Fire Resistance",
+    "#% to Cold Resistance",
+    "#% to Lightning Resistance",
+    "#% to Fire and Cold Resistances",
+    "#% to Fire and Lightning Resistances",
+    "#% to Cold and Lightning Resistances",
+)
+# The trade site's sums, which guides list too: any mod that adds to one counts.
+_TOTALS = {
+    "#% total Elemental Resistance": _ELEMENTAL,
+    "#% total Resistance": (
+        *_ELEMENTAL,
+        "#% to Chaos Resistance",
+        "#% to Fire and Chaos Resistances",
+        "#% to Cold and Chaos Resistances",
+        "#% to Lightning and Chaos Resistances",
+    ),
+    "# total Attributes": (
+        "# to all Attributes",
+        "# to Strength",
+        "# to Dexterity",
+        "# to Intelligence",
+        "# to Strength and Dexterity",
+        "# to Strength and Intelligence",
+        "# to Dexterity and Intelligence",
+    ),
+}
 
 
 def priority_stat_keys(text: str) -> list[str]:
     """Stat keys for a guide priority line; alternatives ('A or B', 'A/B') give several."""
     keys = []
     for part in _ALTERNATIVES.split(_LEADING_LIST.sub("", text)):
-        key = stat_key_for(part) if part.strip() else None
-        if key is not None and key not in keys:
-            keys.append(key)
+        part = part.strip()
+        for text in _TOTALS.get(mod_template(part), (part,) if part else ()):
+            key = stat_key_for(text)
+            if key is not None and key not in keys:
+                keys.append(key)
     return keys
 
 

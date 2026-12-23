@@ -63,11 +63,11 @@ Gone from Next since version 1, why, and where it lives now:
 - A fourth guide row: step 1 must dominate. The view's tab count carries it.
 ### 3.2 Gear
 - Stone `★ Guide gear for this stage · what you wear`: one row per slot the guide names, 36 high: state mark, slot label (62 wide, `BONE_2`), target (unique name in `R_UNIQUE`, or `Rare` muted in `BONE_2`, since it repeats), status at right.
-- Status words: `Get` · `2 of 3 mods` · `3 of 3 mods` · `Copy item to check` · chip `Lv 52`. A row with a tip has the tip button before the status.
+- Status words: `Get` · `2 of 3 mods` · `3 of 3 mods` · `Copy item to check` · `No set stats` (mark `–`, `BONE_2`: the guide names a base at most; the row shows that base) · chip `Lv 52`. A row with a tip has the tip button before the status.
 - The tab number counts `Get` and partly matched slots; unchecked and later slots are not counted.
 - Below, its own stone with the dashed left edge, `◇ Advice slots the guide leaves open`: one row per uncovered slot: slot, the stat that would help most, the number (`Ring 2 · Fire resistance · 63 / 75%`).
 - Click a row: a popover (§3.6), head `<Slot> · the guide wants`, then one of:
-  - the guide's mods as a checklist, and `You wear <name> · Captured 2 h ago` (`Captured` / `From PoB` reused);
+  - the guide's mods as a checklist (the first three are counted; the rest follow small under `Also in the guide`), and `You wear <name> · Captured 2 h ago` (`Captured` / `From PoB` reused);
   - a unique: its name with `unique bow`, or `from Lv 52`, and what is worn;
   - not checked: the mods with question marks and `Copy item to check: hover it in game, Ctrl+C`;
   - **the last checked item is for this slot** (the one gloves story), head `<Slot> · <name>`. **Answer first:** `▲ Better · Likely`, then `+6% DPS` and `from attack speed`. Then columns `You wear <name>` and `New <name>`, one row per guide mod with its mark and value (`+24` / `+62`, `none` / `+9%`), so the mod that explains the gain is visible; a line `Guide mods  1 of 3  2 of 3`; the source. Answer, number and reason are the card's own, never recomputed here.

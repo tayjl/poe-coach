@@ -163,6 +163,30 @@ class Popup(QFrame):
         return super().event(event)
 
 
+def place_under(
+    popup: Popup, button: QPushButton, x: int, width: int, area: QWidget | None = None
+) -> None:
+    """Under `button`, or over it where the window ends. `x` is on the screen. `area` is the part
+    that scrolls: it gives way when neither side has the room."""
+    popup.setObjectName("itempopup")
+    popup.setStyleSheet(f"QFrame#itempopup {{ background: {PIT}; border: 1px solid {IRON}; }}")
+    popup.setFixedWidth(width)
+    popup.ensurePolished()
+    lay = popup.layout()
+    high = lay.totalHeightForWidth(width) if lay.hasHeightForWidth() else 0
+    high = high or lay.totalSizeHint().height()  # 0 when nothing in it wraps
+    window = button.window()
+    top = button.mapToGlobal(QPoint(0, 0)).y() - 4
+    under = button.mapToGlobal(QPoint(0, button.height() + 4)).y()
+    below = window.mapToGlobal(window.rect().bottomLeft()).y() - under
+    room = max(below, top - window.mapToGlobal(QPoint(0, 0)).y())
+    if area is not None and high > room:
+        area.setFixedHeight(max(0, area.height() - (high - room)))
+        high = room
+    popup.setFixedHeight(high)
+    popup.move(x, under if high <= below else top - high)
+
+
 class _Rule(QWidget):
     """The 2 px tip rule in the rarity colour, tapering to a point."""
 
@@ -748,22 +772,9 @@ class ItemTip(QFrame):
         popup.show()
 
     def place_popup(self, popup: Popup, button: QPushButton) -> None:
-        """Under `button`, or over it where the window ends."""
-        lay = popup.layout()
-        popup.setObjectName("itempopup")
-        popup.setStyleSheet(f"QFrame#itempopup {{ background: {PIT}; border: 1px solid {IRON}; }}")
-        width = self.width() - 2 * PAD  # between the box's edges, so inside the window too
-        popup.setFixedWidth(width)
-        popup.ensurePolished()
-        popup.setFixedHeight(lay.totalHeightForWidth(width))
-        pos = QPoint(
-            self.mapToGlobal(QPoint(PAD, 0)).x(),
-            button.mapToGlobal(QPoint(0, button.height() + 4)).y(),
-        )
-        window = self.window()
-        if pos.y() + popup.height() > window.mapToGlobal(window.rect().bottomLeft()).y():
-            pos.setY(button.mapToGlobal(QPoint(0, 0)).y() - popup.height() - 4)
-        popup.move(pos)
+        # between the box's edges, so inside the window too
+        x = self.mapToGlobal(QPoint(PAD, 0)).x()
+        place_under(popup, button, x, self.width() - 2 * PAD)
 
     @staticmethod
     def _line(text: str) -> _Wrapped:

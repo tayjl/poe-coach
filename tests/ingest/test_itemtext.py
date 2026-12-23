@@ -239,3 +239,17 @@ def test_stat_key_for_matches_placeholders_and_rolled_values():
 )
 def test_priority_stat_keys(line, expected):
     assert priority_stat_keys(line) == expected
+
+
+@pytest.mark.parametrize(
+    ("total", "part", "other"),
+    [
+        ("+#% total Resistance", "+12% to Chaos Resistance", "+12 to Strength"),
+        ("+#% total Elemental Resistance", "+12% to Cold Resistance", "+12% to Chaos Resistance"),
+        ("+# total Attributes", "+9 to Dexterity", "+12% to Cold Resistance"),
+    ],
+)
+def test_the_trade_sites_sums_count_what_adds_to_them(total, part, other):
+    keys = priority_stat_keys(total)
+    assert stat_key_for(part) in keys and stat_key_for(other) not in keys
+    assert None not in keys and len(keys) == len(set(keys)) >= 7

@@ -90,10 +90,17 @@ from poecoach.engine.manager import (
     LegacyTreeError,
 )
 from poecoach.guide import quests as quests_mod
-from poecoach.guide.lines import check_priorities, gem_name, top_priorities
+from poecoach.guide.lines import check_priorities, gem_name, priorities
 from poecoach.guide.lookup import guide_place, guide_status
 from poecoach.guide.pobguide import choose_guide, pob_guide_family
-from poecoach.guide.stages import Family, Stage, group_families, pick_stage
+from poecoach.guide.stages import (
+    Family,
+    Stage,
+    group_families,
+    next_stage,
+    pick_stage,
+    pinned_stage,
+)
 from poecoach.ingest import clientlog
 from poecoach.ingest.buildfile import Slot, scan_folder
 from poecoach.ingest.clientlog import Tailer
@@ -1282,21 +1289,7 @@ class Services:
         if found is None:
             return None
         fam, cur = found
-        return cur, self._next_stage(fam, cur)
-
-    @staticmethod
-    def _next_stage(fam: Family, cur: Stage) -> Stage | None:
-        return next(
-            (
-                s
-                for s in fam.stages
-                if s.variant is None
-                and s.rank > cur.rank
-                # an empty guide file asks for nothing
-                and (s.build.skills or s.build.passives or s.build.slots)
-            ),
-            None,
-        )
+        return cur, next_stage(fam, cur)
 
     def character_slots(self) -> list[SlotView]:
         """One row per worn slot (G2), no engine. The capture slots are always listed; the
@@ -1404,7 +1397,7 @@ class Services:
                     label=_label(pob),
                     unique_name=s.unique_name,
                     item_name=s.item_name,
-                    priorities=tuple(p.text_raw for p in top_priorities(s)),
+                    priorities=tuple(p.text_raw for p in priorities(s)),
                     from_level=s.level_interval[0] if s.level_interval else None,
                 )
                 for s in b.slots
@@ -2379,7 +2372,7 @@ class Services:
             pair=pairs.to_pair(row) if row else None,
             family=fam,
             stage=found[1] if found else None,
-            next_stage=self._next_stage(*found) if found else None,
+            next_stage=next_stage(*found) if found else None,
             pin=_stored_pin(row) if row else None,
             stages=tuple(map(self._stage_view, fam.stages)) if fam else (),
             who=live.ascendancy or live.class_,
@@ -2413,7 +2406,7 @@ class Services:
             build_at = self._mine["taken_at"] if self._mine else None
             found = self._current_family_stage(self._live)
             stage = found[1] if found else None
-            nxt = self._next_stage(*found) if found else None
+            nxt = next_stage(*found) if found else None
             level = self._live.level
             # LiveState.class_ shows the ascendancy, so the base class comes from the log
             track = self._playing.track(self._pair["character"])
@@ -3897,7 +3890,7 @@ class Services:
     def _stage_by_hand(self, fam: Family) -> bool:
         """Did the player set the guide's stage? Call with the lock held."""
         pin = _stored_pin(self._pair)
-        return pin is not None and any(s.label.lower() == pin.lower() for s in fam.stages)
+        return pin is not None and pinned_stage(fam, pin) is not None
 
     def _guide_stage(self) -> tuple[Family, Stage] | None:
         """`_current_family_stage`, without the guess `pick_stage` makes when nothing is known of

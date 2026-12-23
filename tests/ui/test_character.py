@@ -22,10 +22,13 @@ from poecoach.core.models import (
     CalibrationResult,
     CalRow,
     CaptureResult,
+    GuideTarget,
+    GuideView,
     LiveState,
     QuestRow,
     SlotView,
     SnapshotRef,
+    StageView,
 )
 from poecoach.core.services import (
     MainSkill,
@@ -46,6 +49,7 @@ from poecoach.ui.character import (
     NUDGE,
     WAITING,
     CharacterView,
+    marker_for,
 )
 from poecoach.ui.quests import QuestsDialog
 from poecoach.ui.theme import ERROR_TEXT, QSS, TEXT, load_fonts
@@ -1453,3 +1457,13 @@ def test_main_skill_shots(svc, qtbot, name, size):
     out = Path(os.environ["POECOACH_SHOTS"])
     out.mkdir(parents=True, exist_ok=True)
     shot.save(str(out / f"mainskill-character-{name}-{size[0]}x{size[1]}.png"))
+
+
+def test_a_base_without_stats_is_not_missing_from_the_guide():
+    target = GuideTarget("Gloves", "Gloves", item_name="Stocky Mitts")
+    guide = GuideView(
+        "Guide", "", None, 0, None, (StageView(0, "ACT 1", 1, 20, targets=(target,)),)
+    )
+    worn = SlotView("Gloves", "Gloves", name="Grip", rarity="RARE")
+    assert marker_for(worn, guide, 10).text == "\u2014 No guide stats"
+    assert marker_for(replace(worn, slot="Boots"), guide, 10).text == "\u2014 Not in your guide"

@@ -2,7 +2,10 @@
 
 PoB's list is `baseSlots` (Classes/ItemsTab.lua:32 in the pinned engine). Real `.build` files use
 Weapon1/2, Offhand1/2, Helm1, BodyArmour1, Gloves1, Boots1, Amulet1, Ring1/2, Belt1, Charm1, Flask1.
-Ring3, Charm2/3 and Flask2 are inferred, not seen in files. The weapon-set mapping is confirmed by
+They put the second flask and charm in Flask1 and Charm1 with a `slot_x`, which ingest/buildfile.py
+reads as Flask2 and Charm2/3. Ring3 is inferred, not seen in files.
+
+The weapon-set mapping is confirmed by
 the pinned engine: Classes/ImportTab.lua:1410 maps Weapon->"Weapon 1", Offhand->"Weapon 2",
 Weapon2->"Weapon 1 Swap", Offhand2->"Weapon 2 Swap", Weapon3->"Weapon 1 Set 3",
 Offhand3->"Weapon 2 Set 3".

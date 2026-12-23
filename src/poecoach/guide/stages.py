@@ -3,14 +3,15 @@
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from poecoach.ingest.buildfile import BuildFile
 
 MAX_LEVEL = 100
 
-# Sort ranks: "Lvl a-b" -> a (below 100), ACT n -> n*10, then interlude, early/mid endgame,
-# endgame, late endgame, anything unparsed.
+# Sort ranks: "Campaign" first, "Lvl a-b" -> a (below 100), ACT n -> n*10, then interlude,
+# early/mid endgame, endgame, late endgame, anything unparsed.
+_RANK_CAMPAIGN = 0
 _RANK_INTERLUDE = 100
 _RANK_EARLY = 200
 _RANK_MID = 210
@@ -22,13 +23,15 @@ _MIN_ENDGAME_LEVEL = 40
 
 _ACT = re.compile(r"^acts?\s*(\d+)(?:\s*(?:[-–—]|to)\s*(\d+))?(\s*[-–—]\s*endgame)?", re.I)
 _LEVELS = re.compile(r"^(?:lvl|levels?)\s*(\d+)\s*(?:[-–—]|to)\s*\d+", re.I)
+_CAMPAIGN = re.compile(r"^(campaign|levell?ing)(\s*\(\d+\))?$", re.I)  # "(1)": saved twice
 _INTERLUDE = re.compile(r"^interlude", re.I)
-_EARLY = re.compile(r"^early\s+(endgame|waystones)", re.I)
-_MID = re.compile(r"^mid\s+(endgame|waystones)", re.I)
+_EARLY = re.compile(r"^early\s+(endgame|waystones|mapping)", re.I)
+_MID = re.compile(r"^mid\s+(endgame|waystones|mapping)", re.I)
 _ENDGAME = re.compile(r"^endgame(?:\s*\(([^)]*)\))?", re.I)
 _LATE = re.compile(r"^late\s+endgame(?:\s*\([^)]*\))?", re.I)
 _ENDGAME_WORD = re.compile(r"\b(endgame|mapping|waystones)\b", re.I)
 _TRAILING_NUM = re.compile(r"(\d+)\s*$")
+_DIGIT = re.compile(r"\d")
 
 
 @dataclass(frozen=True)
@@ -42,6 +45,7 @@ class Stage:
     build: BuildFile
     rank: int = _RANK_UNKNOWN
     variant: str | None = None  # e.g. "LOW LIFE"; variants are only picked via a pin
+    title: str = ""  # the file's whole name, when `label` is only a part of it
 
 
 @dataclass(frozen=True)
@@ -60,6 +64,8 @@ def _classify(text: str) -> tuple[int, str, tuple[int, int] | None, str | None] 
         acts = (first, max(first, int(m[2] or first)))
         # "- Endgame" is the end of that act, so it follows the act's own file.
         return first * 10 + bool(m[3]), m[0].strip(), acts, None
+    if _CAMPAIGN.match(text):
+        return _RANK_CAMPAIGN, text, None, None
     if m := _LEVELS.match(text):
         return min(int(m[1]), _RANK_INTERLUDE - 1), m[0], None, None
     if m := _LATE.match(text):
@@ -85,9 +91,9 @@ def _lvl_floor(build: BuildFile) -> int:
     return max(lows, default=1)
 
 
-def _level_start(build: BuildFile) -> int | None:
+def _level_start(*names: str) -> int | None:
     """The first level of a "Lvl a-b" file, which beats its skills' unlock levels."""
-    m = _LEVELS.match(build.name.strip()) or _LEVELS.match(build.path.stem)
+    m = next(filter(None, (_LEVELS.match(n.strip()) for n in names)), None)
     return int(m[1]) if m else None
 
 
@@ -97,36 +103,114 @@ def _is_endgame(stage: Stage) -> bool:
     return stage.rank >= _RANK_EARLY
 
 
+def _has_content(stage: Stage) -> bool:
+    return bool(stage.build.skills or stage.build.passives or stage.build.slots)
+
+
+def next_stage(family: Family, cur: Stage) -> Stage | None:
+    """The base stage after `cur`; an empty guide file asks for nothing. Files whose names say
+    nothing of their order follow each other only when one starts at a later level, and never
+    follow an endgame stage: they may be for levelling."""
+    for s in family.stages:
+        if s.variant is None and _has_content(s) and (_is_endgame(s) or not _is_endgame(cur)):
+            if s.rank > cur.rank:
+                return s
+            if s.rank == cur.rank == _RANK_UNKNOWN and s.lvl_min > cur.lvl_min:
+                return s
+    return None
+
+
+def may_go_on(family: Family, cur: Stage) -> bool:
+    """A file listed later could come after `cur`, but only its name puts it there: no next stage
+    can be named, and the guide can't be called complete."""
+    return any(
+        s.ordinal > cur.ordinal
+        and s.rank == _RANK_UNKNOWN
+        and s.variant is None
+        and _has_content(s)
+        for s in family.stages
+    )
+
+
+def pinned_stage(family: Family, pin: int | str | None) -> Stage | None:
+    """The stage the player set: its position or its label. Labels get shorter when the files of a
+    guide share a title, so a label saved before or after that is found by the whole name."""
+    if not isinstance(pin, str):
+        return next((s for s in family.stages if s.ordinal == pin), None)
+    low = pin.lower()
+    for name in (lambda s: s.label, lambda s: s.title):
+        if found := next((s for s in family.stages if name(s).lower() == low), None):
+            return found
+    # the end of a name, unless it's part of the title in every file
+    longer = [s for s in family.stages if s.title.rpartition(" - ")[2].lower() == low]
+    return longer[0] if len(longer) == 1 and longer[0].label == longer[0].title else None
+
+
+def told_apart_by_hand(a: Stage, b: Stage) -> bool:
+    """Endgame stages that start at the same level: nothing in the files or the log says when to
+    move on, so only the player can."""
+    return _is_endgame(a) and _is_endgame(b) and a.lvl_min == b.lvl_min
+
+
+def _without_examples(build: BuildFile) -> BuildFile:
+    """Mobalytics' levelling files carry the author's own early items, not stats to aim for: one
+    rolled mod per slot ("Adds 1 to 4 Physical Damage"). When no slot lists more than that, the
+    mods are dropped and the bases stay. Other files are taken at their word."""
+    if "mobalytics." not in build.link.lower():
+        return build
+    listed = [s.priorities for s in build.slots if s.priorities and not s.unique_name]
+    if len(listed) < 3 or any(len(p) > 1 or not _DIGIT.search(p[0].text_raw) for p in listed):
+        return build
+    return replace(build, slots=tuple(replace(s, priorities=()) for s in build.slots))
+
+
 def _file_num(build: BuildFile) -> int:
     m = _TRAILING_NUM.search(build.path.stem)
     return int(m[1]) if m else 0
 
 
 def build_family(key: str, builds: list[BuildFile]) -> Family:
-    rows = []
+    named = []
     for b in builds:
+        # a pasted guide's set titles are the labels ("Act 1-3")
+        pasted = str(b.path).startswith("pob:") and b.name.strip()
         # The in-file name is the primary source; the filename covers renamed/blank names.
         info = _classify(b.name) or _classify(b.path.stem)
-        rank, label, acts, variant = info or (_RANK_UNKNOWN, b.path.stem, None, None)
-        if str(b.path).startswith("pob:") and b.name.strip():
-            label = b.name.strip()  # a pasted guide's set titles are the labels ("Act 1-3")
-        rows.append(
-            (rank, variant or "", _file_num(b), b.path.name.lower(), b, label, acts, variant)
-        )
+        named.append((b, pasted, pasted or b.path.stem, info))
+    # Maxroll names the stage last: "Guide title - Early Mapping". Only a title that several files
+    # share tells the stage from the title's own words ("Bossing - Titan - Endgame").
+    titles = [whole.rpartition(" - ")[0] for _, _, whole, info in named if info is None]
+    shared = len(titles) > 1 and titles[0] and len(set(titles)) == 1
+    rows = []
+    for b, pasted, whole, info in named:
+        start = _level_start(b.name, b.path.stem)
+        if info is None:
+            last = whole.rpartition(" - ")[2] if shared else whole
+            rank, _, acts, variant = (shared and _classify(last)) or (_RANK_UNKNOWN, "", None, None)
+            label = last
+            start = _level_start(last) if shared else start
+        else:
+            rank, label, acts, variant = info
+            label = pasted or label
+        order = (rank, variant or "", _file_num(b), b.path.name.lower())
+        rows.append((*order, b, label, acts, variant, whole, start or _lvl_floor(b)))
     rows.sort(key=lambda r: r[:4])
 
     floors: list[int] = []
     running = 1
     for r in rows:  # level floor never goes down along the progression
-        running = max(running, _level_start(r[4]) or _lvl_floor(r[4]))
+        running = max(running, r[9])
         floors.append(running)
 
     stages = []
-    for i, (rank, _v, _n, _f, b, label, acts, variant) in enumerate(rows):
+    for i, (rank, _v, _n, _f, b, label, acts, variant, whole, _s) in enumerate(rows):
         later = [f for f, r in zip(floors[i + 1 :], rows[i + 1 :], strict=True) if f > floors[i]]
         lvl_max = later[0] - 1 if later else MAX_LEVEL
         first, last = acts or (None, None)
-        stages.append(Stage(i, label, first, last, floors[i], lvl_max, b, rank, variant))
+        stage = Stage(i, label, first, last, floors[i], lvl_max, b, rank, variant, whole)
+        if not _is_endgame(stage):
+            stage = replace(stage, build=_without_examples(b))
+        stages.append(stage)
     return Family(key, rows[0][4].author if rows else "", tuple(stages))
 
 
@@ -152,13 +236,11 @@ def pick_stage(
     (e.g. only "ENDGAME (LOW LIFE)"). Files with nothing in them are not auto-picked.
     """
     stages = family.stages
-    if pin is not None:
-        for s in stages:
-            if s.ordinal == pin or (isinstance(pin, str) and s.label.lower() == pin.lower()):
-                return s
+    if pin is not None and (pinned := pinned_stage(family, pin)):
+        return pinned
     base_ranks = {s.rank for s in stages if s.variant is None}
     pool = [s for s in stages if s.variant is None or s.rank not in base_ranks]
-    pool = [s for s in pool if s.build.skills or s.build.passives or s.build.slots] or pool
+    pool = [s for s in pool if _has_content(s)] or pool
     if act is not None or (level is not None and level < _MIN_ENDGAME_LEVEL):
         pool = [s for s in pool if not _is_endgame(s)]
     elif level is not None:

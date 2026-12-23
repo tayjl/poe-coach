@@ -97,7 +97,7 @@ from poecoach.ui.theme import (
     Role,
     left_width,
 )
-from poecoach.ui.widgets import Job, JobSignals, make_label, set_props, stage_sign
+from poecoach.ui.widgets import Job, JobSignals, make_label, mod_words, set_props, stage_sign
 from poecoach.ui.widgets import ago as _ago
 from poecoach.ui.widgets import v4_label as _label
 
@@ -205,6 +205,8 @@ def marker_for(sv: SlotView, guide: Any, level: int | None, no_stage: bool = Fal
     if target is not None and target.priorities and sv.name is None:
         m = min(len(target.priorities), 3)
         return Marker(f"0 of {m} guide mods", "warn", f"0 of {m} guide mods")
+    if target is not None and not target.priorities and ref is None:
+        return Marker("\u2014 No guide stats", "muted", "the guide lists no stats")
     return Marker("— Not in your guide", "muted", "not in your guide")
 
 
@@ -1350,8 +1352,8 @@ class CharacterView(QWidget):
             tone=m.tone,
             hits=hits,
             total=total,
-            missing=tuple(sv.mods_missing),
-            priorities=tuple(target.priorities[:3]) if target is not None else (),
+            missing=tuple(map(mod_words, sv.mods_missing)),
+            priorities=tuple(map(mod_words, target.priorities[:3])) if target is not None else (),
             pob=self._services.pob_item_values(sv),
             loading=self._computing,
         )

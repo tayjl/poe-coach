@@ -22,6 +22,7 @@ from poecoach.ui.overlay_views import (
     text_width,
 )
 from poecoach.ui.theme import BLOCK, BONE, BONE_2, GOOD, IRON, PIT, Role
+from poecoach.ui.widgets import stage_name
 
 if TYPE_CHECKING:  # model types only: at run time the UI reads core through services
     from poecoach.core.guidepanel import GuidePanel, PanelStep
@@ -88,6 +89,8 @@ def strip_text(panel: GuidePanel | None) -> StripText | None:
     done = f"Done for Lv {stage.lvl_min}–{stage.lvl_max}"
     if stage.position == stage.total:
         return StripText("ok", (done, "Last stage of this guide"))
+    if stage.next_by_hand:
+        return StripText("ok", (done, f"Next: {stage_name(stage.next_by_hand)}"))
     if stage.lvl_max >= 100:
         return StripText("ok", (done,))
     return StripText("ok", (done, f"Next stage at Lv {stage.lvl_max + 1}"))

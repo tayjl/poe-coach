@@ -24,6 +24,7 @@ from poecoach.core.models import (
     BuildStats,
     CardHistoryRow,
     Certainty,
+    GuideTarget,
     Lead,
     Method,
     Outcome,
@@ -240,7 +241,7 @@ def test_unique_worn_in_either_ring_or_get():
         (["+#% to Lightning Resistance", "+# to maximum Life"], "partial", ["hit", "missing"], 1),
         (["+# to maximum Life"], "partial", ["missing"], 0),
         (["gibberish"], "unknown", ["unknown"], 0),
-        ([], "unknown", [], 0),
+        ([], "open", [], 0),  # a base alone: nothing to check
     ],
 )
 def test_rare(lines, state, marks, hit):
@@ -272,7 +273,8 @@ STATS = BuildStats(
 
 
 def test_open_slots_take_the_largest_gap_first():
-    panel = _panel(_slot("Ring2"), stats=STATS)
+    # a base alone asks for nothing, so the belt is as open as the slots that are not listed
+    panel = _panel(_slot("Ring2", lines=["life"]), _slot("Belt1"), stats=STATS)
     assert panel.open_slots == (
         OpenSlot("Ring 1", "Ring 1", "cold", 40, 75),
         OpenSlot("Amulet", "Amulet", "fire", 63, 75),
@@ -332,8 +334,8 @@ def test_counts_and_steps_come_from_the_same_lists():
     tree = TreePage(guide_nodes=frozenset({7}), left=2, next=(_run(5, 7, points=2, now=True),))
     panel = _panel(
         _slot("Ring1", lines=["+#% to Lightning Resistance", "+# to maximum Life"]),
-        _slot("Belt1"),
-        worn=[("Ring 1", RING)],
+        _slot("Belt1", lines=["+# to maximum Life"]),
+        worn=[("Ring 1", RING), ("Belt", RING)],
         skills=skills,
         tree=tree,
     )
@@ -359,6 +361,103 @@ def test_skill_step_kinds(kind, panel_kind, where):
 def test_get_steps(unique, kind):
     step = _panel(_slot(unique=unique)).steps[0]
     assert (step.kind, step.name) == (kind, unique or "Ruby Ring")
+
+
+def test_uniques_come_before_empty_slots_and_missing_stats():
+    lacking = _slot("Ring1", lines=["+# to maximum Life"])
+    rows = [lacking, _slot("Belt1"), _slot("Charm1", unique="Fake Charm")]
+    for left, first in ((rows, "Fake Charm"), (rows[:2], "Ruby Ring"), (rows[:1], "Ruby Ring")):
+        panel = _panel(*left, worn=[("Ring 1", RING)])
+        assert [r.slot for r in panel.gear][0] == "Ring 1"  # the list keeps the guide's order
+        assert panel.steps[0].name == first
+    kinds = [_panel(*r, worn=[("Ring 1", RING)]).steps[0].kind for r in (rows, rows[:2], rows[:1])]
+    assert kinds == ["get_unique", "get_rare", "improve"]
+
+
+def test_a_slot_without_stats_asks_for_nothing_once_filled():
+    panel = _panel(_slot("Ring1"), worn=[("Ring 1", RING)])
+    assert (panel.counts.gear, panel.steps, panel.finished) == (0, (), True)
+    assert _panel(_slot("Ring1")).gear[0].state == "get"
+    lacking = _slot("Belt1", lines=["+# to maximum Life"])
+    names = _panel(_slot("Ring1"), lacking, worn=[("Ring 1", RING)], has_build=False)
+    assert [s.target for s in names.steps] == ["Belt"]
+
+
+def test_plain_flasks_and_charms_come_last():
+    """A belt may not have the slot, and then the step would never go away."""
+    charm, lacking = _slot("Charm3"), _slot("Ring1", lines=["+# to maximum Life"])
+    worn = [("Ring 1", RING)]
+    assert _panel(charm, lacking, worn=worn).steps[0].target == "Ring 1"
+    assert _panel(charm, worn=worn).steps[0].target == "Charm 3"
+    unique = _slot("Charm3", unique="Fake Charm")
+    assert _panel(lacking, unique, worn=worn).steps[0].target == "Charm 3"
+
+
+def test_stats_after_the_third_are_listed_but_not_counted():
+    lines = [
+        "+#% to Lightning Resistance",
+        "+# to maximum Life",
+        "+#% to Cold Resistance",
+        "+# to maximum Energy Shield",
+        "gibberish",
+        "+#% to Lightning Resistance or +#% to Fire Resistance",
+    ]
+    row = _panel(_slot(lines=lines), worn=[("Ring 1", RING)]).gear[0]
+    assert (len(row.mods), row.total) == (3, 3)
+    assert [m.text for m in row.more] == lines[3:]
+    assert [m.state for m in row.more][1:] == ["unknown", "hit"]
+    unread = _panel(_slot(lines=lines), worn=[("Ring 1", UNIDENTIFIED)]).gear[0]
+    assert (unread.total, {m.state for m in unread.more}) == (0, {"unknown"})
+
+
+def _endgame():
+    slot = _slot()
+    names = ("EARLY ENDGAME", "ENDGAME", "LATE ENDGAME")
+    ranks = (200, 300, 310)
+    return tuple(
+        replace(_stage(slot, ordinal=n, label=name, lvl_min=58, lvl_max=100), rank=rank)
+        for n, (name, rank) in enumerate(zip(names, ranks, strict=True))
+    )
+
+
+def test_only_the_player_can_leave_a_stage_that_starts_with_the_next():
+    early, end, late = _endgame()
+    kw = dict(family=Family("k", "", (early, end, late)), level=80, act=None)
+    first = _panel(stage=early, next_stage=end, **kw).stage
+    assert (first.next_by_hand, first.auto) == ("ENDGAME", None)
+    # the level fits both, so Automatic's pick is no better
+    second = _panel(stage=end, next_stage=late, pin="ENDGAME", **kw).stage
+    assert (second.next_by_hand, second.auto) == ("LATE ENDGAME", None)
+    assert _panel(stage=late, pin="LATE ENDGAME", **kw).stage.next_by_hand is None
+    act1, act2 = _stage(_slot()), _stage(_slot(), ordinal=1, label="ACT 2")
+    assert _panel(stage=act1, next_stage=act2).stage.next_by_hand is None
+
+
+def test_a_guide_with_files_in_no_known_order_is_not_complete():
+    first, second = (
+        replace(_stage(_slot(), ordinal=n, label=name), rank=1000)
+        for n, name in enumerate(("Bossing", "Farming"))
+    )
+    kw = dict(family=Family("k", "", (first, second)), worn=[("Ring 1", RING)])
+    assert not _panel(stage=first, **kw).finished
+    assert _panel(stage=second, **kw).finished
+
+
+def test_each_unique_once_at_its_first_stage():
+    def view(ordinal, label, start, *targets):
+        found = tuple(GuideTarget(slot, slot, name, from_level=lv) for slot, name, lv in targets)
+        return StageView(ordinal, label, start, 100, targets=found)
+
+    stages = (
+        view(0, "ACT 1", 1, ("Ring 1", None, None), ("Belt", "Fake Belt", 12)),
+        view(1, "ACT 2", 20, ("Belt", "Fake Belt", None), ("Ring 1", UNIQUE_RING.name, None)),
+    )
+    panel = _panel(worn=[("Ring 2", UNIQUE_RING)], stages=stages)
+    assert [(u.name, u.stage, u.from_level, u.worn) for u in panel.uniques] == [
+        ("Fake Belt", "ACT 1", 12, False),
+        (UNIQUE_RING.name, "ACT 2", 20, True),
+    ]
+    assert {u.worn for u in _panel(stages=stages).uniques} == {None}  # no gear is known
 
 
 def test_gear_count_is_none_when_it_cannot_compare():
@@ -480,7 +579,7 @@ def test_the_cards_verdict_is_passed_through_untouched():
 
 
 def test_a_better_item_is_advice_above_the_resistances():
-    panel = _judged(_slot("Ring2"), stats=STATS)
+    panel = _judged(_slot("Ring2", lines=["life"]), stats=STATS)
     assert [(a.kind, a.slot) for a in panel.advice] == [("item", "Ring 1"), ("resist", "Ring 1")]
 
 

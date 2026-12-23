@@ -15,7 +15,7 @@ from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QWidget
 from test_overlay import STAGES, sample
 
-from poecoach.core.guidepanel import GuidePanel, PanelCounts
+from poecoach.core.guidepanel import GuidePanel, PanelCounts, PanelStage
 from poecoach.platform import win32
 from poecoach.ui.app import HotkeyHub
 from poecoach.ui.overlaystrip import strip_text
@@ -534,6 +534,14 @@ def test_strip_moves_with_the_panel(make):
         (
             dict(steps=(), counts=PanelCounts(0, 0, 0)),
             ("ok", ("Done for Lv 33–51", "Next stage at Lv 52"), False),
+        ),
+        (
+            dict(
+                steps=(),
+                counts=PanelCounts(0, 0, 0),
+                stage=PanelStage(1, 2, 4, "Early Endgame", 58, 100, False, None, "ENDGAME"),
+            ),
+            ("ok", ("Done for Lv 58\u2013100", "Next: Endgame"), False),
         ),
         (
             dict(steps=(), counts=PanelCounts(0, None, 0)),

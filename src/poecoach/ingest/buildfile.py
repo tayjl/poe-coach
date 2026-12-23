@@ -62,6 +62,32 @@ class BuildFile:
 # "1. text 2. text" on one line or one per line. The space after the dot keeps "3.1 Life" intact.
 _RANK = re.compile(r"(?<!\S)(\d{1,2})\.\s+")
 _BULLET = re.compile(r"^[-*\u2022]\s+")
+_TAG = re.compile(r"<[^<>{}]*>\{")
+# Maxroll's layout around the stats: "Stat Priority", a drawn line, "Required:", "Optional:"
+_LAYOUT = re.compile(r"^(?:stat priority|required|optional)\s*:?$|^[-=_]{3,}$", re.IGNORECASE)
+_TRADE_WORDS = re.compile(r"^pseudo\s+|\s*\(local\)", re.IGNORECASE)  # trade-site filter words
+# One inventory with a cell per item: `slot_x` is the item's place in it.
+_GRIDS = ("Flask1", "Charm1")
+
+
+def _plain(text: str) -> str:
+    """Without the game's markup: "<b>{Required:}" is "Required:". A tag may span lines."""
+    out: list[str] = []
+    tags: list[bool] = []  # per open brace: it belongs to a tag
+    pos = 0
+    while pos < len(text):
+        if tag := _TAG.match(text, pos):
+            tags.append(True)
+            pos = tag.end()
+            continue
+        char = text[pos]
+        pos += 1
+        if char == "{":
+            tags.append(False)
+        elif char == "}" and tags and tags.pop():
+            continue
+        out.append(char)
+    return "".join(out)
 
 
 def parse_priorities(additional_text: str | None) -> tuple[str | None, tuple[PriorityLine, ...]]:
@@ -69,15 +95,35 @@ def parse_priorities(additional_text: str | None) -> tuple[str | None, tuple[Pri
 
     Real files look like "Withered Wand\\n1. 9% increased Cast Speed\\n2. ...": the first
     line is the base type, then one numbered mod per line. Un-numbered bullet lines after
-    that are ranked in order. Lines are kept verbatim (including "or" alternatives).
+    that are ranked in order. Lines are kept verbatim (including "or" alternatives), apart from
+    markup, layout lines and trade-site words. A second list ("Optional:", or numbers that start
+    again) ranks after the first.
     """
     if not additional_text:
         return None, ()
     item_name: str | None = None
     lines: list[PriorityLine] = []
-    for raw in additional_text.splitlines():
+    titled = False  # "Stat Priority" has been read: what follows are stats, not a base
+    before = 0  # the last rank of the lists before this one
+
+    def last() -> int:
+        return max((p.rank for p in lines), default=0)
+
+    def add(text: str, rank: int | None = None) -> None:
+        nonlocal before
+        if text := _TRADE_WORDS.sub("", text.strip()):
+            if rank is None:
+                rank = last() + 1 - before
+            elif any(p.rank == before + rank for p in lines):
+                before = last()
+            lines.append(PriorityLine(before + rank, text))
+
+    for raw in _plain(additional_text).splitlines():
         line = raw.strip()
         if not line:
+            continue
+        if _LAYOUT.match(line):
+            titled, before = True, last()
             continue
         parts = _RANK.split(line)
         if len(parts) > 1:
@@ -86,11 +132,9 @@ def parse_priorities(additional_text: str | None) -> tuple[str | None, tuple[Pri
             if head and item_name is None and not lines:
                 item_name = head
             for rank, text in zip(parts[1::2], parts[2::2], strict=True):
-                if text.strip():
-                    lines.append(PriorityLine(int(rank), text.strip()))
-        elif lines or item_name is not None:
-            text = _BULLET.sub("", line)
-            lines.append(PriorityLine(len(lines) + 1, text))
+                add(text, int(rank))
+        elif lines or titled or item_name is not None:
+            add(_BULLET.sub("", line))
         else:
             item_name = line
     return item_name, tuple(lines)
@@ -135,8 +179,11 @@ def _slot(d: dict) -> Slot:
         d["additional_text"] if isinstance(d.get("additional_text"), str) else None
     )
     unique = d.get("unique_name")
+    slot, x = _str(d.get("inventory_id")), d.get("slot_x")
+    if slot in _GRIDS and type(x) is int and x > 0:
+        slot = f"{slot[:-1]}{x + 1}"
     return Slot(
-        slot=_str(d.get("inventory_id")),
+        slot=slot,
         level_interval=_interval(d.get("level_interval")),
         unique_name=unique if isinstance(unique, str) and unique else None,
         item_name=item_name,

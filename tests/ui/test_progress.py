@@ -14,7 +14,7 @@ from PySide6.QtGui import QColor, QKeyEvent
 from PySide6.QtWidgets import QApplication, QLabel, QToolTip, QWidget
 from words import visible_words
 
-from poecoach.core.guidepanel import GuidePanel, PanelStage
+from poecoach.core.guidepanel import GuidePanel, PanelStage, PanelUnique
 from poecoach.core.models import LiveState, QuestRow, SlotView, StageView
 from poecoach.core.next_steps import next_steps
 from poecoach.core.pairs import PairError, PairSource, PairState
@@ -32,6 +32,7 @@ from poecoach.ui.progress import (
     short_reward,
 )
 from poecoach.ui.theme import IRON, WARN
+from poecoach.ui.uniques import StageUniques
 
 
 def rows(act: int | None = 3, taken: tuple[str, ...] = (), open_: int = 2) -> tuple[QuestRow, ...]:
@@ -612,3 +613,66 @@ def test_an_unknown_act_counts_an_act_once_all_its_rewards_are_answered(qtbot):
     every = tuple(answered(q) for q in act_one)
     page = make(qtbot, Fake(quests=every))
     assert page.taken_head.aside.full_text() == f"0/{len(every)}"
+
+
+def uniques() -> tuple[PanelUnique, ...]:
+    return (
+        PanelUnique("Fake Charm", "Charm 1", "Lvl 23-46", 23, True),
+        PanelUnique("Fake Boots", "Boots", "Lvl 46-65", 46, False),
+        PanelUnique("Fake Chalice", "Flask 2", "ENDGAME", 58, False),
+        PanelUnique("Fake Belt", "Belt", "ENDGAME", 58, False),
+    )
+
+
+@pytest.mark.parametrize("size", [(1180, 760), (960, 640)])
+def test_a_stage_only_the_player_can_leave_is_said(qtbot, size):
+    stage = replace(staged().stage, next_by_hand="Late Endgame (Full screen)")
+    page = make(qtbot, Fake(panel=GuidePanel("ok", stage=stage, stages=STAGES)), size)
+    said = "Ready for Late Endgame (Full screen)? Change stage."
+    assert page.fits.isVisible() and page.fits.full_text() == said
+    assert page.fits.property("tone") == "text2"  # a tip, not a warning
+
+
+@pytest.mark.parametrize("size", [(1180, 760), (960, 640)])
+def test_uniques_open_by_stage_inside_the_window(qtbot, size):
+    panel = replace(staged(), uniques=uniques())
+    page = make(qtbot, Fake(panel=panel), size)
+    buttons = (page.guide_button, page.stage_button, page.uniques_button)
+    for button in buttons:
+        assert button.isVisible() and button.width() >= button.sizeHint().width()
+    page.uniques_button.click()
+    popup = page.uniques_button.findChild(StageUniques)
+    words = [w.text() for w in popup.area.widget().findChildren(QLabel)]
+    assert words == [
+        *("Lvl 23-46", "Lv 23+", "Fake Charm", "\u2713 Worn"),
+        *("Lvl 46-65", "Lv 46+", "Fake Boots", "Boots"),
+        *("Endgame", "Lv 58+", "Fake Chalice", "Flask 2", "Fake Belt", "Belt"),
+    ]
+    window = page.window()
+    top, bottom = popup.y(), popup.y() + popup.height()
+    assert window.mapToGlobal(QPoint(0, 0)).y() <= top
+    assert popup.height() > popup.area.height() == popup.area.widget().sizeHint().height()
+    assert bottom <= window.mapToGlobal(window.rect().bottomLeft()).y() + 1
+    popup.close()
+
+
+@pytest.mark.parametrize("size", [(1180, 760), (960, 640)])
+def test_a_long_list_of_uniques_scrolls_inside_the_window(qtbot, size):
+    many = tuple(
+        PanelUnique(f"Fake {n}", "Belt", f"ACT {n // 4 + 1}", n // 4 * 10 + 1, False)
+        for n in range(40)
+    )
+    page = make(qtbot, Fake(panel=replace(staged(), uniques=many)), size)
+    page.uniques_button.click()
+    popup, window = page.uniques_button.findChild(StageUniques), page.window()
+    assert window.mapToGlobal(QPoint(0, 0)).y() <= popup.y()
+    bottom = window.mapToGlobal(window.rect().bottomLeft()).y()
+    assert popup.y() + popup.height() <= bottom + 1
+    assert 120 < popup.area.height() < popup.area.widget().sizeHint().height()
+    area = popup.area
+    assert area.mapTo(popup, area.rect().bottomLeft()).y() < popup.height()  # not cut either
+    popup.close()
+
+
+def test_no_uniques_no_button(qtbot):
+    assert not make(qtbot, Fake(panel=staged())).uniques_button.isVisible()

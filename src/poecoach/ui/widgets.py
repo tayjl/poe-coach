@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import Any
@@ -20,12 +21,32 @@ MARKS = {"✓": _CHECK, "✕": _CROSS, "✗": _CROSS}
 DASH = "–"  # a value nobody knows; painted in BONE_3 with a tooltip saying why, never 0
 
 
+# a number the guide leaves open reads as a placeholder ("+# to maximum Life")
+_OPEN_NUMBER = re.compile(r"^[+-]?#%?\s*(?:to\s+)?")
+_BARE_NUMBER = re.compile(r"^(?=\d+ to [A-Z])")
+
+
+def mod_words(text: str) -> str:
+    """A guide's mod as it reads: "# to maximum Life" is "Maximum Life", "1 to Level of X" is
+    "+1 to Level of X"."""
+    words = _OPEN_NUMBER.sub("", text)
+    if words != text:
+        return words[:1].upper() + words[1:]
+    return _BARE_NUMBER.sub("+", text)
+
+
 SET_BY_YOU = "Set by you · "
 
 
 def stage_name(label: str | None) -> str:
     """A guide stage as it reads: guide files shout ("EARLY ENDGAME")."""
     return (label.capitalize() if label.isupper() else label) if label else ""
+
+
+def by_hand_text(panel: Any, where: str = "") -> str:
+    """The word about a next stage only the player can move on to; empty without one."""
+    label = panel.stage.next_by_hand if panel is not None and panel.stage else None
+    return f"Ready for {stage_name(label)}? Change stage{where}." if label else ""
 
 
 def stage_sign(label: str | None, panel: Any) -> str:

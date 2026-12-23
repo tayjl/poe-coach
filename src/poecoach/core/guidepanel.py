@@ -11,6 +11,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING
 
+from poecoach.calc.heuristic import item_stat_keys
 from poecoach.calc.slots import POB_GEAR_SLOTS, POB_TO_BUILD, pob_slot
 from poecoach.core.models import (
     BuildStats,
@@ -24,9 +25,16 @@ from poecoach.core.models import (
 )
 from poecoach.core.skillspage import SkillsPage
 from poecoach.core.treepage import TreePage
-from poecoach.guide.lines import check_priorities, top_priorities
+from poecoach.guide.lines import check_priorities, priorities, top_priorities
 from poecoach.guide.lookup import slot_kind
-from poecoach.guide.stages import Family, Stage, pick_stage
+from poecoach.guide.stages import (
+    Family,
+    Stage,
+    may_go_on,
+    pick_stage,
+    pinned_stage,
+    told_apart_by_hand,
+)
 from poecoach.ingest.buildfile import Slot
 from poecoach.ingest.itemtext import ParsedItem, priority_stat_keys
 
@@ -62,7 +70,8 @@ class PanelStage:
     lvl_min: int
     lvl_max: int
     by_hand: bool
-    auto: str | None  # the stage Automatic would pick, only when it differs
+    auto: str | None  # the stage Automatic would pick, only when the level fits it better
+    next_by_hand: str | None = None  # the next stage, when only the player can move on to it
 
 
 @dataclass(frozen=True)
@@ -105,7 +114,8 @@ class ModCompare:
 class GearRow:
     slot: str
     label: str
-    state: str  # worn | partial | get | later | unknown
+    # worn | partial | get | later | unknown | open (worn, and the guide lists no stats for it)
+    state: str
     unique: str | None
     base: str | None
     from_level: int | None  # None once reached
@@ -116,6 +126,18 @@ class GearRow:
     worn_source: str | None
     worn_at: str | None
     compare: tuple[ModCompare, ...] = ()  # only on the slot the current answer is about
+    more: tuple[ModMark, ...] = ()  # what the guide lists after `mods`; never counted
+
+
+@dataclass(frozen=True)
+class PanelUnique:
+    """A unique the guide wants, at the first stage that lists it."""
+
+    name: str
+    label: str
+    stage: str
+    from_level: int
+    worn: bool | None  # None: nothing is known about the gear
 
 
 @dataclass(frozen=True)
@@ -168,6 +190,7 @@ class GuidePanel:
     character: str | None = None  # the followed pair's
     playing: str | None = None  # other_character: who the game log shows
     switch_to: int | None = None  # other_character: the one saved pair of `playing`
+    uniques: tuple[PanelUnique, ...] = ()  # of the whole guide
 
 
 def build_guide_panel(
@@ -223,10 +246,7 @@ def build_guide_panel(
             switch_to=switch_to,
         )
 
-    by_hand = family is not None and any(
-        s.ordinal == pin or (isinstance(pin, str) and s.label.lower() == pin.lower())
-        for s in family.stages
-    )
+    by_hand = family is not None and pinned_stage(family, pin) is not None
     guide = pair.guide if pair else None
     guide_file = None
     if pair is None:
@@ -262,6 +282,7 @@ def build_guide_panel(
         numbers=numbers,
         last=last,
         character=pair.character if pair and family else None,  # only stages need it
+        uniques=_uniques(shown, items),
     )
     if status == "no_stage":
         return GuidePanel(**head, first_level=min((v.lvl_min for v in shown), default=None))
@@ -272,8 +293,9 @@ def build_guide_panel(
     auto = None
     if by_hand and level is not None:
         found = pick_stage(family, act, level)
-        if found and found.ordinal != stage.ordinal:
+        if found and found.ordinal != stage.ordinal and not told_apart_by_hand(found, stage):
             auto = found.label
+    by_hand_next = next_stage and told_apart_by_hand(stage, next_stage)
     gear = _gear(stage, view, slots, items, level, has_build)
     judged = last_verdict if last_card_name and numbers == "ready" else None
     answer = judged.answer if judged else None
@@ -316,7 +338,12 @@ def build_guide_panel(
 
     steps = []
     if not has_build:  # names only: the UI drops the verb
-        wanted = [r for r in gear if r.state not in ("worn", "later")]
+        wanted = [r for r in gear if r.state not in ("worn", "later", "open")]
+    # uniques, then empty slots, then items that lack a stat; the guide's order within each.
+    # Plain flasks and charms last: a belt may not have the slot.
+    wanted.sort(
+        key=lambda r: (r.unique is None, r.slot.startswith(_SMALL_SLOTS), r.state == "partial")
+    )
     if wanted:
         row = wanted[0]
         if row.state == "partial":
@@ -338,8 +365,9 @@ def build_guide_panel(
 
     finished = (
         next_stage is None
+        and not may_go_on(family, stage)
         and gear_count == skill_count == tree_count == 0
-        and all(r.state == "worn" for r in gear)
+        and all(r.state in ("worn", "open") for r in gear)
         and not any(r.state in (None, "later") for r in skills.rows)
         and tree.next_reason == "complete"
     )
@@ -354,6 +382,7 @@ def build_guide_panel(
             stage.lvl_max,
             by_hand,
             auto,
+            next_stage.label if by_hand_next else None,
         ),
         gear=gear,
         open_slots=open_slots,
@@ -364,6 +393,9 @@ def build_guide_panel(
         finished=finished,
         advice=tuple(advice[:2]),
     )
+
+
+_SMALL_SLOTS = ("Flask", "Charm")
 
 
 def _later(from_level: int | None, level: int | None) -> bool:
@@ -404,6 +436,7 @@ def _gear(
         start = gs.level_interval[0] if gs.level_interval else None
         later = _later(start, level)
         mods: tuple[ModMark, ...] = ()
+        more: tuple[ModMark, ...] = ()
         hit = total = 0
         # nothing known for the slot: a build would list what is worn there
         empty = "get" if has_build else "unknown"
@@ -426,6 +459,8 @@ def _gear(
                 state = "later"
             elif have is None:
                 state = empty
+            elif not gs.priorities:
+                state = "open"
             elif item is None or item.unidentified:
                 state = "unknown"
             else:
@@ -435,13 +470,19 @@ def _gear(
                 else:
                     state = "partial" if missing else "worn"
             hit, total = len(hits), len(hits) + len(missing)
+            top = top_priorities(gs, only_readable=bool(total))
             if total:
                 mods = tuple(
-                    ModMark(p.text_raw, "hit" if p.text_raw in hits else "missing")
-                    for p in top_priorities(gs, only_readable=True)
+                    ModMark(p.text_raw, "hit" if p.text_raw in hits else "missing") for p in top
                 )
             else:
-                mods = tuple(ModMark(p.text_raw, "unknown") for p in top_priorities(gs))
+                mods = tuple(ModMark(p.text_raw, "unknown") for p in top)
+            have_keys = item_stat_keys(item) if total else set()
+            for p in priorities(gs):
+                if p not in top:
+                    keys = priority_stat_keys(p.text_raw) if total else []
+                    known = "hit" if have_keys.intersection(keys) else "missing"
+                    more += (ModMark(p.text_raw, known if keys else "unknown"),)
         rows.append(
             GearRow(
                 slot=slot,
@@ -456,6 +497,7 @@ def _gear(
                 worn_name=(item.name or item.base) if item else (have.name if have else None),
                 worn_source=have.source if have else None,
                 worn_at=have.at if have else None,
+                more=more,
             )
         )
     return tuple(rows)
@@ -514,8 +556,26 @@ def _wearing(gs: Slot, worn: Mapping[str, SlotView], items: Mapping[str, ParsedI
     )
 
 
+def _uniques(stages: Sequence[StageView], items: Mapping[str, ParsedItem]) -> tuple:
+    """Every unique of the guide once, in stage order."""
+    worn = {(i.name or i.base or "").casefold() for i in items.values()}
+    found: dict[str, PanelUnique] = {}
+    for stage in stages:
+        for t in stage.targets:
+            if t.unique_name and (name := t.unique_name.casefold()) not in found:
+                found[name] = PanelUnique(
+                    t.unique_name,
+                    t.label,
+                    stage.label,
+                    max(t.from_level or 0, stage.lvl_min),
+                    name in worn if items else None,
+                )
+    return tuple(found.values())
+
+
 def _open_slots(stage: Stage, stats: BuildStats) -> tuple[OpenSlot, ...]:
-    covered = {pob_slot(s.slot) for s in stage.build.slots}
+    # a base alone asks for nothing
+    covered = {pob_slot(s.slot) for s in stage.build.slots if s.unique_name or s.priorities}
     gaps = sorted(
         (
             (stats.res_missing[e], e)

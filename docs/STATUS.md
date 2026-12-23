@@ -2,7 +2,7 @@
 
 Last updated: 2026-12-23. Plan: [docs/design/architecture.md](design/architecture.md) §6.
 
-**Git:** `main` was pushed to `origin` on 2026-12-23 (`d2760fd`). Newer than that: the unused trade search code is deleted. Commit, push and deletion each need the owner's yes.
+**Git:** `main` was pushed to `origin` on 2026-12-23 (`62b1f21`). Newer than that and not committed: the guide fixes below. Commit, push and deletion each need the owner's yes.
 
 **Goal:** a public Mobalytics replacement for PoE2: a Windows app plus an in-game overlay, for players with one monitor. The decision engine ("better or worse?") is the core.
 
@@ -35,6 +35,7 @@ Decided by the agent, open to a no:
 | "Best stats" on a pinned item of the Character page | `calc/statrank.py`, `ui/beststats.py` |
 | Overlay O1 to O6: Next, Gear, Skills, Tree, strip, settings, the engine's answer ([plan](design/overlay/build-plan.md) §6) | `ui/overlay*.py`, `core/guidepanel.py` |
 | "Change stage" with "Set by you" on every page, the card and the overlay | `Services.set_stage_pin`, `ui/progress.py` |
+| Guide fixes (2026-12-23), tried on a real Mobalytics and a real Maxroll guide: every flask and charm slot, all listed stats, uniques first in Next, "Ready for Endgame? Change stage", Maxroll's markup, "Uniques" on the Progress page | `ingest/buildfile.py`, `guide/stages.py`, `core/guidepanel.py`, `ui/uniques.py` |
 | Prices from poe2scout, "Search on trade" opens the browser | `pricing/`, `ui/prices.py` |
 | Ask tab: the player's own AI program or API key ([docs/ai.md](ai.md)) | `ai/`, `ui/ask.py`, `ui/ai_settings.py` |
 | CLI, MCP server and OpenCode skill ([docs/opencode.md](opencode.md)) | `cli/`, `tools.py`, `integrations/` |
@@ -49,7 +50,7 @@ Not built on purpose: the labelled rare estimate (2.11), the `oauth_ggg` stub (G
 
 | Command | Result |
 |---|---|
-| `uv run pytest -q` (all of it, `pob` and the benchmark included; 15 min) | 5013 passed, 34 skipped, 1 expected failure |
+| `uv run pytest -q` (all of it, `pob` and the benchmark included; 15 to 20 min) | 5042 passed, 34 skipped, 1 expected failure |
 | `uv run ruff check .` and `uv run ruff format --check .` | pass |
 | `packaging\build.ps1 -Engine ...` (packaged app as a made-up player, with a check on PoB) | pass; no installer, Inno Setup isn't on this PC |
 
@@ -74,7 +75,7 @@ The last row can't be called met or missed: the two runs differ by more than the
 
 ## Waiting on the owner
 
-1. **Try the overlay in the real game** (lists in the [build plan](design/overlay/build-plan.md), O0 and §9). The first question is whether the game ignores clicks on the panel. Trial copy: `C:\poe-trial\try-poe-coach-4.ps1`.
+1. **Try the overlay in the real game** (lists in the [build plan](design/overlay/build-plan.md), O0 and §9). The first question is whether the game ignores clicks on the panel. Trial copy: `C:\poe-trial\try-poe-coach-5.ps1`.
 2. Trial answers still open: Skills marks, tree smoothness, main skill pick, card speed, level 11 stage, "Real database unchanged".
 
 ## Not verified
@@ -102,6 +103,9 @@ With outside services:
 
 - PoB conditions that can never be switched on ("while you have a Bestial Minion") still count as 0% without a word.
 - A conditional line for one weapon or skill type can be named although the main skill can't use it.
+- Files whose names say nothing of their order ("Bossing", "Farming") get no "next stage" unless one starts at a later level.
+- Mobalytics' endgame files all start at the same level, so the player has to move from Early Endgame to Endgame by hand; the app says so.
+- `.build` files don't say where to find an item, which runes to use or why. Mobalytics' give no level or order for passives.
 - Guide websites (Maxroll, Mobalytics) are not fetched. Use their `.build` export or a PoB code.
 - The CLI "database is busy" message also covers other SQLite errors.
 - Engine status checks that files exist but does not re-hash them.
