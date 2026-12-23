@@ -1,0 +1,20 @@
+{
+  "character": [
+    "jane_lich",
+    "titan_2h",
+    "minion_skeletons"
+  ],
+  "item": "each worn item with one mod line removed (not 'reduced' lines)",
+  "slot": "its own",
+  "expected": {
+    "never": [
+      "better",
+      "trade_off"
+    ],
+    "reverse_never": [
+      "worse",
+      "trade_off"
+    ]
+  },
+  "source": "Logic (plan 8.1): a copy with one useful line missing is not better; the original is not worse than it."
+}

@@ -1,0 +1,22 @@
+{
+  "character": [
+    "jane_lich",
+    "titan_2h",
+    "minion_skeletons"
+  ],
+  "item": "each worn item with one helpful line added",
+  "slot": "its own",
+  "lines": [
+    "+150 to maximum Life",
+    "+30% to Chaos Resistance",
+    "20% increased Movement Speed"
+  ],
+  "expected": {
+    "never": [
+      "worse",
+      "trade_off"
+    ],
+    "better_from_pct": 10
+  },
+  "source": "Logic (plan 8.1): no worse on anything and better on something is never worse; a double-digit PoB gain with no loss is Better."
+}

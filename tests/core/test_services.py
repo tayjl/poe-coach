@@ -14,7 +14,7 @@ from stand_in import jane_skills
 from poecoach import tools
 from poecoach.calc.engine import EngineError
 from poecoach.core import services as services_module
-from poecoach.core.models import EngineState, EngineStatus, LiveState, VerdictKind
+from poecoach.core.models import EngineState, EngineStatus, GuideRef, LiveState, VerdictKind
 from poecoach.core.services import (
     CardResult,
     CardStatus,
@@ -810,6 +810,25 @@ def _checked(svc, n="01"):
     return svc.check_item(_item(n), svc.evaluate_item_text(_item(n)))
 
 
+@pytest.mark.parametrize(
+    ("status", "code"), [("now", "replaces_guide_pick"), ("not_listed", "pob_upgrade")]
+)
+def test_a_rare_that_would_replace_a_worn_guide_pick_says_so(svc, monkeypatch, status, code):
+    svc.paste_pob_code(encode_pob_code(JANE))
+    svc.mark_equipped("Ring 1", _item("20"))
+    svc._client = _CountingClient()  # +10% DPS, +5% EHP in either ring
+    svc._live = dataclasses.replace(svc._live, level=90)  # no level gate in the way
+    monkeypatch.setattr(
+        services_module,
+        "guide_status",
+        lambda fam, stage, slot, name, level: GuideRef(status, slot, name, stage.label),
+    )
+    v = _checked(svc).verdict
+    assert (v.reason_code, v.compared_to.slot) == (code, "Ring 1")
+    warning = (f"Replaces your guide pick {v.compared_to.name}.",) if status == "now" else ()
+    assert v.warnings == warning
+
+
 def test_the_build_is_loaded_once_for_repeated_checks(svc):
     svc.paste_pob_code(encode_pob_code(JANE))
     svc._client = client = _CountingClient()
@@ -1014,12 +1033,13 @@ def test_two_pairs_of_one_character_never_touch_each_others_captures(svc):
     assert {v.slot: v.source for v in svc.character_slots()}["Helmet"] == "captured"
 
 
-def test_a_pair_with_no_pob_build_still_has_gear_slots_guide_and_digest(svc):
+def test_a_pair_with_no_pob_build_still_has_gear_slots_guide_and_panel(svc):
     assert svc.pair_state().pair.build is None
     assert svc.capture_item(_item("13"), slot="Helmet").ok
     assert {v.slot: v.source for v in svc.character_slots()}["Helmet"] == "captured"
     assert svc.guide_view() is not None
-    assert svc.overlay_digest().stage
+    svc.refresh_page_data()
+    assert svc.page_data().panel.stage
 
 
 @pytest.mark.parametrize("during", ["check", "refresh", "calibrate"])
@@ -1060,13 +1080,13 @@ def test_a_card_made_for_another_pair_is_returned_unchecked(svc):
     assert svc.check_item(_item("01"), fast) is fast and svc.last_card() is None
 
 
-def test_switching_and_the_digest_do_not_wait_for_the_engine(svc):
+def test_switching_and_the_page_do_not_wait_for_the_engine(svc):
     other = svc.create_pair("TestLich")
     done = []
 
     def work():
         svc.activate_pair(other.id)
-        svc.overlay_digest()
+        svc.refresh_page_data()
         done.append(True)
 
     with svc._engine_lock:
@@ -1379,3 +1399,52 @@ def test_the_verdict_basis_moves_with_every_worn_gear_and_quest_write(svc):
         write()
         assert svc.verdict_basis not in seen
         seen.append(svc.verdict_basis)
+
+
+class _SetClient(_CountingClient):
+    """The worker says which weapon set the main skill uses, and what a swap empties."""
+
+    def __init__(self, weapon_set, **reply):
+        super().__init__()
+        self.weapon_set, self.reply, self.slots = weapon_set, reply, []
+
+    def load(self, xml):
+        self.loads += 1
+        return {"weapon_set": self.weapon_set} if self.weapon_set else {}
+
+    def eval_item(self, slot, text):
+        self.slots.append(slot)
+        return _eval_reply() | self.reply
+
+
+def test_weapons_are_compared_and_saved_in_the_main_skills_weapon_set(svc):
+    svc.paste_pob_code(encode_pob_code(JANE))
+    svc._client = client = _SetClient(2)
+    card = _checked(svc, "08")  # a staff
+    assert client.slots == ["Weapon 1 Swap"]
+    assert card.verdict.slot == "Weapon 1 Swap"
+    assert card.candidate_slots == ("Weapon 1 Swap",)  # what the card's buttons save to
+
+
+def test_an_unknown_weapon_set_is_not_checked(svc):
+    svc.paste_pob_code(encode_pob_code(JANE))
+    svc._client = client = _SetClient(None)
+    v = _checked(svc, "08").verdict
+    assert client.slots == [] and v.method.value != "pob"
+    assert any("weapon set" in w for w in v.warnings), v.warnings
+
+
+def test_a_guide_pick_in_the_emptied_off_hand_is_said(svc, monkeypatch):
+    svc.paste_pob_code(encode_pob_code(JANE))  # wears Threaded Light in Weapon 2
+    svc._client = _SetClient(1, emptied=["Weapon 2"])
+    svc._live = dataclasses.replace(svc._live, level=90)
+    monkeypatch.setattr(
+        services_module,
+        "guide_status",
+        lambda fam, stage, slot, name, level: GuideRef(
+            "now" if name == "Threaded Light" else "not_listed", slot, name, stage.label
+        ),
+    )
+    v = _checked(svc, "08").verdict
+    assert "Replaces your guide pick Threaded Light." in v.warnings, v.warnings
+    assert "Your Weapon 2 comes off." in v.warnings

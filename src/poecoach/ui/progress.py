@@ -634,9 +634,15 @@ class ProgressPage(QWidget):
             stage = stage.capitalize()
         self.guide_head.set_aside(stage)
         total, known = self.data.guide_total, bool(self.data.quests)
-        no_stage = self.data.no_stage
-        none = no_stage or (known and not total)
-        self.no_guide.setText(NO_STAGE if no_stage else "No guide chosen")
+        no_stage, skills = self.data.no_stage, self.data.skills
+        # A stage with nothing to count is still a guide: only no stage at all means none.
+        unread = not no_stage and skills is not None and skills.stage is None
+        chosen = self._services.pair_state().pair.guide
+        gone = unread and chosen is not None and chosen.state == "missing"
+        none = no_stage or unread
+        self.no_guide.setText(
+            NO_STAGE if no_stage else "Guide file is missing" if gone else "No guide chosen"
+        )
         self.no_guide.setVisible(none)
         self.guide_total.setVisible(not none)
         self.guide_word.setVisible(not none)
@@ -644,10 +650,11 @@ class ProgressPage(QWidget):
             _set(self.guide_total, f"{self.data.guide_hit}/{total}")
             self._start("slots", self._services.character_slots)  # reads guide files
         else:
-            _set(self.guide_total, DASH, tip="Guide match not read yet")
+            tip = "Nothing to count" if known else "Guide match not read yet"
+            _set(self.guide_total, DASH, tip=tip)
             for row in self.slot_rows:
                 row.hide()
-        self.guide_button.setText("Choose guide" if none and not no_stage else "Change guide")
+        self.guide_button.setText("Choose guide" if unread and not gone else "Change guide")
 
     def set_compact(self, compact: bool) -> None:
         self.compact = compact

@@ -4,11 +4,14 @@ import dataclasses
 import json
 import shutil
 import types
+from collections import Counter
 from pathlib import Path
 
 import pytest
 from stand_in import jane_skills
 
+from poecoach.core import services
+from poecoach.core.guidepanel import GuidePanel
 from poecoach.core.models import BuildStats
 from poecoach.core.services import (
     EngineError,
@@ -479,9 +482,6 @@ def test_a_next_stage_floor_already_reached_has_no_from_level(svc, env, level, s
     svc.tick()
     svc.set_stage_pin("EARLY ENDGAME")
     svc.paste_pob_code(encode_pob_code(JANE))
-    digest = svc.overlay_digest()
-    assert (digest.next_stage, digest.next_from_level) == ("ENDGAME", shown)
-    assert [ln.when for ln in digest.next] == ["Lv 58" if shown else ""]
     skills, tree = _pages(svc)
     assert [(c.stage, c.from_level) for c in skills.changes if c.stage] == [("ENDGAME", shown)]
     if level >= 58:  # below it the notable is held back
@@ -595,3 +595,136 @@ def test_a_from_nothing_save_keeps_its_nodes_and_routes_from_none_of_them(svc, e
     tree = _pages(svc)[1]
     assert (tree.nodes, tree.dropped) == (frozenset({1, 3, 4}), 0)
     assert (tree.next, tree.unreached) == ((), 1)
+
+
+# -- the guide panel ------------------------------------------------------------------------
+
+
+def _two_guides(svc, env) -> None:
+    """TestLich follows guide "g" (stage ACT 1); nothing of it may show for anyone else."""
+    _guided(svc, env, ("ACT 1 - g", "Spark", "b"))
+    _log(env, _level("TestLich", 7))
+    svc.tick()
+
+
+def test_the_panel_holds_the_guide_and_character_and_rebuilds_on_change(svc, env):
+    _two_guides(svc, env)
+    assert svc.refresh_page_data() is True
+    panel = svc.page_data().panel
+    assert (panel.status, panel.stage.label, panel.level, panel.last) == ("ok", "ACT 1", 7, None)
+    assert [v.label for v in panel.stages] == ["ACT 1"] and panel.numbers == "no_build"
+    assert panel.skills is svc.page_data().skills and panel.tree is svc.page_data().tree
+    assert svc._client is None  # the panel never asks PoB
+
+    _log(env, _level("TestLich", 8))
+    svc.tick()
+    assert svc.refresh_page_data() is True and svc.page_data().panel.level == 8
+
+    svc.evaluate_item_text(_item("20"))
+    assert svc.refresh_page_data() is True
+    last = svc.page_data().panel.last
+    assert (last.name, last.current) == ("Death Rush", True)
+
+
+def test_no_pair_publishes_a_no_guide_panel(svc, env):
+    _two_guides(svc, env)
+    svc.refresh_page_data()
+    svc.delete_pair(svc.pair_state().pair.id)
+    assert svc.page_data().panel == GuidePanel("no_guide")
+    svc.refresh_page_data()
+    panel = svc.page_data().panel
+    assert (panel.status, panel.stage, panel.skills, panel.tree, panel.last) == (
+        "no_guide",
+        None,
+        None,
+        None,
+        None,
+    )
+
+
+@pytest.mark.parametrize("state_is_behind", [False, True])
+def test_nothing_of_the_old_pair_reaches_the_panel_after_a_switch(
+    svc, env, monkeypatch, state_is_behind
+):
+    _two_guides(svc, env)
+    missing = env["buildplanner"] / "gone.build"
+    missing.write_bytes((env["buildplanner"] / "ACT 1 - g.build").read_bytes())
+    old = svc.pair_state().pair.id
+    svc.set_pair_guide(old, SourceChoice("planner", path=missing))
+    missing.unlink()
+    svc.evaluate_item_text(_item("01"))
+    svc.refresh_page_data()
+    assert svc.page_data().panel.status == "guide_missing"
+    assert svc.page_data().panel.guide_file == "gone.build"
+    if state_is_behind:  # the switch is done, the cached PairState is not yet re-read
+        monkeypatch.setattr(svc, "_refresh_pair_state", lambda: None)
+    _switch(svc)
+    assert svc.page_data().panel == GuidePanel("no_guide")  # not for one update
+    svc.refresh_page_data()
+    panel = svc.page_data().panel
+    assert (panel.status, panel.guide_file, panel.stage, panel.gear, panel.last) == (
+        "other_character",  # the log still shows TestLich
+        None,
+        None,
+        (),
+        None,
+    )
+
+
+def test_changing_the_guide_drops_the_old_panel_at_once(svc, env):
+    _two_guides(svc, env)
+    svc.refresh_page_data()
+    assert svc.page_data().panel.stages
+    other = env["buildplanner"] / "ACT 3 - h.build"
+    _guide(env, "ACT 3 - h", "Comet", "b")
+    data = json.loads(other.read_text(encoding="utf-8")) | {"link": "https://example.invalid/h"}
+    other.write_text(json.dumps(data), encoding="utf-8")
+    svc.tick()
+    svc.set_pair_guide(svc.pair_state().pair.id, SourceChoice("planner", path=other))
+    assert svc.page_data().panel == GuidePanel("no_guide")
+    svc.refresh_page_data()
+    assert [v.label for v in svc.page_data().panel.stages] == ["ACT 3"]
+
+
+@pytest.mark.parametrize("saved", [1, 2])
+def test_the_panel_stops_when_another_character_is_played(svc, env, saved):
+    _two_guides(svc, env)
+    ids = [svc.create_pair("Other", name=f"Other {n}").id for n in range(saved)]
+    _log(env, _level("Other", 30))
+    svc.tick()
+    svc.refresh_page_data()
+    panel = svc.page_data().panel
+    assert (panel.status, panel.character, panel.playing) == (
+        "other_character",
+        "TestLich",
+        "Other",
+    )
+    assert (panel.stage, panel.level, panel.steps, panel.gear) == (None, None, (), ())
+    assert panel.switch_to == (ids[0] if saved == 1 else None)  # two saved: the user picks
+
+
+def test_building_the_panel_never_starts_the_engine(svc):
+    svc.refresh_page_data()
+    svc._guide_panel()
+    assert svc._client is None
+
+
+def test_a_refresh_with_the_panel_stays_cheap(svc, monkeypatch):
+    # counted, not timed: a busy PC must not fail it
+    svc.mark_equipped("Helmet", _item("13"))
+    svc.refresh_page_data()  # warm the parse cache
+    calls = Counter()
+
+    def counted(name, real):
+        def run(*args, **kw):
+            calls[name] += 1
+            return real(*args, **kw)
+
+        return run
+
+    monkeypatch.setattr(services, "parse_item", counted("parse", services.parse_item))
+    monkeypatch.setattr(services, "build_guide_panel", counted("panel", services.build_guide_panel))
+    monkeypatch.setattr(services, "EngineClient", counted("engine", services.EngineClient))
+    for _ in range(5):
+        svc.refresh_page_data()
+    assert calls == {"panel": 5}

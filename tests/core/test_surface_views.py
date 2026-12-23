@@ -1,14 +1,12 @@
-"""Character slots (G2), guide view (G4) and overlay digest (G5) of the surfaces (3.0)."""
+"""Character slots (G2), and guide view (G4) of the surfaces (3.0)."""
 
 import json
 import shutil
-import time
 from pathlib import Path
 
 import pytest
 
-from poecoach import tools
-from poecoach.core.models import SCHEMA, BuildStats, GuideView, OverlayDigest
+from poecoach.core.models import SCHEMA, GuideView
 from poecoach.core.services import NO_STAGE, Services
 from poecoach.ingest.pobcode import encode_pob_code
 
@@ -190,109 +188,6 @@ def test_guide_view_round_trips(svc):
     view = svc.guide_view()
     assert GuideView.from_json(view.to_json()) == view
     assert json.loads(view.to_json())["schema"] == SCHEMA
-
-
-# -- G5 ---------------------------------------------------------------------------------
-
-
-def test_digest_lists_what_the_stage_asks_for_and_you_lack(svc):
-    d = svc.overlay_digest()
-    assert (d.level, d.deaths, d.stage) == (22, 1, "ACT 2")
-    assert d.stage_levels
-    assert len(d.now) <= 4 and d.now
-    assert ("unique_now", "Get Fake Crown for Helmet", "now") in [
-        (ln.kind, ln.text, ln.when) for ln in d.now
-    ]
-    assert all(ln.when == "rare" for ln in d.now if ln.kind == "rare_mods")
-
-
-def test_digest_words_match_guide_next(svc):
-    guide = tools.guide_next(svc)["actions"]
-    wand = next(a["text"] for a in guide if a["text"].startswith("Weapon1: "))
-    d = svc.overlay_digest()
-    assert wand.replace("Weapon1", "Weapon set 1: main hand", 1) in [ln.text for ln in d.now]
-
-
-def test_digest_drops_what_you_already_have(svc):
-    svc.mark_equipped("Helmet", CROWN)
-    svc.mark_equipped("Ring 1", _item("02"))
-    texts = [ln.text for ln in svc.overlay_digest().now]
-    assert "Get Fake Crown for Helmet" not in texts
-    ring = [t for t in texts if t.startswith("Ring 1: ")]
-    assert ring and "+60 to maximum Life" in ring[0]  # only what the ring lacks
-
-
-def test_a_slot_outside_its_level_interval_is_not_asked_for_yet(svc):
-    path = Path(svc._buildplanner) / "ACT 2 - [1.0] Fake Guide League.build"
-    data = json.loads(path.read_text(encoding="utf-8"))
-    for s in data["inventory_slots"]:
-        if s["inventory_id"] == "Helm1":
-            s["level_interval"] = [40, 100]
-    path.write_text(json.dumps(data), encoding="utf-8")
-    svc.tick()
-    assert "Get Fake Crown for Helmet" not in [ln.text for ln in svc.overlay_digest().now]
-
-
-def test_next_lists_new_uniques_and_skills_of_the_next_stage(svc, env):
-    path = Path(env["buildplanner"]) / EARLY
-    data = json.loads(path.read_text(encoding="utf-8"))
-    for s in data["inventory_slots"]:
-        if s["inventory_id"] == "Ring1":
-            s.update(unique_name="Death Rush", level_interval=[52, 100], additional_text="")
-    data["skills"].append(
-        {"id": "Metadata/Items/Gems/SkillGemFakeContagion", "level_interval": [52, 100]}
-    )
-    path.write_text(json.dumps(data), encoding="utf-8")
-    svc.tick()
-    d = svc.overlay_digest()
-    assert d.next_stage == "EARLY ENDGAME" and d.next_from_level
-    assert [(ln.kind, ln.text, ln.when) for ln in d.next] == [
-        ("unique_later", "Death Rush in Ring 1", "Lv 52"),
-        ("skill", "Add Fake Contagion", "Lv 52"),
-    ]
-    svc.mark_equipped("Ring 1", _item("20"))  # already wearing Death Rush
-    assert [ln.kind for ln in svc.overlay_digest().next] == ["skill"]
-
-
-def test_the_digest_reads_resists_from_the_cached_stats_and_never_starts_the_engine(svc):
-    d = svc.overlay_digest()
-    assert (d.res_gaps, d.res_capped, d.res_penalty) == ({}, (), None)
-    svc._stats = BuildStats(res_missing={"fire": 0.0, "cold": 12.0}, res_penalty=-20)
-    d = svc.overlay_digest()
-    assert d.res_gaps == {"cold": 12.0}
-    assert "fire" in d.res_capped and "cold" not in d.res_capped and d.res_penalty == -20
-    assert svc._client is None
-
-
-def test_the_last_card_is_named_and_dated(svc):
-    assert svc.overlay_digest().last_card_name is None
-    svc.evaluate_item_text(_item("20"))
-    d = svc.overlay_digest()
-    assert d.last_card_name == "Death Rush" and d.last_card_at
-    svc.evaluate_item_text("not an item")
-    assert svc.overlay_digest().last_card_kind is None
-
-
-def test_without_a_guide_the_digest_still_has_the_live_facts(svc, env):
-    _drop_guide(svc, env)
-    d = svc.overlay_digest()
-    assert (d.level, d.stage, d.now, d.next, d.next_stage) == (22, None, (), (), None)
-
-
-def test_digest_round_trips(svc):
-    svc.evaluate_item_text(_item("20"))
-    d = svc.overlay_digest()
-    assert d.now and OverlayDigest.from_json(d.to_json()) == d
-
-
-def test_a_refresh_is_cheap(svc):
-    svc.mark_equipped("Helmet", CROWN)
-    svc.mark_equipped("Ring 1", _item("02"))
-    svc.overlay_digest()  # warm the parse cache
-    t = time.perf_counter()
-    for _ in range(100):
-        svc.overlay_digest()
-    assert (time.perf_counter() - t) / 100 < 0.01
 
 
 # -- a guide with no stage for the character --------------------------------------------

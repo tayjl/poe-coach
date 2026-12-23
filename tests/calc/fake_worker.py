@@ -45,6 +45,8 @@ def handle(line: str) -> str:
         os._exit(3)
     if text == "bad":
         return json.dumps({"ok": False, "err": "unknown item base"})
+    if text == "illegal":
+        return json.dumps({"ok": False, "err": "needs a one-hand weapon", "code": "illegal_slot"})
     return json.dumps({"ok": True, "res": {"delta": {"Life": 10.0}}})
 
 

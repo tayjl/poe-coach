@@ -6,7 +6,13 @@ from pathlib import Path
 
 import pytest
 
-from poecoach.calc.engine import MAX_LOG_BYTES, EngineClient, EngineError, rough_fallback
+from poecoach.calc.engine import (
+    ILLEGAL_SLOT,
+    MAX_LOG_BYTES,
+    EngineClient,
+    EngineError,
+    rough_fallback,
+)
 from poecoach.calc.worker.worker import serve
 from poecoach.core.models import Method, Verdict, VerdictKind
 
@@ -55,6 +61,14 @@ def test_error_reply_is_an_error_but_keeps_the_worker(client, clock):
         client.eval_item("Ring 1", "bad")
     assert client.eval_item("Ring 1", "ok")["delta"]  # no backoff, same process
     assert client.version["pid"] == pid
+
+
+def test_a_refused_swap_keeps_its_code_and_the_worker(client):
+    client.load("<xml/>")
+    pid = client.version["pid"]
+    with pytest.raises(EngineError, match="one-hand weapon") as e:
+        client.eval_item("Weapon 2", "illegal")
+    assert e.value.code == ILLEGAL_SLOT and client.version["pid"] == pid
 
 
 def test_timeout_kills_then_restarts_after_backoff_and_reloads_build(client, clock):

@@ -1,0 +1,688 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>poe-coach guide overlay: mock, version 2</title>
+<style>
+/* Tokens copied from src/poecoach/ui/theme.py (visual v4). Nothing new is added. */
+@font-face{font-family:"Vollkorn";font-weight:400;src:local("Vollkorn"),local("Vollkorn Regular"),url("../../../src/poecoach/ui/fonts/Vollkorn-Regular.ttf")}
+@font-face{font-family:"Vollkorn";font-weight:500;src:local("Vollkorn Medium"),url("../../../src/poecoach/ui/fonts/Vollkorn-Medium.ttf")}
+@font-face{font-family:"Vollkorn";font-weight:600;src:local("Vollkorn SemiBold"),url("../../../src/poecoach/ui/fonts/Vollkorn-SemiBold.ttf")}
+:root{
+  --PIT:#060708;--GROUND:#0D0E10;--BLOCK:#15161A;--BLOCK_HI:#1D1F24;--BLOCK_TOP:#282A30;
+  --EDGE_LIGHT:#2E3036;--IRON_DIM:#3A3836;--IRON:#7F766D;
+  --BONE:#E4DBCB;--BONE_2:#B9AE9E;
+  --OXBLOOD:#4E1018;--CRIMSON:#C9353F;--COOLED:#5A2414;--EMBER:#E8742C;--MOLTEN:#FFB866;
+  --GOOD:#6CC489;--WARN:#EBBE4E;--BAD:#FF7B6E;
+  --R_MAGIC:#8E9CFF;--R_RARE:#F2E274;--R_UNIQUE:#D38E58;
+  --FIRE:#F08A5D;--COLD:#7CC2EA;--LIGHTNING:#ECD866;--CHAOS:#C990E6;
+}
+*{box-sizing:border-box}
+html{background:var(--GROUND)}
+body{margin:0;padding:24px 16px 64px;background:var(--GROUND);color:var(--BONE);
+  font:400 14px/1.35 "Vollkorn","Palatino Linotype",Georgia,serif;font-variant-numeric:lining-nums tabular-nums}
+h1,h2,h3,p{margin:0}
+.doc{max-width:1922px;margin:0 auto}
+.doc>h1{font-size:28px;font-weight:600}
+.doc>h2{font-size:18px;font-weight:600;font-variant-caps:small-caps;letter-spacing:.05em;margin:40px 0 4px}
+.doc>h3{font-size:16px;font-weight:600;margin:20px 0 8px}
+.lede{color:var(--BONE_2);max-width:78ch;margin-top:6px}
+.note{display:block;width:fit-content;max-width:100%;margin-top:12px;padding:6px 10px;border:1px solid var(--IRON);background:var(--PIT);color:var(--BONE)}
+.cap{color:var(--BONE_2);font-size:12.5px;margin:6px 0 10px;max-width:100ch}
+svg.m{width:16px;height:16px;flex:none;display:block}
+button{font:inherit;color:inherit}
+button:focus-visible{outline:2px solid var(--MOLTEN);outline-offset:2px}
+
+/* ---------- backdrops (pictures of a game, nothing real) ---------- */
+.dark-bg{background:
+  radial-gradient(420px 300px at 52% 46%,rgba(214,150,70,.30),transparent 70%),
+  radial-gradient(700px 420px at 78% 20%,rgba(60,90,70,.45),transparent 70%),
+  radial-gradient(900px 520px at 16% 82%,rgba(70,40,30,.6),transparent 70%),
+  repeating-linear-gradient(115deg,rgba(255,255,255,.018) 0 14px,transparent 14px 31px),
+  linear-gradient(160deg,#1b2420,#0c0f10 55%,#1a1210)}
+.bright-bg{background:
+  radial-gradient(520px 360px at 30% 40%,#FFFFFF,rgba(255,255,255,0) 70%),
+  radial-gradient(640px 420px at 78% 62%,#FFF6D8,rgba(255,246,216,0) 70%),
+  repeating-linear-gradient(100deg,rgba(120,110,90,.07) 0 18px,transparent 18px 44px),
+  linear-gradient(170deg,#F7F4EA,#E4DCC6 60%,#CFC6AC)}
+
+/* ---------- 1920x1080 scenes at true size (scroll sideways on a narrow window) ---------- */
+.scroll{overflow-x:auto}
+.scene{position:relative;width:1920px;height:1080px;overflow:hidden;border:1px solid var(--IRON_DIM)}
+.hud{position:absolute;border:2px solid rgba(0,0,0,.55);color:rgba(255,255,255,.55);font-size:13px;display:grid;place-items:center;text-align:center}
+.globe{width:190px;height:190px;border-radius:50%;bottom:14px}
+.life{left:26px;background:radial-gradient(circle at 40% 35%,#b2332f,#4a0d0f)}
+.mana{right:26px;background:radial-gradient(circle at 40% 35%,#3d6fc0,#0f2148)}
+.bar{bottom:20px;right:250px;display:flex;gap:6px;border:0}
+.bar i{width:62px;height:62px;background:#22262b;border:2px solid #000;display:block}
+.flask{bottom:20px;left:236px;display:flex;gap:6px;border:0}
+.flask i{width:44px;height:84px;background:#2a2422;border:2px solid #000;display:block}
+.buffs{top:18px;left:18px;display:flex;gap:6px;border:0}
+.buffs i{width:44px;height:44px;background:#2b2a22;border:2px solid #000;display:block}
+.inv{top:96px;right:18px;width:600px;height:740px;background:rgba(18,16,14,.93);border:2px solid #5a4a34;display:block;padding:14px}
+.inv b{display:block;font-weight:600;color:#b9a482;margin-bottom:10px;text-align:left}
+.grid{display:grid;grid-template-columns:repeat(12,44px);gap:3px;margin-top:330px}
+.grid i{height:44px;background:#0d0c0b;border:1px solid #2c261e}
+.grid i.it{background:#3a3020;outline:2px solid var(--R_RARE)}
+.cursor{position:absolute;left:1412px;top:590px;width:0;height:0;border-left:14px solid #fff;border-bottom:14px solid transparent;filter:drop-shadow(0 0 1px #000)}
+.at{position:absolute;left:16px;top:151px}
+.at.right{left:1544px}
+
+/* ---------- the panel: three sizes, same parts ---------- */
+.panel{--k:1;--head:40px;--stage:44px;--tabs:36px;--foot:30px;--row:36px;--tall:44px;--first:64px;--sh:28px;
+  --fs:calc(12.5px*var(--k));--fb:calc(14px*var(--k));--fv:calc(16px*var(--k));--ff:calc(20px*var(--k));
+  width:360px;height:640px;background:var(--PIT);border:2px solid var(--IRON);outline:1px solid var(--PIT);
+  display:flex;flex-direction:column;gap:4px;color:var(--BONE);position:relative;flex:none;font-size:var(--fb)}
+.panel.compact{width:300px;height:536px;--head:36px;--stage:40px;--tabs:32px;--foot:28px;--row:30px;--tall:38px;--first:56px;--sh:26px}
+.panel.large{width:420px;height:740px;--k:1.15;--head:46px;--stage:50px;--tabs:42px;--foot:34px;--row:40px;--tall:50px;--first:74px;--sh:32px}
+.panel.see{opacity:.92}
+.panel[hidden]{display:none}
+.stone{background:var(--BLOCK);border-top:1px solid var(--EDGE_LIGHT);border-left:1px solid var(--EDGE_LIGHT)}
+.p-head{display:flex;align-items:center;gap:8px;height:var(--head);padding:0 6px 0 11px;cursor:move;flex:none}
+.p-head .name{font-weight:600;font-size:var(--fv);font-variant-caps:small-caps;letter-spacing:.05em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.p-head .by{color:var(--BONE_2);font-size:var(--fs);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;flex:1}
+.p-head .sp{flex:1}
+.compact .p-head .by{display:none}
+.compact .p-head .name{flex:1}
+.compact .p-head .sp{display:none}             /* else it takes half the free width and cuts a short name */
+.ib{width:28px;height:28px;display:grid;place-items:center;background:transparent;border:1px solid transparent;color:var(--BONE_2);cursor:pointer;padding:0;flex:none}
+.ib:hover{border-color:var(--EMBER);color:var(--BONE)}
+.ib[disabled]{color:var(--IRON_DIM);cursor:default;border-color:transparent}
+.p-stage{display:flex;align-items:center;gap:6px;height:var(--stage);padding:0 6px;background:var(--BLOCK_HI);flex:none}
+.compact .p-stage{gap:4px}
+.compact .tab{padding:0 3px}
+.p-stage .mid{flex:1;min-width:0}
+.p-stage .st{font-weight:600;font-size:var(--fv);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;line-height:1.2}
+.p-stage .sub{color:var(--BONE_2);font-size:var(--fb);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;line-height:1.2}
+.you{text-align:right;padding:1px 5px;min-width:62px;background:none;border:1px solid transparent;flex:none}
+.you b{font-size:var(--ff);font-weight:600;display:block;line-height:1}
+.you span{font-size:var(--fs);color:var(--BONE_2);display:flex;gap:3px;align-items:center;justify-content:flex-end;white-space:nowrap;line-height:1.2}
+.you span svg.m{width:12px;height:12px}
+button.you{background:var(--PIT);border-color:var(--IRON);cursor:pointer}
+button.you:hover{border-color:var(--EMBER)}
+button.you span{color:var(--BONE)}
+.p-tabs{display:flex;height:var(--tabs);background:var(--GROUND);border-bottom:2px solid var(--COOLED);flex:none}
+.tab{flex:1 1 auto;background:transparent;border:0;border-bottom:2px solid transparent;margin-bottom:-2px;cursor:pointer;color:var(--BONE_2);padding:0 6px;
+  font-size:var(--fv);font-weight:500;font-variant-caps:small-caps;letter-spacing:.06em;display:flex;align-items:center;justify-content:center;gap:6px}
+.tab[aria-selected=true]{color:var(--BONE);border-bottom-color:var(--EMBER);background:var(--BLOCK)}
+.tab:hover{color:var(--BONE)}
+.tab[disabled]{color:var(--IRON);background:var(--PIT);cursor:default}
+.n{font-variant-caps:normal;letter-spacing:0;font-size:var(--fs);font-weight:600;min-width:18px;height:18px;line-height:17px;padding:0 4px;text-align:center;
+  background:var(--PIT);border:1px solid var(--IRON);color:var(--BONE)}
+.large .n{min-width:21px;height:21px;line-height:20px}
+.n.zero{color:var(--BONE_2);border-color:var(--IRON_DIM)}
+.p-body{flex:1;min-height:0;display:flex;flex-direction:column;gap:4px;position:relative;overflow:hidden}
+.p-foot{height:var(--foot);display:flex;align-items:center;gap:6px;padding:0 6px 0 11px;font-size:var(--fs);color:var(--BONE_2);flex:none}
+.p-foot .last{height:26px;flex:1;min-width:0;background:none;border:0;padding:0;text-align:left;cursor:pointer;color:var(--BONE_2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:flex;gap:6px;align-items:center}
+.p-foot .last b{color:var(--BONE);font-weight:600}
+.p-foot .last:hover b{text-decoration:underline}
+.p-foot .last[disabled]{cursor:default}
+kbd{font:inherit;font-size:12.5px;border:1px solid var(--IRON);padding:0 5px;background:var(--PIT);color:var(--BONE);white-space:nowrap}
+.panel kbd{font-size:var(--fs)}
+
+/* section heads: the source of every row is named here, never by colour alone */
+.sh{display:flex;align-items:center;gap:6px;height:var(--sh);padding:0 11px}
+.sh .src{font-weight:600;font-size:var(--fv);font-variant-caps:small-caps;letter-spacing:.05em}
+.sh .of{color:var(--BONE_2);font-size:var(--fs);flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.stone.adv{border-left:2px dashed var(--IRON)}
+.gouge{height:2px;margin:0 11px;background:var(--IRON);clip-path:polygon(0 0,100% 50%,0 100%)}
+
+/* a row: one full-size button under its content, so the pencil can be its own button */
+.row{position:relative;display:flex;align-items:center;gap:8px;min-height:var(--row);padding:0 6px 0 11px;border-left:2px solid transparent}
+.row>*{position:relative;pointer-events:none}
+.row>.rmain{position:absolute;inset:0 0 0 -2px;width:auto;background:none;border:0;padding:0;cursor:pointer;pointer-events:auto}
+.row>.rmain:focus-visible{outline-offset:-2px}
+.row>.tipb{pointer-events:auto}
+.row:hover,.row.open{background:var(--BLOCK_HI);border-left-color:var(--EMBER)}
+.row.tall{min-height:var(--tall)}
+.row.first{min-height:var(--first);background:var(--BLOCK_HI);margin:0 6px 4px 6px;padding-left:9px}
+.row.first .a{font-size:var(--ff)}
+.row.first .d{font-size:var(--fb)}
+.row.first>.step{font-size:var(--ff);color:var(--BONE)}
+.step{width:20px;flex:none;text-align:center;font-size:var(--fv);font-weight:600;color:var(--BONE_2)}
+.row.still:hover{background:none;border-left-color:transparent}
+.row .t{flex:1;min-width:0}
+.row .a{display:block;font-weight:600;font-size:var(--fv);line-height:1.2;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.row .d{display:block;color:var(--BONE_2);font-size:var(--fb);line-height:1.2;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.row .a.slotname{font-size:var(--fb)}
+.row .slot{width:calc(62px*var(--k));color:var(--BONE_2);flex:none}
+.row .w{flex:none;font-size:var(--fs);white-space:nowrap;display:flex;align-items:center;gap:4px}
+.num{font-size:var(--fv);font-weight:600;min-width:calc(74px*var(--k));flex:none;white-space:nowrap}
+.num small{font-size:var(--fs);font-weight:600}
+.chip{font-size:var(--fs);border:1px solid var(--IRON);padding:0 6px;height:calc(20px*var(--k));line-height:calc(19px*var(--k));color:var(--BONE);background:var(--PIT);white-space:nowrap;flex:none}
+.good{color:var(--GOOD)}.warn{color:var(--WARN)}.bad{color:var(--BAD)}.dim{color:var(--BONE_2)}.uniq{color:var(--R_UNIQUE)}.rare{color:var(--R_RARE)}
+.tipb{width:28px;height:28px;display:grid;place-items:center;background:transparent;border:1px solid transparent;color:var(--BONE_2);cursor:pointer;padding:0;flex:none}
+.tipb:hover,.tipb[aria-expanded=true]{border-color:var(--EMBER);color:var(--BONE)}
+.more{display:flex;align-items:center;gap:6px;padding:0 11px;font-size:var(--fs);color:var(--BONE_2)}
+.more button{min-height:28px;padding:0 4px;background:none;border:1px solid transparent;color:var(--BONE_2);text-decoration:underline;cursor:pointer}
+.more button:hover{border-color:var(--EMBER);color:var(--BONE)}
+.row .a.rarew{color:var(--BONE_2);font-weight:400}
+.pts{flex:none;text-align:right;font-size:var(--fs);color:var(--BONE_2);line-height:1.25;white-space:nowrap}
+.pts b{display:block;color:var(--BONE);font-weight:600}
+.hint{padding:10px 11px;font-size:var(--fs);color:var(--BONE_2)}
+.ans{display:flex;flex-wrap:wrap;align-items:baseline;gap:0 10px;margin-bottom:8px}
+.ans b{width:100%;font-size:var(--fv);font-weight:600}
+.ans .gain{font-size:var(--ff);font-weight:600}
+
+.pips{display:flex;gap:4px;align-items:center;flex:none}
+.pip{width:14px;height:14px;border-radius:50%;background:var(--BONE_2);display:block;flex:none}
+.pip.add{background:none;border:2px solid var(--WARN)}
+.pip.later{background:none;border:2px dashed var(--IRON)}
+.pip.extra{border-radius:0;background:var(--BONE_2)}
+.pw{font-size:var(--fs);white-space:nowrap;flex:none;min-width:calc(84px*var(--k));text-align:right}
+.key{display:flex;flex-wrap:wrap;gap:4px 12px;padding:6px 11px;font-size:var(--fs);color:var(--BONE_2);align-items:center}
+.key span{display:flex;gap:5px;align-items:center}
+
+.figs{display:flex;gap:4px;padding:2px 11px 8px}
+.figs div{flex:1;background:var(--PIT);border:1px solid var(--IRON_DIM);padding:3px 8px}
+.figs b{font-size:var(--ff);font-weight:600;display:block;line-height:1.1}
+.figs span{font-size:var(--fs);color:var(--BONE_2)}
+svg.oct{width:calc(26px*var(--k));height:calc(26px*var(--k));flex:none;display:block}
+
+/* popovers sit on top of the rows below: nothing in the list moves */
+.pop{position:absolute;left:8px;right:8px;background:var(--BLOCK_HI);border:2px solid var(--IRON);outline:1px solid var(--PIT);padding:8px 10px;z-index:3}
+.pop[hidden]{display:none}
+.pop h3{font-size:var(--fb);font-weight:600;display:flex;gap:6px;align-items:center;margin-bottom:4px}
+.pop p{color:var(--BONE)}
+.pop ul{list-style:none;margin:0;padding:0}
+.pop li{display:flex;flex-wrap:wrap;gap:0 6px;align-items:center;min-height:22px}
+.pop li .r{margin-left:auto;color:var(--BONE_2);font-size:var(--fs)}
+.pop .by{color:var(--BONE_2);font-size:var(--fs);margin-top:6px;display:block}
+.cmp{display:grid;grid-template-columns:1fr auto auto;gap:0 14px;align-items:center}
+.cmp>*{min-height:22px;display:flex;align-items:center;justify-content:center;gap:4px}
+.cmp>.l{justify-content:flex-start}
+.cmp>.h{font-size:var(--fs);color:var(--BONE_2);flex-direction:column;line-height:1.15;padding-bottom:2px}
+.cmp>.h b{color:var(--R_RARE);font-weight:600}
+.cmp>.s{font-size:var(--fs);border-top:1px solid var(--IRON_DIM)}
+.cmp>.s.l{color:var(--BONE_2)}
+
+/* empty and error states: one mark and headline, one line, at most one button */
+.state{flex:1;display:flex;flex-direction:column;align-items:flex-start;justify-content:center;gap:6px;padding:16px 14px}
+.stone>.state{padding:8px 11px 12px}
+.state h3{font-size:var(--ff);font-weight:600;display:flex;gap:8px;align-items:center}
+.state h3 svg{width:20px;height:20px}
+.state p{color:var(--BONE_2)}
+.btn{min-height:32px;padding:0 14px;background:var(--OXBLOOD);border:1px solid var(--CRIMSON);color:var(--BONE);cursor:pointer;margin-top:6px}
+.btn:hover{border-color:var(--EMBER)}
+.btn.quiet{background:var(--PIT);border-color:var(--IRON)}
+.pick{width:100%;border-top:1px solid var(--IRON_DIM);padding-left:0;padding-right:0;min-height:var(--tall)}
+.fill{flex:1;display:flex;flex-direction:column}
+
+/* strip and card */
+.strip{width:360px;background:var(--BLOCK);border:2px solid var(--IRON);outline:1px solid var(--PIT);padding:3px 8px 3px 9px;display:flex;gap:8px;align-items:center}
+.strip[hidden]{display:none}
+.strip ol{list-style:none;margin:0;padding:0;flex:1;min-width:0}
+.strip li{display:flex;gap:6px;align-items:center;height:22px;white-space:nowrap;overflow:hidden}
+.strip li span{overflow:hidden;text-overflow:ellipsis}
+.strip li b{font-weight:600;width:10px;color:var(--BONE_2);flex:none}
+.strip li:first-child{font-weight:600}
+.strip li+li{color:var(--BONE_2)}
+.strip li svg.m{width:12px;height:12px;color:var(--BONE_2)}
+.card{width:300px;background:var(--BLOCK);border:2px solid var(--IRON);outline:1px solid var(--PIT)}
+.card[hidden]{display:none}
+.card .v{background:var(--GOOD);color:var(--PIT);font-weight:600;font-size:18px;padding:5px 12px}
+.card .b{padding:8px 12px}
+.card .big{font-size:30px;font-weight:600;line-height:1.1}
+.card .f{color:var(--BONE_2);font-size:12.5px;padding:6px 12px 8px}
+.toast{width:300px;background:#1f1f1f;color:#fff;font:14px "Segoe UI",system-ui,sans-serif;padding:12px 14px;border:1px solid #444}
+.toast b{display:block;margin-bottom:2px}
+
+.rowwrap{display:flex;flex-wrap:wrap;gap:12px;padding:18px;border:1px solid var(--IRON_DIM)}
+.pair{display:flex;gap:12px}
+figure{margin:0;padding:6px}
+figcaption{font-size:12.5px;color:var(--BONE);margin-bottom:6px;background:rgba(6,7,8,.82);display:block;width:fit-content;padding:1px 6px}
+.bright-bg figcaption{background:#fff;color:#111;border:1px solid #111}
+/* not part of the design: the mock's own controls and notes */
+.mockbar{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center;margin:8px 0;padding:6px 10px;border:1px dashed var(--IRON);font:13px "Segoe UI",system-ui,sans-serif;color:var(--BONE)}
+.mockbar button{font:inherit;padding:4px 12px;background:var(--BLOCK_TOP);border:1px solid var(--IRON);color:var(--BONE);cursor:pointer}
+.mocknote{margin:12px;padding:10px 12px;border:1px dashed var(--IRON);font:13px "Segoe UI",system-ui,sans-serif;color:var(--BONE);
+  background:repeating-linear-gradient(45deg,rgba(255,255,255,.04) 0 6px,transparent 6px 12px)}
+
+/* placement diagrams */
+.screens{display:flex;flex-wrap:wrap;gap:20px;align-items:flex-end}
+.scr{position:relative;height:216px;background:#101214;border:1px solid var(--IRON)}
+.scr i{position:absolute;display:block}
+.scr .no{background:repeating-linear-gradient(45deg,rgba(255,123,110,.30) 0 4px,transparent 4px 9px);border:1px dashed var(--BAD)}
+.scr .pn{background:var(--BLOCK);border:2px solid var(--IRON)}
+.scr .cd{background:var(--BLOCK);border:1px solid var(--GOOD)}
+table{border-collapse:collapse;margin-top:12px;font-size:14px}
+th,td{border:1px solid var(--IRON_DIM);padding:4px 10px;text-align:left}
+th{color:var(--BONE_2);font-weight:400}
+/* as version 1: row titles are 14 px semibold; only step 1 on Next is larger */
+.row .a{font-size:var(--fb)}
+.pw{min-width:calc(78px*var(--k))}
+.cmp{gap:0 10px}
+.compact .sh{padding-right:6px}
+.strip{gap:4px}
+.mini{top:18px;right:18px;width:300px;height:300px;background:rgba(20,26,24,.8)}
+@media (max-width:480px){body{padding:16px 8px 48px}.rowwrap{padding:4px;gap:8px;overflow-x:auto}.rowwrap figure{zoom:.8}.pair{flex-wrap:wrap}}
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="m-guide" viewBox="0 0 16 16"><path fill="currentColor" d="M8 1l2 4.7 5 .5-3.8 3.3 1.2 5L8 11.9 3.6 14.5l1.2-5L1 6.2l5-.5z"/></symbol>
+  <symbol id="m-adv" viewBox="0 0 16 16"><path fill="none" stroke="currentColor" stroke-width="2" d="M8 2l6 6-6 6-6-6z"/></symbol>
+  <symbol id="m-tip" viewBox="0 0 16 16"><path fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" d="M2 3h12v8H8l-4 3v-3H2z"/></symbol>
+  <symbol id="m-ok" viewBox="0 0 16 16"><path fill="none" stroke="currentColor" stroke-width="2.4" d="M2.5 8.5l3.5 3.5 7.5-8"/></symbol>
+  <symbol id="m-get" viewBox="0 0 16 16"><circle cx="8" cy="8" r="5.5" fill="none" stroke="currentColor" stroke-width="2"/></symbol>
+  <symbol id="m-part" viewBox="0 0 16 16"><circle cx="8" cy="8" r="5.5" fill="none" stroke="currentColor" stroke-width="2"/><path fill="currentColor" d="M8 2.5a5.5 5.5 0 000 11z"/></symbol>
+  <symbol id="m-later" viewBox="0 0 16 16"><circle cx="8" cy="8" r="5.5" fill="none" stroke="currentColor" stroke-width="2" stroke-dasharray="2.6 2.4"/></symbol>
+  <symbol id="m-unk" viewBox="0 0 16 16"><path fill="none" stroke="currentColor" stroke-width="2" d="M5 6a3 3 0 116 0c0 2-3 2-3 4.5"/><rect x="7" y="12.4" width="2" height="2" fill="currentColor"/></symbol>
+  <symbol id="m-wait" viewBox="0 0 16 16"><rect x="1.5" y="7" width="3" height="3" fill="currentColor"/><rect x="6.5" y="7" width="3" height="3" fill="currentColor"/><rect x="11.5" y="7" width="3" height="3" fill="currentColor"/></symbol>
+  <symbol id="m-off" viewBox="0 0 16 16"><circle cx="8" cy="8" r="5.5" fill="none" stroke="currentColor" stroke-width="2"/><path stroke="currentColor" stroke-width="2" d="M4 12l8-8"/></symbol>
+  <symbol id="m-extra" viewBox="0 0 16 16"><rect x="3" y="3" width="10" height="10" fill="currentColor"/></symbol>
+  <symbol id="i-prev" viewBox="0 0 16 16"><path fill="currentColor" d="M11 2v12L3 8z"/></symbol>
+  <symbol id="i-next" viewBox="0 0 16 16"><path fill="currentColor" d="M5 2v12l8-6z"/></symbol>
+  <symbol id="i-flip" viewBox="0 0 16 16"><path fill="none" stroke="currentColor" stroke-width="1.8" d="M2 5.5h11M10 2.5l3 3-3 3M14 10.5H3M6 7.5l-3 3 3 3"/></symbol>
+  <symbol id="i-close" viewBox="0 0 16 16"><path stroke="currentColor" stroke-width="2" d="M3 3l10 10M13 3L3 13"/></symbol>
+  <symbol id="i-help" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6.5" fill="none" stroke="currentColor" stroke-width="1.5"/><path fill="none" stroke="currentColor" stroke-width="1.6" d="M6 6.4a2 2 0 114 0c0 1.4-2 1.4-2 3"/><rect x="7.2" y="10.8" width="1.6" height="1.6" fill="currentColor"/></symbol>
+  <symbol id="i-up" viewBox="0 0 16 16"><path fill="currentColor" d="M8 2l6 8H10v4H6v-4H2z"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 16 16"><path stroke="currentColor" stroke-width="2.4" d="M8 2v12M2 8h12"/></symbol>
+  <symbol id="i-back" viewBox="0 0 16 16"><path fill="none" stroke="currentColor" stroke-width="2" d="M6 3L2 7l4 4M2 7h8a4 4 0 010 8H7"/></symbol>
+</svg>
+
+<div class="doc">
+<h1>Guide overlay · version 2</h1>
+<p class="lede">A picture of what the Qt app will build: the guide panel (four views), the optional strip and the existing item card, drawn with the v4 theme tokens from <code>ui/theme.py</code>. Same look as version 1.</p>
+<p class="note"><strong>All data on this page is made up.</strong> Item, skill and passive names, levels, numbers, the guide's author and the tips' author are examples only, and the game backdrops are CSS gradients, not screenshots.</p>
+<p class="note"><strong>What works:</strong> the panel in section 1. Every control on it does what it will do in the app, except dragging by the head. <strong>Everything else is a picture</strong> and is marked "Picture".</p>
+
+<h2>1. Over the game at 1920 × 1080, 100% scaling, true size (working)</h2>
+<p class="cap">Panel docked left (360 × 640). The item card (existing, 300 wide) appears beside the cursor and stays above the panel. Game interface boxes are rough stand-ins. Try: the tabs, the Next, Gear and Skills rows, the speech bubbles (tips), <b>?</b>, the stage arrows, the flip and close buttons, and "Last item" in the foot.</p>
+<div class="mockbar"><span>Mock controls, not part of the design:</span><button type="button" id="mk-key">Press Ctrl+G</button><span>opens or closes the panel (the real key works on this page too). Click the item card to dismiss it, as its time-out would. Stage arrows: this page holds example rows for Act 3 only.</span></div>
+<div class="scroll"><div class="scene dark-bg" id="scene-dark">
+  <div class="hud buffs"><i></i><i></i><i></i><i></i></div>
+  <div class="hud mini">map</div>
+  <div class="hud globe life">life</div><div class="hud flask"><i></i><i></i></div>
+  <div class="hud bar"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+  <div class="hud globe mana">mana</div>
+  <div class="hud inv"><b>Inventory (the game's own window)</b><div class="grid"></div></div>
+  <div class="at" id="live-slot"></div>
+  <div class="card" id="live-card" style="position:absolute;left:1096px;top:470px;cursor:pointer" aria-label="Item card" title="Mock: click to dismiss">
+    <div class="v">▲ Better · Likely</div>
+    <div class="b"><div class="big good">+6% <span style="font-size:16px">DPS</span></div><div class="dim">Attack speed +9% · Life +38</div></div>
+    <div class="gouge"></div>
+    <div class="f">vs. your Gloves · PoB-checked</div>
+  </div>
+  <div class="cursor"></div>
+</div></div>
+
+<h2>2. The four views (pictures)</h2>
+<p class="cap">Same head, same size, same tab row in every view. The count on a tab is how many things that view asks you to do now. Three sources are always named and shaped differently: <b>★ Guide</b> (your guide file), <b>◇ Advice</b> (rules over your Path of Building numbers, dashed edge) and <b><svg class="m" style="display:inline-block;vertical-align:-3px" aria-hidden="true"><use href="#m-tip"/></svg> Tip</b> (a person wrote it). Every view opens with nothing unfolded.</p>
+<div class="rowwrap dark-bg" id="views"></div>
+<h3>Opened by a click (pictures). One thing is open at a time; it lies over the rows and nothing moves. A click anywhere else closes it.</h3>
+<div class="rowwrap dark-bg" id="opened"></div>
+<h3>Compact (300 × 536) and Large (420 × 740) (pictures)</h3>
+<div class="rowwrap dark-bg" id="sizes"></div>
+
+<h2>3. The strip (off by default), the card and the bright-scene test</h2>
+<p class="cap">The strip sits where the panel's head will be, so opening the panel replaces it in place. It never takes clicks; a small speech bubble only says that a step has a tip. On the bright backdrop: left panel is solid (the default), right panel is the 92% "See-through" setting, the lowest allowed.</p>
+<div class="rowwrap bright-bg" id="bright">
+  <figure id="f-strips" inert><figcaption>Picture · Strip, two steps</figcaption>
+    <div class="strip" aria-label="Next steps"><svg class="m"><use href="#m-guide"/></svg><ol><li><b>1</b><span>Get Widowhail · Bow</span><svg class="m"><use href="#m-tip"/></svg></li><li><b>2</b><span>Add Martial Tempo · Lightning Arrow</span><svg class="m"><use href="#m-tip"/></svg></li></ol><kbd>Ctrl+G</kbd></div>
+    <figcaption style="margin-top:18px">Picture · Strip, nothing left to do</figcaption>
+    <div class="strip"><svg class="m good"><use href="#m-ok"/></svg><ol><li><span>Done for Lv 33–51</span></li><li><span>Next stage at Lv 52</span></li></ol><kbd>Ctrl+G</kbd></div>
+    <figcaption style="margin-top:18px">Picture · Item card (existing, unchanged)</figcaption>
+    <div class="card"><div class="v">▲ Better · Likely</div><div class="b"><div class="big good">+6% <span style="font-size:16px">DPS</span></div><div class="dim">Attack speed +9% · Life +38</div></div><div class="gouge"></div><div class="f">vs. your Gloves · PoB-checked</div></div>
+  </figure>
+</div>
+<div class="rowwrap dark-bg" style="margin-top:12px">
+  <figure id="f-strips-dark" inert><figcaption>Picture · Strip over a dark scene</figcaption>
+    <div class="strip"><svg class="m"><use href="#m-guide"/></svg><ol><li><b>1</b><span>Get Widowhail · Bow</span><svg class="m"><use href="#m-tip"/></svg></li><li><b>2</b><span>Add Martial Tempo · Lightning Arrow</span><svg class="m"><use href="#m-tip"/></svg></li></ol><kbd>Ctrl+G</kbd></div>
+    <figcaption style="margin-top:18px">Picture · Shown once, the first time the game is in front</figcaption>
+    <div class="strip"><svg class="m"><use href="#m-guide"/></svg><ol><li><span>Guide overlay</span></li><li><span>Press Ctrl+G to open or close</span></li></ol><kbd>Ctrl+G</kbd></div></figure>
+</div>
+<p class="cap" style="margin-top:14px">Picture · the same 1920 × 1080 scene at true size on a bright backdrop, panel solid.</p>
+<div class="scroll"><div class="scene bright-bg" id="scene-bright" inert>
+  <div class="hud buffs"><i></i><i></i><i></i><i></i></div>
+  <div class="hud mini">map</div>
+  <div class="hud globe life">life</div><div class="hud flask"><i></i><i></i></div>
+  <div class="hud bar"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+  <div class="hud globe mana">mana</div>
+  <div class="hud inv"><b>Inventory (the game's own window)</b><div class="grid"></div></div>
+  <div class="at" id="bright-slot"></div>
+  <div class="card" style="position:absolute;left:1096px;top:470px" aria-label="Item card">
+    <div class="v">▲ Better · Likely</div>
+    <div class="b"><div class="big good">+6% <span style="font-size:16px">DPS</span></div><div class="dim">Attack speed +9% · Life +38</div></div>
+    <div class="gouge"></div>
+    <div class="f">vs. your Gloves · PoB-checked</div>
+  </div>
+  <div class="cursor" style="border-left-color:#000"></div>
+</div></div>
+
+<h2>4. States (pictures)</h2>
+<p class="cap">Drawn at the compact size (300 × 536), which is also what 125% scaling on a 1080p screen gets, each with its head, stage row and tabs. One mark and headline, one line, at most one main button. Where the guide can still be followed, only the part that is missing changes.</p>
+<div class="rowwrap dark-bg" id="states"></div>
+
+<h2>5. Placement</h2>
+<p class="cap">To scale. Hatched: where the panel and strip never sit by default (assumed game interface, to be checked against the real game). Grey block: panel. Green outline: item card near the cursor.</p>
+<div class="scroll"><div class="screens" id="screens" style="flex-wrap:nowrap"></div></div>
+<div class="scroll"><table>
+  <tr><th>Screen</th><th>Scaling</th><th>Qt logical size</th><th>Mode</th><th>Panel (logical)</th><th>Share of width</th></tr>
+  <tr><td>1920 × 1080</td><td>100%</td><td>1920 × 1080</td><td>Normal</td><td>360 × 640</td><td>19%</td></tr>
+  <tr><td>1920 × 1080</td><td>125%</td><td>1536 × 864</td><td>Compact</td><td>300 × 536</td><td>20%</td></tr>
+  <tr><td>1920 × 1080</td><td>150%</td><td>1280 × 720</td><td>Compact</td><td>300 × 446</td><td>23%</td></tr>
+  <tr><td>2560 × 1440</td><td>100%</td><td>2560 × 1440</td><td>Large</td><td>420 × 740</td><td>16%</td></tr>
+  <tr><td>2560 × 1440</td><td>125%</td><td>2048 × 1152</td><td>Normal</td><td>360 × 640</td><td>18%</td></tr>
+  <tr><td>2560 × 1440</td><td>150%</td><td>1707 × 960</td><td>Normal</td><td>360 × 595</td><td>21%</td></tr>
+  <tr><td>3440 × 1440</td><td>100%</td><td>3440 × 1440</td><td>Large</td><td>420 × 740</td><td>12%</td></tr>
+  <tr><td>3440 × 1440</td><td>125%</td><td>2752 × 1152</td><td>Normal</td><td>360 × 640</td><td>13%</td></tr>
+  <tr><td>3440 × 1440</td><td>150%</td><td>2293 × 960</td><td>Normal</td><td>360 × 595</td><td>16%</td></tr>
+</table></div>
+</div>
+
+<script>
+(function(){
+'use strict';
+var $=function(s,r){return (r||document).querySelector(s)}, $$=function(s,r){return [].slice.call((r||document).querySelectorAll(s))};
+function ic(id,cls){return '<svg class="m'+(cls?' '+cls:'')+'" aria-hidden="true"><use href="#'+id+'"/></svg>'}
+function plain(h){return String(h).replace(/<[^>]+>/g,'').replace(/"/g,'').replace(/\s+/g,' ').trim()}
+var WHO='Aldric V.';               // the guide's author: the tips are theirs
+function tipb(id){return '<button type="button" class="tipb" data-pop="'+id+'" aria-expanded="false" aria-label="Tip by '+WHO+'" title="Tip by '+WHO+'">'+ic('m-tip')+'</button>'}
+function sh(mark,src,of){return '<div class="sh">'+ic(mark)+'<span class="src">'+src+'</span><span class="of">'+of+'</span></div>'}
+function row(o){
+  var at=(o.go?' data-go="'+o.go+'"':'')+(o.gopop?' data-gopop="'+o.gopop+'"':'')+(o.pop?' data-pop="'+o.pop+'" aria-expanded="false"':'');
+  return '<div class="row'+(o.cls?' '+o.cls:'')+(o.still?' still':'')+'">'+(o.still?'':'<button type="button" class="rmain"'+at+' aria-label="'+plain(o.label||(o.a+(o.d?', '+o.d:'')))+'"></button>')
+    +(o.left||'')+'<span class="t"><span class="a'+(o.acls?' '+o.acls:'')+'">'+o.a+'</span>'+(o.d?'<span class="d">'+o.d+'</span>':'')+'</span>'
+    +(o.tip?tipb(o.tip):'')+(o.right||'')+'</div>';
+}
+function state(mark,cls,h,p,extra){return '<div class="state"><h3>'+ic(mark,cls)+h+'</h3><p>'+p+'</p>'+(extra||'')+'</div>'}
+
+/* ---------- example data (all made up) ---------- */
+var TIPS={
+  'tip-stage':"Act 3 has long open areas. Clear them with Lightning Arrow and keep Lightning Rod for bosses.",
+  'tip-bow':"Widowhail makes your quiver's mods stronger, so the quiver matters too.",
+  'tip-skill':"Put it on Lightning Arrow only. Lightning Rod gains little from attack speed."
+};
+var GEAR=[
+  {slot:'Bow',st:'get',uniq:'Widowhail',kind:'unique bow',tip:'tip-bow',wear:'Rustic Shortbow',src:'Captured 1 d ago'},
+  {slot:'Quiver',mods:[['Attack speed',1],['Lightning damage',1],['Critical hit chance',0]],wear:'Storm Nock',src:'Captured 2 h ago'},
+  {slot:'Helmet',mods:[['Life',1],['Lightning resistance',1],['Evasion',1]],wear:'Dusk Visor',src:'From PoB'},
+  {slot:'Body',mods:[['Life',1],['Evasion',1],['Cold resistance',1]],wear:'Raven Hide',src:'From PoB'},
+  {slot:'Gloves',mods:[['Life',1,1,'+24','+62'],['Attack speed',0,1,'none','+9%'],['Cold resistance',0,0,'none','none']],wear:'Grim Clasp',src:'Captured 2 h ago',chk:'Dire Grip'},
+  {slot:'Boots',mods:[['Movement speed',1],['Life',1],['Lightning resistance',1]],wear:'Swift Tread',src:'From PoB'},
+  {slot:'Amulet',st:'unk',mods:[['Spirit'],['Life'],['Dexterity']]},
+  {slot:'Ring 1',mods:[['Life',1],['Lightning damage',1]],wear:'Storm Loop',src:'From PoB'},
+  {slot:'Belt',st:'later',uniq:'Stormgirdle',lv:52,wear:'Plain Sash',src:'From PoB'}
+];
+var SKILLS=[
+  {name:'Lightning Arrow',sup:[['Lightning Infusion','use'],['Pierce','use'],['Primal Armament','use'],['Martial Tempo','add','add']],word:'1 to add',wc:'warn'},
+  {name:'Lightning Rod',sup:[['Overcharge','use'],['Conduction','use'],['Scattershot II','add','replaces Scattershot I']],word:'1 to swap',wc:'warn'},
+  {name:'Herald of Thunder',sup:[['Cold Exposure','use']],word:''},
+  {name:"Sniper's Mark",sup:[['Lasting Mark','use'],['Inspiration','extra','not in the guide']],word:'1 not in guide',wc:'dim'},
+  {name:'Stormcaller Arrow',later:52,sup:[['Rapid Volley','later','Lv 52'],['Concentrate','later','Lv 52']],word:''}
+];
+var STAGES=[['Acts 1–2','Lv 1–32'],['Act 3','Lv 33–51'],['Act 4','Lv 52–64'],['Early maps','Lv 65–79'],['Endgame','Lv 80+']];
+var MARK={use:['m-ok','good'],add:['m-get','warn'],later:['m-later','dim'],extra:['m-extra','dim']};
+
+function hits(g,i){return g.mods.filter(function(m){return m[i]===1}).length}
+function gearStatus(g){
+  if(g.st==='get') return ['m-get','warn','<span class="w warn">Get</span>'];
+  if(g.st==='later') return ['m-later','dim','<span class="chip">Lv '+g.lv+'</span>'];
+  if(g.st==='unk') return ['m-unk','dim','<span class="w dim">Copy item to check</span>'];
+  var n=hits(g,1), all=n===g.mods.length;
+  return [all?'m-ok':'m-part',all?'good':'warn','<span class="w '+(all?'good':'warn')+'">'+n+' of '+g.mods.length+' mods</span>'];
+}
+/* one source for every count: tabs, Next and its "more" line */
+var TODO={
+  gear:GEAR.filter(function(g){return g.st==='get'||(!g.st&&hits(g,1)<g.mods.length)}).length,
+  skills:SKILLS.reduce(function(n,s){return n+s.sup.filter(function(x){return x[1]==='add'}).length},0),
+  tree:2
+};
+
+/* ---------- popover contents ---------- */
+function popHTML(id){
+  if(id==='key') return '<h3>What the marks mean</h3><ul>'
+    +'<li>'+ic('m-guide')+'<b>Guide</b>&nbsp;from your guide file</li>'
+    +'<li>'+ic('m-adv')+'<b>Advice</b>&nbsp;from your Path of Building numbers</li>'
+    +'<li>'+ic('m-tip')+'<b>Tip</b>&nbsp;written by a person</li>'
+    +'<li>'+ic('m-ok','good')+'done&nbsp; '+ic('m-get','warn')+'to do&nbsp; '+ic('m-later','dim')+'later&nbsp; '+ic('m-unk','dim')+'not checked</li></ul>';
+  if(TIPS[id]) return '<h3>'+ic('m-tip')+'Tip · written by '+WHO+'</h3><p>'+TIPS[id]+'</p><span class="by">Written by a person. poe-coach has not checked it.</span>';
+  if(id==='gear-ring2') return '<h3>'+ic('m-adv')+'Ring 2 · the guide leaves it open</h3><ul><li>'+ic('m-get','warn')+'Fire resistance<span class="r bad">63 / 75%</span></li></ul><span class="by">You wear <b class="rare">Iron Band</b> · From PoB</span>';
+  var m=/^gear-(\d+)$/.exec(id), g, h;
+  if(m){ g=GEAR[+m[1]]; h='<h3>'+g.slot+' · the guide wants</h3>';
+    if(g.uniq){
+      h+='<ul><li>'+ic(g.st==='later'?'m-later':'m-get',g.st==='later'?'dim':'warn')+'<b class="uniq">'+g.uniq+'</b><span class="r">'+(g.st==='later'?'from Lv '+g.lv:g.kind)+'</span></li></ul>';
+      return h+'<span class="by">You wear <b class="rare">'+g.wear+'</b> · '+g.src+'</span>';
+    }
+    if(g.st==='unk') return h+'<ul>'+g.mods.map(function(x){return '<li>'+ic('m-unk','dim')+x[0]+'</li>'}).join('')+'</ul><span class="by">Copy item to check: hover it in game, Ctrl+C</span>';
+    if(g.chk){                                          // answer first, then why
+      h='<h3>'+g.slot+' · <span class="rare">'+g.chk+'</span></h3>'
+        +'<div class="ans"><b class="good">▲ Better · Likely</b><span class="gain good">+6% DPS</span><span class="dim">from attack speed</span></div>'
+        +'<div class="cmp"><span class="l"></span><span class="h">You wear<b>'+g.wear+'</b></span><span class="h">New<b>'+g.chk+'</b></span>';
+      g.mods.forEach(function(x){h+='<span class="l">'+x[0]+'</span>'+[1,2].map(function(i){return '<span>'+ic(x[i]?'m-ok':'m-get',x[i]?'good':'warn')+x[i+2]+'</span>'}).join('')});
+      h+='<span class="s l">Guide mods</span><span class="s">'+hits(g,1)+' of '+g.mods.length+'</span><span class="s">'+hits(g,2)+' of '+g.mods.length+'</span></div>';
+      return h+'<span class="by">PoB-checked · '+g.wear+': '+g.src+'</span>';
+    }
+    return h+'<ul>'+g.mods.map(function(x){return '<li>'+ic(x[1]?'m-ok':'m-get',x[1]?'good':'warn')+x[0]+'</li>'}).join('')+'</ul><span class="by">You wear <b class="rare">'+g.wear+'</b> · '+g.src+'</span>';
+  }
+  m=/^skill-(\d+)$/.exec(id);
+  if(m){ g=SKILLS[+m[1]];
+    return '<h3>'+g.name+' · supports</h3><ul>'+g.sup.map(function(x){return '<li>'+ic(MARK[x[1]][0],MARK[x[1]][1])+x[0]+(x[2]?'<span class="r">'+x[2]+'</span>':'')+'</li>'}).join('')+'</ul><span class="by">Your gems · From PoB, 2 h ago</span>';
+  }
+  return '';
+}
+
+/* ---------- the four views ---------- */
+function advice(S){
+  var inner;
+  if(S.adv==='nobuild') inner=state('m-unk','dim',"Can't tell",'Add your build to compare your gear.','<button type="button" class="btn">Add my build</button>');
+  else if(S.adv==='loading') inner=state('m-wait','dim','Checking your numbers','Guide steps are ready. Advice appears when Path of Building has finished.');
+  else if(S.adv==='failed') inner=state('m-unk','warn',"Can't tell",'Path of Building did not start. Guide steps still work.','<button type="button" class="btn quiet">Try again</button>');
+  else inner=row({cls:'tall',go:'gear',gopop:'gear-ring2',left:'<span class="num bad">63 / 75%</span>',a:'Ring 2: add fire resistance',d:'the guide leaves it open',label:'Ring 2: add fire resistance. 63 of 75 percent. The guide leaves this slot open. Opens Gear'})
+    +row({cls:'tall',go:'gear',gopop:'gear-4',left:'<span class="num good">+6% <small>DPS</small></span>',a:'Wear <span class="rare">Dire Grip</span>',d:'Gloves · Better · Likely',label:'Wear Dire Grip, gloves: better, likely, plus 6 percent DPS. Opens Gear'});
+  return '<div class="stone adv fill">'+sh('m-adv','Advice','from your numbers, not the guide')+inner+'</div>';
+}
+var BODY={
+  next:function(S){
+    var g, nb=S.adv==='nobuild';   // without a build, name what the guide wants and claim nothing about what you have
+    var num=function(n){return '<span class="step">'+n+'</span>'};
+    var more=function(id,name){var n=TODO[id]-1; return n>0?'<button type="button" data-go="'+id+'">'+name+' '+n+'</button>':''};
+    if(S.done) g=state('m-ok','good','Guide complete','Nothing left in this guide. Advice still updates.');
+    else g=row({cls:'first',go:'gear',left:num(1),a:(nb?'':'Get ')+'<span class="uniq">Widowhail</span>',d:'Bow · unique',tip:'tip-bow',label:'1: '+(nb?'':'get ')+'Widowhail, bow, unique. Opens Gear'})
+      +row({cls:'tall',go:'skills',left:num(2),a:(nb?'':'Add ')+'Martial Tempo',d:'support for Lightning Arrow',tip:'tip-skill',label:'2: '+(nb?'':'add ')+'Martial Tempo, support for Lightning Arrow. Opens Skills'})
+      +row({cls:'tall',go:'tree',left:num(3),a:nb?'Heavy Ammunition':'2 points to spend',d:nb?'passive':'next: Heavy Ammunition',label:'3: '+(nb?'Heavy Ammunition, passive':'2 passive points to spend, next Heavy Ammunition')+'. Opens Tree'})
+      +(nb?'':'<div class="more"><span>'+(TODO.gear+TODO.skills-2)+' more:</span>'+more('gear','Gear')+'<span>·</span>'+more('skills','Skills')+'</div>');
+    return '<div class="stone">'+sh('m-guide','Guide',nb?'for this stage':S.done?'finished':'do now')+g+'</div>'+advice(S);
+  },
+  gear:function(){
+    var h='<div class="stone">'+sh('m-guide','Guide','gear for this stage · what you wear');
+    GEAR.forEach(function(g,i){ var s=gearStatus(g);
+      h+=row({pop:'gear-'+i,left:ic(s[0],s[1])+'<span class="slot">'+g.slot+'</span>',a:g.uniq||'Rare',acls:(g.uniq?'uniq':'rarew')+' slotname',tip:g.tip,right:s[2],label:g.slot+', '+(g.uniq||'rare')+', '+plain(s[2])});
+    });
+    h+='</div><div class="stone adv fill">'+sh('m-adv','Advice','slots the guide leaves open')
+      +row({pop:'gear-ring2',left:ic('m-adv')+'<span class="slot">Ring 2</span>',a:'Fire resistance',acls:'slotname',right:'<span class="w bad">63 / 75%</span>',label:'Ring 2, fire resistance, 63 of 75 percent'});
+    return h+'</div>';
+  },
+  skills:function(){
+    var h='<div class="stone">'+sh('m-guide','Guide','change now')
+      +row({cls:'tall',pop:'skill-0',left:ic('i-plus','warn'),a:'Add Martial Tempo',d:'to Lightning Arrow',tip:'tip-skill'})
+      +row({cls:'tall',pop:'skill-1',left:ic('i-up','warn'),a:'Scattershot II',d:'replaces Scattershot I on Lightning Rod'})
+      +'</div><div class="stone fill">'+sh('m-guide','Guide','skills and supports');
+    SKILLS.forEach(function(s,i){
+      var n={use:0,add:0,later:0,extra:0}; s.sup.forEach(function(x){n[x[1]]++});
+      var pips='<span class="pips" aria-hidden="true">'+s.sup.map(function(x){return '<i class="pip'+(x[1]==='use'?'':' '+x[1])+'"></i>'}).join('')+'</span>';
+      var right=pips+(s.later?'<span class="chip">Lv '+s.later+'</span>':'<span class="pw '+(s.wc||'')+'">'+s.word+'</span>');
+      h+=row({pop:'skill-'+i,a:s.name,acls:s.later?'dim':'',right:right,label:s.name+': '+n.use+' supports in use'+(s.word?', '+s.word:'')+(s.later?', '+n.later+' later at level '+s.later:'')});
+    });
+    h+='<div class="key" style="margin-top:auto"><span><i class="pip"></i>In use</span><span><i class="pip add"></i>Add</span><span><i class="pip later"></i>Later</span><span><i class="pip extra"></i>Not in guide</span></div>';
+    return h+'</div>';
+  },
+  tree:function(){
+    function oct(n,later){return '<svg class="oct" viewBox="0 0 26 26" aria-hidden="true"><path d="M8.5 2h9L24 8.5v9L17.5 24h-9L2 17.5v-9z" fill="#060708" stroke="'+(later?'#7F766D':'#EBBE4E')+'" stroke-width="2"'+(later?' stroke-dasharray="3 2.4"':'')+'/><text x="13" y="18" text-anchor="middle" font-size="14" font-weight="600" fill="#E4DBCB">'+n+'</text></svg>'}
+    function pts(n,when){return '<span class="pts"><b>'+n+' points</b>'+when+'</span>'}
+    return '<div class="stone fill">'+sh('m-guide','Guide','next points, in order')
+      +'<div class="figs"><div><b>46</b><span>points used</span></div><div><b class="warn">2</b><span>to spend</span></div></div>'
+      +row({cls:'tall',still:1,left:oct(1),a:'Heavy Ammunition',d:'up and right of Deadly Draw',right:pts(2,'now')})
+      +row({cls:'tall',still:1,left:oct(2,1),a:'Feathered Fletching',d:'right of Heavy Ammunition',right:pts(3,'Lv 37')})
+      +row({cls:'tall',still:1,left:oct(3,1),a:'Eagle Eye',d:'below Feathered Fletching',right:pts(4,'Lv 41')})
+      +'<p class="hint">Search a name in the game\'s passive tree.</p></div>';
+  }
+};
+
+/* ---------- the panel's fixed parts ---------- */
+function stageRow(S,mode){
+  var g=S.stage||{}, i=g.i==null?1:g.i, pinned=g.pinned, st=g.st||STAGES[i][0];
+  var short=mode==='compact';
+  var sub=g.sub!=null?g.sub:(pinned?'Pinned · '+(short?'':'Stage ')+(i+1)+' of 5':(short?'':'Stage ')+(i+1)+' of 5 · '+STAGES[i][1]);
+  var lvl=g.lvl||'34', tip=g.tip!=null?g.tip:(i===1&&!pinned);
+  var you=pinned?'<button type="button" class="you" data-act="back" title="Follow my level" aria-label="Follow my level. You are level '+lvl+'"><b>'+lvl+'</b><span>'+ic('i-back')+'go back</span></button>'
+    :'<div class="you"><b>'+lvl+'</b><span>'+(g.lvlsub||'your level')+'</span></div>';
+  return '<div class="p-stage"><button type="button" class="ib" data-act="prev" aria-label="Earlier stage" title="Earlier stage"'+(g.off||g.prevOff||i===0?' disabled':'')+'>'+ic('i-prev')+'</button>'
+    +'<div class="mid"><div class="st">'+st+'</div><div class="sub">'+sub+'</div></div>'
+    +(tip?'<button type="button" class="tipb" data-pop="tip-stage" aria-expanded="false" aria-label="Tip for this stage, by '+WHO+'" title="Tip by '+WHO+'">'+ic('m-tip')+'</button>':'')
+    +'<button type="button" class="ib" data-act="next" aria-label="Later stage" title="Later stage"'+(g.off||g.nextOff||i===4?' disabled':'')+'>'+ic('i-next')+'</button>'+you+'</div>';
+}
+function panel(o){
+  o=o||{}; var S=o.s||{}, v=o.view||'next', c=S.counts||[TODO.gear,TODO.skills,TODO.tree];
+  var tab=function(id,name,n){return '<button type="button" class="tab" role="tab" aria-selected="'+(v===id&&!S.tabsOff)+'" data-tab="'+id+'"'+(S.tabsOff?' disabled':'')+'>'+name+(n==null||S.tabsOff?'':' <span class="n'+(n===0?' zero':'')+'">'+n+'</span>')+'</button>'};
+  return '<section class="panel'+(o.mode?' '+o.mode:'')+(o.see?' see':'')+(o.live?' live':'')+'" data-view="'+v+'" aria-label="Guide overlay">'
+    +'<header class="stone p-head">'+ic('m-guide')+'<span class="name">'+(S.name||'Deadeye guide')+'</span>'+(S.name?'<span class="sp"></span>':'<span class="by">by Aldric V.</span>')
+    +'<button type="button" class="ib" data-pop="key" aria-expanded="false" aria-label="What the marks mean" title="What the marks mean">'+ic('i-help')+'</button>'
+    +'<button type="button" class="ib" data-act="flip" aria-label="Move to the other side" title="Move to the other side">'+ic('i-flip')+'</button>'
+    +'<button type="button" class="ib" data-act="close" aria-label="Close (Ctrl+G)" title="Close (Ctrl+G)">'+ic('i-close')+'</button></header>'
+    +stageRow(S,o.mode)
+    +'<nav class="p-tabs" role="tablist" aria-label="Views">'+tab('next','Next')+tab('gear','Gear',c[0])+tab('skills','Skills',c[1])+tab('tree','Tree',c[2])+'</nav>'
+    +'<div class="p-body">'+(S.block?'<div class="stone fill">'+S.block+'</div>':BODY[v](S))+'</div>'
+    +'<footer class="stone p-foot">'+foot(S.last)+'<kbd>Ctrl+G</kbd></footer>'
+    +'<div class="pop" hidden></div></section>';
+}
+/* the last card's verdict: never shown as current when it cannot be */
+function foot(last){
+  if(last==='none') return '<button type="button" class="last" disabled>No item checked yet</button>';
+  return '<button type="button" class="last" data-act="last" title="Show the item card again">'+(last==='earlier'?'Earlier:':'Last item')+' <b>Dire Grip</b> '
+    +(last==='cant'?'<span>Can\'t tell</span>':'<span'+(last==='earlier'?'':' class="good"')+'>▲ Better · Likely</span>')+'</button>';
+}
+
+/* ---------- popovers: closed at the start, one at a time, any other click closes ---------- */
+function offTop(el,p){var y=0; while(el&&el!==p){y+=el.offsetTop; el=el.offsetParent} return y}
+function closePop(p){
+  var pop=$('.pop',p); pop.hidden=true; pop.innerHTML='';
+  $$('[aria-expanded=true]',p).forEach(function(t){t.setAttribute('aria-expanded','false')});
+  $$('.row.open',p).forEach(function(r){r.classList.remove('open')}); p._trig=null;
+}
+function openPop(p,trig){
+  closePop(p);
+  var pop=$('.pop',p), body=$('.p-body',p), anchor=trig.closest('.row,.p-stage,.p-head');
+  pop.innerHTML=popHTML(trig.dataset.pop); pop.hidden=false;
+  var isRow=anchor.classList.contains('row'), h=pop.offsetHeight, end=body.offsetTop+body.offsetHeight-2;
+  var top=isRow?offTop(anchor,p)+anchor.offsetHeight+2:body.offsetTop+6;   // ? and the stage tip: top of the body, in any view
+  if(isRow&&top+h>end){ top=offTop(anchor,p)-h-2; if(top<body.offsetTop) top=end-h; }
+  pop.style.top=top+'px';
+  trig.setAttribute('aria-expanded','true'); if(anchor.classList.contains('row')) anchor.classList.add('open'); p._trig=trig;
+}
+function render(p){
+  $('.p-stage',p).outerHTML=stageRow({stage:{i:p._stage,pinned:p._stage!==1}},p.classList.contains('compact')?'compact':'');
+  $$('.tab',p).forEach(function(t){t.setAttribute('aria-selected',t.dataset.tab===p._view)});
+  $('.p-body',p).innerHTML=p._stage===1?BODY[p._view]({}):'<div class="stone fill"><div class="mocknote">Mock only: this page holds example rows for Act 3. In the app this view shows the rows of the pinned stage, '+STAGES[p._stage][0]+' ('+STAGES[p._stage][1]+').</div></div>';
+  p.dataset.view=p._view;
+}
+
+/* ---------- build the page ---------- */
+function fig(host,id,cap,html,opts){
+  var f=document.createElement('figure'); f.id=id; f.inert=true;
+  f.innerHTML='<figcaption>Picture · '+cap+'</figcaption>'+html; host.appendChild(f);
+  var p=$('.panel',f); if(p&&opts&&opts.open){ p._openSel=opts.open; var t=$(opts.open,p); if(t) openPop(p,t); }
+  return f;
+}
+$$('.grid').forEach(function(g){for(var i=0;i<60;i++){var c=document.createElement('i'); if(i===27||i===28||i===39||i===40)c.className='it'; g.appendChild(c);}});
+
+var liveSlot=$('#live-slot');
+liveSlot.innerHTML=panel({live:true})
+  +'<div class="strip" id="live-strip" hidden aria-label="Next steps">'+ic('m-guide')+'<ol><li><b>1</b><span>Get Widowhail · Bow</span>'+ic('m-tip')+'</li><li><b>2</b><span>Add Martial Tempo · Lightning Arrow</span>'+ic('m-tip')+'</li></ol><kbd>Ctrl+G</kbd></div>';
+var live=$('.panel',liveSlot), strip=$('#live-strip'), card=$('#live-card');
+live._view='next'; live._stage=1;
+$('#bright-slot').innerHTML=panel({});
+
+var V=$('#views');
+fig(V,'v-next','Next (opens here)',panel({view:'next'}));
+fig(V,'v-gear','Gear',panel({view:'gear'}));
+fig(V,'v-skills','Skills',panel({view:'skills'}));
+fig(V,'v-tree','Tree',panel({view:'tree'}));
+var O=$('#opened');
+fig(O,'o-rowtip','Next: the tip on step 1',panel({view:'next'}),{open:'.row .tipb[data-pop=tip-bow]'});
+fig(O,'o-gearrow','Gear: the Gloves row (one gloves story)',panel({view:'gear'}),{open:'.rmain[data-pop=gear-4]'});
+fig(O,'o-skillrow','Skills: the Lightning Arrow row',panel({view:'skills'}),{open:'.p-body .stone.fill .rmain[data-pop=skill-0]'});
+fig(O,'o-key','? in the head, here over Gear',panel({view:'gear'}),{open:'.ib[data-pop=key]'});
+fig(O,'o-stagetip','Stage tip, here over Skills',panel({view:'skills'}),{open:'.p-stage .tipb'});
+fig(O,'o-pinned','A stage arrow pressed: pinned, with the way back',panel({view:'gear',s:{stage:{i:2,pinned:true}}}));
+var Z=$('#sizes');
+fig(Z,'cp-next','Compact · Next',panel({view:'next',mode:'compact'}));
+fig(Z,'cp-gear','Compact · Gear',panel({view:'gear',mode:'compact'}));
+fig(Z,'cp-skills','Compact · Skills',panel({view:'skills',mode:'compact'}));
+fig(Z,'cp-tree','Compact · Tree',panel({view:'tree',mode:'compact'}));
+fig(Z,'l-next','Large · Next',panel({view:'next',mode:'large'}));
+fig(Z,'l-gear','Large · Gear',panel({view:'gear',mode:'large'}));
+fig(Z,'l-skills','Large · Skills',panel({view:'skills',mode:'large'}));
+fig(Z,'l-tree','Large · Tree',panel({view:'tree',mode:'large'}));
+var B=$('#bright');
+fig(B,'b-solid','Panel, solid (default)',panel({view:'next'}));
+fig(B,'b-see','Panel, 92% See-through',panel({view:'gear',see:true}));
+
+var found='<div class="sh" style="padding:0;width:100%"><span class="of">Found on this PC</span></div>'
+  +row({cls:'pick',a:'Lightning Deadeye',d:'.build file · today',right:'<span class="chip">Use</span>'})
+  +row({cls:'pick',a:'Pasted code',d:'Lv 90 · 3 days ago',right:'<span class="chip">Use</span>'})
+  +'<button type="button" class="btn">Add a guide</button>';
+var none={st:'No guide',sub:'',off:1,tip:false}, nolvl={st:'Level unknown',sub:'No stage yet',lvl:'?',tip:false};
+var ST=[
+  ['No guide',{name:'Guide overlay',stage:none,tabsOff:1,last:'none',block:state('m-get','dim','No guide yet',"A guide is a Path of Building code or a .build file from the game's Build Planner.",found)}],
+  ['No build',{adv:'nobuild',counts:[null,null,null],last:'cant'}],
+  ['Engine loading',{adv:'loading',last:'earlier'}],
+  ['Engine failed',{adv:'failed',last:'earlier'}],
+  ['Level unknown',{stage:nolvl,tabsOff:1,block:state('m-unk','dim','Level unknown','Enter an area in the game, or pick a stage with the arrows above.',"<p style=\"font-size:12.5px\">poe-coach reads your level from the game's log.</p>")}],
+  ['No stage for the level',{stage:{st:'No stage',sub:'Guide starts at Lv 12',lvl:'4',tip:false,prevOff:1},tabsOff:1,last:'none',block:state('m-unk','dim','No stage for your level','This guide starts at Lv 12. You are Lv 4.','<button type="button" class="btn quiet">Show the first stage</button>')}],
+  ['Guide finished',{stage:{i:4,lvl:'92',tip:false},counts:[0,0,0],done:1}],
+  ['Game not running',{stage:{i:1,lvlsub:'last known'}}],
+  ['Guide file missing',{name:'Guide overlay',stage:none,tabsOff:1,block:state('m-unk','warn','Guide file is missing','Lightning Deadeye.build is no longer in its folder.','<button type="button" class="btn">Choose again</button>')}],
+  ['Guide file changed',{stage:{i:1,tip:false,off:1},tabsOff:1,block:state('m-unk','warn','Guide changed','Lightning Deadeye.build was edited since it was read.','<button type="button" class="btn">Reload</button>')}],
+  ['No game log',{stage:nolvl,tabsOff:1,block:state('m-unk','dim','Game log not found',"poe-coach reads your level from the game's log.",'<button type="button" class="btn">Find it</button>')}]
+];
+var host=$('#states'), pair;
+ST.forEach(function(s,i){
+  if(i%2===0){pair=document.createElement('div'); pair.className='pair'; pair.id='st-'+(i/2+1); host.appendChild(pair);}
+  fig(pair,'s-'+(i+1),s[0],panel({mode:'compact',s:s[1]}));
+});
+var fs=document.createElement('figure'); fs.inert=true;
+fs.innerHTML='<figcaption>Picture · Exclusive fullscreen (the overlay cannot draw, so Windows shows this)</figcaption><div class="toast"><b>poe-coach</b>Set Path of Exile 2 to Windowed Fullscreen to see the overlay.</div>';
+pair.appendChild(fs);
+
+/* placement diagrams, to scale */
+[[1920,1080,360,640],[2560,1440,420,740],[3440,1440,420,740]].forEach(function(d){
+  var k=216/d[1], w=d[0]*k, el=document.createElement('figure');
+  var no=function(x,y,ww,hh){return '<i class="no" style="left:'+x*w+'px;top:'+y*216+'px;width:'+ww*w+'px;height:'+hh*216+'px"></i>'};
+  el.innerHTML='<figcaption>'+d[0]+' × '+d[1]+' · 100%</figcaption><div class="scr" style="width:'+w+'px">'+
+    no(0,.76,1,.24)+no(.78,0,.22,.30)+no(0,0,.30,.12)+no(.28,.12,.44,.64)+
+    '<i class="pn" style="left:'+16*k+'px;top:'+.14*216+'px;width:'+d[2]*k+'px;height:'+d[3]*k+'px"></i>'+
+    '<i class="cd" style="left:'+(.62*w)+'px;top:'+.42*216+'px;width:'+300*k+'px;height:'+170*k+'px"></i></div>';
+  $('#screens').appendChild(el);
+});
+
+/* ---------- the working panel ---------- */
+function toggle(){ closePop(live); live.hidden=!live.hidden; strip.hidden=!live.hidden; }
+document.addEventListener('click',function(e){
+  if(e.target.closest('#mk-key')){toggle();return}
+  if(e.target.closest('#live-card')){card.hidden=true;return}
+  if(e.target.closest('.pop'))return;
+  var p=e.target.closest('.panel.live'), t=e.target.closest('[data-pop],[data-tab],[data-go],[data-act]');
+  var was=live._trig; closePop(live);
+  if(!p||!t||t.disabled)return;
+  if(t.dataset.go){ p._view=t.dataset.go; render(p); if(t.dataset.gopop){var r=$('.rmain[data-pop="'+t.dataset.gopop+'"]',p); if(r)openPop(p,r);} return; }
+  if(t.dataset.pop){ if(was!==t)openPop(p,t); return; }
+  if(t.dataset.tab){ p._view=t.dataset.tab; render(p); return; }
+  var a=t.dataset.act;
+  if(a==='prev'||a==='next'){ p._stage=Math.max(0,Math.min(4,p._stage+(a==='next'?1:-1))); render(p); }
+  else if(a==='back'){ p._stage=1; render(p); }
+  else if(a==='flip'){ liveSlot.classList.toggle('right'); }
+  else if(a==='close'){ toggle(); }
+  else if(a==='last'){ card.hidden=false; }
+});
+document.addEventListener('keydown',function(e){ if(e.ctrlKey&&!e.altKey&&(e.key==='g'||e.key==='G')){e.preventDefault();toggle();} });
+document.fonts.ready.then(function(){   // sizes change once Vollkorn is in: place the pictures' popovers again
+  $$('.panel').forEach(function(p){ if(p._openSel){ var t=$(p._openSel,p); if(t) openPop(p,t); } });
+  document.documentElement.dataset.ready='1';
+});
+})();
+</script>
+</body>
+</html>

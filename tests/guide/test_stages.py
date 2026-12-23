@@ -256,6 +256,112 @@ def test_endgame_only_guide_has_no_stage_in_the_acts(act, level):
     assert pick_stage(f, act, level, pin="Endgame").label == "Endgame"
 
 
+def _guide(*stages):
+    return group_families([_bf(f"{name} - x", floor) for name, floor in stages])[0]
+
+
+# Acts 1 and 2 only, then overlapping level ranges, an interlude and endgame.
+_MIXED = (
+    ("ACT 1", 1),
+    ("ACT 2", 14),
+    ("Lvl 30-50", 30),
+    ("Lvl 45-60", 45),
+    ("INTERLUDE", 52),
+    ("Early Endgame", 65),
+)
+
+
+@pytest.mark.parametrize(
+    ("act", "level", "label"),
+    [
+        (1, 11, "ACT 1"),
+        (1, None, "ACT 1"),
+        (2, 20, "ACT 2"),
+        (2, 48, "ACT 2"),  # an exact act beats any level range
+        (3, 29, "ACT 2"),
+        (3, 35, "Lvl 30-50"),
+        (3, 47, "Lvl 45-60"),  # overlapping ranges: the higher floor
+        (3, None, "ACT 2"),
+        (4, 45, "Lvl 45-60"),
+        (4, 55, "Lvl 45-60"),  # an interlude is not act 4
+        (5, 44, "INTERLUDE"),  # it is act 5, floor reached or not, like any exact act
+        (5, 54, "INTERLUDE"),
+        (5, None, "INTERLUDE"),
+        (6, 60, "INTERLUDE"),
+        (6, None, "INTERLUDE"),
+        (None, 11, "ACT 1"),
+        (None, 35, "Lvl 30-50"),
+        (None, 60, "INTERLUDE"),
+        (None, 70, "Early Endgame"),
+        (None, None, "ACT 1"),
+    ],
+)
+def test_pick_with_ranges_and_interlude(act, level, label):
+    assert pick_stage(_guide(*_MIXED), act, level).label == label
+
+
+_ALL_ACTS = tuple((f"ACT {n}", floor) for n, floor in enumerate((1, 14, 28, 38, 48, 55), 1))
+
+
+@pytest.mark.parametrize(
+    ("act", "level", "label"),
+    [
+        (1, 11, "ACT 1"),
+        (2, 20, "ACT 2"),
+        (3, 35, "ACT 3"),  # not the range that starts higher
+        (4, 45, "ACT 4"),
+        (5, 54, "ACT 5"),
+        (6, 57, "ACT 6"),
+        (5, 58, "INTERLUDE"),  # counts as the same act: the higher floor wins
+        (6, 60, "INTERLUDE"),
+        (5, None, "ACT 5"),
+        (None, 50, "ACT 5"),
+        (None, 70, "Endgame"),
+    ],
+)
+def test_pick_with_every_act(act, level, label):
+    f = _guide(*_ALL_ACTS, ("Lvl 30-50", 30), ("INTERLUDE", 58), ("Endgame", 65))
+    assert pick_stage(f, act, level).label == label
+
+
+@pytest.mark.parametrize(
+    ("act", "level", "label"),
+    [(act, level, "ACT 4") for act, level in ((4, 45), (5, 54), (6, 60), (5, None))],
+)
+def test_without_an_interlude_the_latest_act_stays(act, level, label):
+    assert pick_stage(_guide(*_ALL_ACTS[:4]), act, level).label == label
+
+
+@pytest.mark.parametrize(
+    ("act", "level", "label"),
+    [
+        (1, 11, "Lvl 1-23"),  # the owner's level 11 case
+        (2, 25, "Lvl 23-46"),
+        (3, 35, "Lvl 23-46"),
+        (4, 45, "Lvl 23-46"),
+        (5, 54, "INTERLUDE"),
+        (6, 60, "INTERLUDE"),
+        (None, 11, "Lvl 1-23"),
+        (None, None, "Lvl 1-23"),
+    ],
+)
+def test_pick_without_any_act_stage(act, level, label):
+    f = _guide(("Lvl 1-23", 1), ("Lvl 23-46", 23), ("INTERLUDE", 52), ("Endgame", 65))
+    assert pick_stage(f, act, level).label == label
+
+
+def test_an_act_range_covers_every_act_in_it():
+    f = _guide(("Act 1-3", 1), ("Act 4-6", 34), ("Lvl 20-40", 20))
+    first = next(s for s in f.stages if s.label == "Act 1-3")
+    assert (first.act_from, first.act_to) == (1, 3)
+    for act in (1, 2, 3):
+        assert pick_stage(f, act, 30).label == "Act 1-3"
+
+
+def test_a_range_no_higher_than_the_earlier_act_does_not_win():
+    assert pick_stage(_guide(("ACT 2", 30), ("Lvl 30-50", 30)), 3, 35).label == "ACT 2"
+
+
 @pytest.mark.skipif(not REAL.is_dir(), reason="no local BuildPlanner folder")
 def test_real_buildplanner_folder():
     builds, _ = scan_folder(REAL)

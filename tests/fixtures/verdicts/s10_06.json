@@ -1,0 +1,29 @@
+{
+  "character": "titan_2h",
+  "item": {
+    "class": "Rings",
+    "base": "Iron Ring",
+    "level": 20,
+    "lines": [
+      "+45% to Lightning Resistance",
+      "+20% to all Elemental Resistances",
+      "10% increased Attack Speed",
+      "Adds 20 to 40 Physical Damage to Attacks",
+      "+30% to Chaos Resistance"
+    ]
+  },
+  "slot": null,
+  "expected": {
+    "dps_pct": 13.2,
+    "ehp_pct": -8.5,
+    "today": {
+      "kind": "sidegrade",
+      "code": "trade_off"
+    },
+    "answer": {
+      "outcome": "trade_off",
+      "certainty": "likely"
+    }
+  },
+  "source": "Design plan section 10, column 'New'. DPS/EHP: PoB numbers the plan recorded (experiments E3/E5/E6), re-measured by this test. Gates (stops, level, attributes, Spirit): PoB/game facts. The answer word is the written spec, checked for conformance; it is not independent proof. Unsafe fixture (plan 8.3): regression only, excluded from the shares."
+}

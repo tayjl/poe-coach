@@ -18,7 +18,7 @@ from synthetic_tree import (
 )
 
 from poecoach.calc.engine import EngineClient
-from poecoach.core.treepage import TreePage, TreeRun, tree_page
+from poecoach.core.treepage import TreePage, TreeRun, _direction, tree_page
 from poecoach.engine.manager import EngineManager
 from poecoach.guide.stages import Stage
 from poecoach.ingest.buildfile import BuildFile, Passive
@@ -145,7 +145,7 @@ def test_starts_are_free_and_never_guide_nodes():
     assert (page.used, page.asc_used) == (1, 1)
     assert page.guide_nodes == {reg(1), reg(2)}
     assert page.off_guide == (LICH_NODES[0],)
-    assert page.next == (TreeRun((reg(2),), "reg2"),)
+    assert page.next == (TreeRun((reg(2),), "reg2", points=1),)
     assert page.unreached == 0
 
 
@@ -186,7 +186,7 @@ def test_no_guide():
 def test_next_run_unreached_and_off_guide():
     guide = _stage("reg1", "reg2", ("reg3", 50), "nope", "424242", "AscendancyWarrior1Notable1")
     page = _page(_spec(reg(1), SOCKET), stage=guide)
-    assert page.next == (TreeRun((reg(2),), "reg2"),)
+    assert page.next == (TreeRun((reg(2),), "reg2", points=1),)
     assert page.unreached == 3  # nope, 424242, another ascendancy's notable
     assert page.off_guide == (SOCKET,)
 
@@ -197,7 +197,7 @@ def test_a_complete_stage_shows_the_next_one():
         stage=_stage("reg1"),
         next_stage=_stage("reg1", ("reg2", 5), label="Act 2"),
     )
-    assert page.next == (TreeRun((reg(2),), "reg2", 5, "Act 2"),)
+    assert page.next == (TreeRun((reg(2),), "reg2", 5, "Act 2", points=1),)
     assert page.guide_nodes == {reg(1)}  # still this stage
 
 
@@ -396,7 +396,7 @@ def test_weapon_set_guide_nodes_are_shown_but_not_advised():
     assert page.unreached == 0
     # the main tree of this stage is done: the weapon-set nodes don't hold the next one back
     page = _page(_spec(reg(1)), stage=stage, next_stage=_stage("reg1", "reg2", label="Act 2"))
-    assert page.next == (TreeRun((reg(2),), "reg2", None, "Act 2"),)
+    assert page.next == (TreeRun((reg(2),), "reg2", None, "Act 2", points=1),)
 
 
 def test_a_node_the_layout_lacks_makes_every_total_unknown():
@@ -579,3 +579,66 @@ def test_from_nothing_keeps_what_pob_keeps(pob):
     with client._lock:  # ask about exactly these nodes
         res = client._exchange({"op": "load", "xml": xml, "nodes": list(nodes)}, 60)
     assert res["loaded"]["allocated"] == len(nodes)
+
+
+def _placed(**kinds):
+    """The layout with the i-th regular node moved and retyped: reg2=("Notable", x, y)."""
+    nodes = dict(LAYOUT.nodes)
+    for name, (kind, x, y) in kinds.items():
+        n = reg(int(name.removeprefix("reg")))
+        nodes[n] = {**nodes[n], "type": kind, "x": x, "y": y}
+    return replace(LAYOUT, nodes=nodes)
+
+
+def _guide_to(last):
+    return _stage(*(f"reg{i}" for i in range(1, last + 1)))
+
+
+def test_run_points_order_and_direction():
+    layout = _placed(
+        reg2=("Keystone", 0.0, 0.0), reg4=("Notable", 10.0, 0.0), reg6=("Notable", 10.0, 10.0)
+    )
+    tree = _spec(reg(1), reg(2), reg(3))
+    args = dict(layout=layout, stage=_guide_to(6))
+    first, second = _page(tree, _log(), **args).next
+    assert (first.nodes, first.points, first.now) == ((reg(4),), 1, True)
+    # walked back over the taken small node to the taken keystone
+    assert (first.ref, first.direction) == ("reg2", "e")
+    # the second run is measured from the first one's target; y points down
+    assert (second.points, second.now, second.ref, second.direction) == (2, True, "reg4", "s")
+
+    # 2 points left: the running total (1 + 2) no longer pays for the second run
+    page = _page(tree, _log(level=6), level=6, **args)
+    assert page.left == 2
+    assert [r.now for r in page.next] == [True, False]
+
+
+def test_run_without_points_or_reference():
+    page = _page(_spec(reg(1)), stage=_guide_to(3))  # no log: the points left are unknown
+    assert page.left is None
+    assert [(r.points, r.now, r.ref, r.direction) for r in page.next] == [(2, False, None, None)]
+
+
+def test_ascendancy_run_shows_the_name_only():
+    stage = _stage("AscendancyWitch3Notable1")
+    (run,) = _page(_spec(), _log(), stage=stage).next
+    assert (run.points, run.now, run.ref, run.direction) == (1, False, None, None)
+
+
+@pytest.mark.parametrize(
+    ("x", "y", "expected"),
+    [
+        (1, 0, "e"),
+        (1, -1, "ne"),
+        (0, -1, "n"),
+        (-1, -1, "nw"),
+        (-1, 0, "w"),
+        (-1, 1, "sw"),
+        (0, 1, "s"),
+        (1, 1, "se"),
+        (10, -4, "e"),
+        (0, 0, None),
+    ],
+)
+def test_direction_sectors(x, y, expected):
+    assert _direction({"x": 0, "y": 0}, {"x": x, "y": y}) == expected

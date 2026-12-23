@@ -1,0 +1,34 @@
+{
+  "character": "jane_lich",
+  "item": {
+    "file": "20_ring_unique_advanced",
+    "level": 60
+  },
+  "slot": null,
+  "expected": {
+    "dps_pct": null,
+    "ehp_pct": null,
+    "today": {
+      "kind": "later"
+    },
+    "answer": {
+      "outcome": "not_yet",
+      "certainty": "likely",
+      "lead": "build",
+      "gates": [
+        [
+          "level",
+          null,
+          60
+        ]
+      ]
+    }
+  },
+  "source": "Design plan section 10, column 'New'. DPS/EHP: PoB numbers the plan recorded (experiments E3/E5/E6), re-measured by this test. Gates (stops, level, attributes, Spirit): PoB/game facts. The answer word is the written spec, checked for conformance; it is not independent proof. Rows 10-14: the plan derives them from section 7 (owner's guide rule) and did not run them. The ring's level requirement is raised to 60 to stand in for a level 60 unique.",
+  "guide": {
+    "status": "now",
+    "unique_name": "Death Rush",
+    "slot": "Ring",
+    "stage_label": "Act 3"
+  }
+}

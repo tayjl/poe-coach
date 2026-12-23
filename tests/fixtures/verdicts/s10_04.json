@@ -1,0 +1,30 @@
+{
+  "character": "jane_lich",
+  "item": {
+    "class": "Rings",
+    "base": "Iron Ring",
+    "level": 20,
+    "lines": [
+      "+1 to Level of all Spell Skills",
+      "20% increased Chaos Damage"
+    ]
+  },
+  "slot": "Ring 2",
+  "expected": {
+    "dps_pct": 22.1,
+    "ehp_pct": 0.0,
+    "today": {
+      "kind": "upgrade"
+    },
+    "answer": {
+      "outcome": "better",
+      "certainty": "likely"
+    }
+  },
+  "source": "Design plan section 10, column 'New'. DPS/EHP: PoB numbers the plan recorded (experiments E3/E5/E6), re-measured by this test. Gates (stops, level, attributes, Spirit): PoB/game facts. The answer word is the written spec, checked for conformance; it is not independent proof.",
+  "other_slot": {
+    "slot": "Ring 1",
+    "dps_pct": 22.1,
+    "ehp_pct": -8.1
+  }
+}

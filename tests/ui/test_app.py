@@ -5,6 +5,7 @@ import sys
 import threading
 from dataclasses import replace
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
@@ -14,21 +15,25 @@ from PySide6.QtGui import QScreen
 from PySide6.QtWidgets import QApplication
 from shiboken6 import isValid
 from test_character import live
+from test_overlay import sample
 
+from poecoach.core.guidepanel import GuidePanel
 from poecoach.core.models import LiveState, Method, SnapshotRef
-from poecoach.core.services import BackupError, Services
+from poecoach.core.services import BackupError, PageData, Services
 from poecoach.platform import win32 as real_win32
 from poecoach.ui import app as app_module
 from poecoach.ui.app import (
     CARD_HOTKEY_ID,
     CLICK_GUARD_MS,
     FULLSCREEN_TIP,
+    OVERLAY_WAITS,
     CardController,
     HotkeyHub,
     PoeCoachApp,
     chord_to_win32,
 )
 from poecoach.ui.card import ESC_HOTKEY_ID, MOUSE_AWAY_MS, TIMEOUT_MS, CardView
+from poecoach.ui.overlaywindow import OVERLAY_HOTKEY_ID, Front
 
 PATIENT = 30_000  # ms: ends a hung test, never a speed limit
 
@@ -1524,3 +1529,163 @@ def test_replace_works_after_pob_updated_the_card(
         controller.show_last()
     controller.replace_worn("Ring 1")
     assert services.replaced == [("Ring 1", "A")]
+
+
+# -- the guide overlay ------------------------------------------------------------------------
+
+
+GAME, ELSEWHERE = Front(False, True, (0, 0)), Front(False, False)
+
+
+def _overlay_app(qtbot, services, win32, hotkeys, *, front=GAME):
+    app = PoeCoachApp(services, win32=win32, hotkeys=hotkeys)
+    for widget in (app.card, app.window, app.overlay):
+        qtbot.addWidget(widget)
+    seen = {"front": front}
+    app.overlay._front = lambda: seen["front"]  # never the real foreground window
+    said: list[str] = []
+    app.tray.tell = said.append
+    return app, seen, said
+
+
+def test_overlay_hotkey_is_registered_on_start_and_released_on_quit(
+    qtbot, services, win32, hotkeys, monkeypatch
+):
+    monkeypatch.setattr(QApplication, "quit", staticmethod(lambda: None))
+    services.settings["overlay.hotkey"] = None  # today's core default
+    services.settings["overlay.opacity"] = 0.90
+    app, _, said = _overlay_app(qtbot, services, win32, hotkeys)
+    assert OVERLAY_HOTKEY_ID not in hotkeys.callbacks
+    app.start()
+    assert hotkeys.chords[OVERLAY_HOTKEY_ID] == (real_win32.MOD_CONTROL, ord("G"))
+    assert app.overlay.windowOpacity() == 1.0 and said == []
+    hotkeys.press(OVERLAY_HOTKEY_ID)
+    assert app.overlay.isVisible() and app.overlay.watch.isActive()
+    hotkeys.close = lambda: None  # so the release seen is the overlay's own
+    app.quit()
+    assert OVERLAY_HOTKEY_ID not in hotkeys.callbacks
+    assert not app.overlay.isVisible() and not app.overlay.watch.isActive()
+    assert not app.timer.isActive()
+
+
+@pytest.mark.parametrize(
+    "taken, chord, words",
+    [
+        ([(real_win32.MOD_CONTROL, ord("G"))], (0, 0x75), "uses F6"),
+        ([(real_win32.MOD_CONTROL, ord("G")), (0, 0x75)], None, "open it from the tray"),
+    ],
+)
+def test_overlay_hotkey_fallback_is_said_once(qtbot, services, win32, taken, chord, words):
+    win32.taken = set(taken)
+    app, _, said = _overlay_app(qtbot, services, win32, HotkeyHub(win32))
+    app.start()
+    app.tick()
+    app.tick()
+    app.timer.stop()
+    assert win32.registered.get(OVERLAY_HOTKEY_ID) == chord
+    assert len(said) == 1 and words in said[0]
+
+
+def test_tray_entry_opens_the_overlay_or_says_why_not(qtbot, services, win32, hotkeys):
+    app, seen, said = _overlay_app(qtbot, services, win32, hotkeys, front=ELSEWHERE)
+    app.tray.overlay_action.trigger()
+    assert not app.overlay.isVisible() and said == [OVERLAY_WAITS]
+    seen["front"] = GAME
+    app.tick()  # the 1 s check brings it up
+    assert app.overlay.isVisible()
+    app.tray.overlay_action.trigger()
+    assert said == [OVERLAY_WAITS]
+
+
+def test_card_stays_above_an_overlay_that_appears(qtbot, services, win32, hotkeys):
+    app, _, _ = _overlay_app(qtbot, services, win32, hotkeys)
+    raised = []
+    app.card.raise_ = lambda: raised.append(1)
+    app.overlay.toggle()
+    assert raised == []  # no card to raise
+    app.overlay.toggle()
+    app.card.present(CardView("no_item"))
+    raised.clear()
+    app.overlay.toggle()
+    assert raised == [1]
+    app.card.close_card()
+
+
+def test_overlay_gets_page_data_while_hidden_and_shown(qtbot, services, win32, hotkeys):
+    services.page = PageData(panel=sample())
+    app, _, _ = _overlay_app(qtbot, services, win32, hotkeys)
+    app.window._show_page_data()
+    assert not app.overlay.isVisible()
+    app.overlay.toggle()
+    assert app.overlay.panel.stage_bar.level.level == str(sample().level)  # at once
+    services.page = PageData(panel=sample(level=39))
+    app.window._show_page_data()
+    assert app.overlay.panel.stage_bar.level.level == "39"
+    app.overlay.shutdown()
+
+
+def test_an_emptied_page_cache_takes_the_old_panel_down(qtbot, services, win32, hotkeys):
+    services.page = PageData(panel=sample())
+    app, _, _ = _overlay_app(qtbot, services, win32, hotkeys)
+    app.window._show_page_data()
+    services.page = PageData(pair_gen=1)
+    app.window._show_page_data()
+    assert app.overlay.panel._panel == GuidePanel("no_guide")
+
+
+def test_overlay_requests_reach_their_targets(qtbot, services, win32, hotkeys, monkeypatch):
+    app, _, _ = _overlay_app(qtbot, services, win32, hotkeys)
+    panel = app.overlay.panel
+    for signal in (
+        panel.add_guide_requested,
+        panel.choose_guide_requested,
+        panel.add_build_requested,
+    ):
+        app.window.hide()
+        app.window.tabs.setCurrentWidget(app.window.character)
+        signal.emit()
+        assert app.window.isVisible()
+        assert app.window.tabs.currentWidget() is app.window.settings
+    panel.find_log_requested.emit()
+    assert app.window.tabs.currentWidget() is app.window.character
+    retries = []
+    monkeypatch.setattr(app.window.character, "recompute", lambda **kw: retries.append(kw))
+    status = SimpleNamespace(state="ready")
+    monkeypatch.setattr(services, "engine_status", lambda: status)
+    panel.retry_requested.emit()
+    assert retries == [{"force": True}]
+    status.state = "not_installed"
+    app.window.tabs.setCurrentWidget(app.window.character)
+    panel.retry_requested.emit()
+    assert app.window.tabs.currentWidget() is app.window.settings and len(retries) == 1
+    services.last = ok("skip", slot="Boots")
+    panel.show_last_requested.emit()
+    assert app.card.isVisible() and app.card.slot_label.text() == "Boots"
+    app.card.close_card()
+
+
+def test_overlay_place_is_saved_and_restored(qtbot, services, win32, hotkeys):
+    app, _, _ = _overlay_app(qtbot, services, win32, hotkeys)
+    app.overlay.geometry_changed.emit({"one": [1, 2]})
+    assert services.settings["overlay.geometry"] == {"one": [1, 2]}
+    again, _, _ = _overlay_app(qtbot, services, win32, hotkeys)
+    assert again.overlay._places == {"one": [1, 2]}
+
+
+def test_last_item_from_the_panel_never_takes_focus_the_tray_does(qtbot, services, win32, hotkeys):
+    app, _, _ = _overlay_app(qtbot, services, win32, hotkeys)
+    services.last = ok("skip", slot="Boots")
+    app.overlay.panel.show_last_requested.emit()
+    assert app.card.isVisible() and not app.card.active_mode
+    assert app.card.windowFlags() & Qt.WindowType.WindowDoesNotAcceptFocus
+    app.tray.show_last_requested.emit()
+    assert app.card.active_mode
+    app.card.close_card()
+
+
+def test_switch_character_from_the_panel(qtbot, services, win32, hotkeys, monkeypatch):
+    app, _, _ = _overlay_app(qtbot, services, win32, hotkeys)
+    asked: list[int] = []
+    monkeypatch.setattr(services, "activate_pair", asked.append, raising=False)
+    app.overlay.panel.switch_requested.emit(7)
+    qtbot.waitUntil(lambda: asked == [7])

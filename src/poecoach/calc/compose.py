@@ -164,7 +164,7 @@ def compose_xml(
             main_active_skill=main_active_skill,
         )
         if items:
-            xml = apply_overrides(xml, dict(items))
+            xml = apply_overrides(xml, dict(items), mark_hands=True)
         inputs: dict[str, str | bool] = {}
         for key, q in known.items():
             if key in given:

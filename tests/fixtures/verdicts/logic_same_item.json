@@ -1,0 +1,19 @@
+{
+  "character": [
+    "jane_lich",
+    "titan_2h",
+    "minion_skeletons"
+  ],
+  "item": "every worn item PoB can read",
+  "slot": "its own",
+  "expected": {
+    "dps_pct": 0.0,
+    "ehp_pct": 0.0,
+    "min_read": {
+      "jane_lich": 10,
+      "titan_2h": 10,
+      "minion_skeletons": 11
+    }
+  },
+  "source": "Logic (plan 8.1): putting back what is worn changes nothing."
+}

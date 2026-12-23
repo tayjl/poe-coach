@@ -31,6 +31,7 @@ from poecoach.calc.engine import EngineClient, EngineError
 from poecoach.calc.heuristic import is_gear
 from poecoach.calc.slots import ITEM_SLOT_BUILD_IDS, POB_GEAR_SLOTS, POB_TO_BUILD, pob_slot
 from poecoach.core import mainskill, mainstore, pairs, treestore
+from poecoach.core.guidepanel import GuidePanel, build_guide_panel
 from poecoach.core.history import LevelHistory, LevelPoint, level_history
 from poecoach.core.mainskill import MainSkill, SkillDps
 from poecoach.core.models import (
@@ -39,7 +40,6 @@ from poecoach.core.models import (
     CaptureResult,
     CaptureSlot,
     CardHistoryRow,
-    DigestLine,
     EngineState,
     GuideRef,
     GuideSkill,
@@ -47,7 +47,6 @@ from poecoach.core.models import (
     GuideView,
     LiveState,
     Method,
-    OverlayDigest,
     QuestRow,
     SlotView,
     SnapshotRef,
@@ -85,10 +84,10 @@ from poecoach.engine.manager import (
     LegacyTreeError,
 )
 from poecoach.guide import quests as quests_mod
-from poecoach.guide.lines import check_priorities, gem_name, look_for, top_priorities
-from poecoach.guide.lookup import guide_status, slot_kind
+from poecoach.guide.lines import check_priorities, gem_name, top_priorities
+from poecoach.guide.lookup import guide_status
 from poecoach.guide.pobguide import choose_guide, pob_guide_family
-from poecoach.guide.stages import MAX_LEVEL, Family, Stage, group_families, pick_stage
+from poecoach.guide.stages import Family, Stage, group_families, pick_stage
 from poecoach.ingest import clientlog
 from poecoach.ingest.buildfile import Slot, scan_folder
 from poecoach.ingest.clientlog import Tailer
@@ -140,20 +139,16 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "ui.fullscreen_tip_shown": False,
     "mybuild.folder": None,  # overrides finding the PoB2 Builds folder
     "engine.idle_timeout_s": 600,  # the PoB worker exits this long after the last op/log line
-    "overlay.enabled": False,
-    "overlay.visible": False,
-    "overlay.collapsed": False,
-    "overlay.locked": False,
-    "overlay.opacity": 0.90,
-    "overlay.geometry": None,  # {screen_name, x_rel, y_rel, dpr}
-    "overlay.sections": ["now", "next", "resists", "card"],
-    "overlay.card_mode": "update",  # update | off
-    "overlay.auto_hide": True,  # hide when neither PoE2 nor poe-coach is in front
-    "overlay.hotkey": None,  # None = off
+    "overlay.opacity": "solid",  # solid | see_through
+    "overlay.geometry": None,  # {screen key: [x, y] from its corner}
+    "overlay.hotkey": "Ctrl+G",
     "ui.main_geometry": None,
     "ui.native_title_bar": True,  # until S7b (frameless) lands; it flips this default to False
     "calibration.nudged_session": None,  # the session that was last asked to calibrate
 }
+
+# defaults of an earlier design: a database that stored one gets today's default
+_OLD_DEFAULTS = {"overlay.hotkey": None, "overlay.opacity": 0.90}
 
 _DPS_LABELS = {"per_s": "DPS", "dot": "DoT DPS", "per_use": "Per use", "per_minion": "Per minion"}
 _CURSOR_KEY = "log.cursor"
@@ -229,6 +224,7 @@ class PageData:
     skills: SkillsPage | None = None  # None until refreshed
     tree: TreePage | None = None
     main_skill: MainSkill | None = None  # None = not computed yet
+    panel: GuidePanel = GuidePanel("no_guide")  # never None: that would keep the old one up
 
 
 _KEEP: Any = object()  # "leave this source as it is"
@@ -268,6 +264,9 @@ TWO_HANDED_CLASSES = frozenset(
         "Two Hand Swords",
         "Two Hand Axes",
         "Quarterstaves",
+        "Talismans",
+        "Traps",
+        "Fishing Rods",
         "Staves",
         "Crossbows",
         "Bows",
@@ -367,8 +366,6 @@ def ghost_off_hand(views: Sequence[SlotView], weapon_set: int) -> bool:
 # Character view order: the capture slots always, then the others (Ring 3, charms, flasks,
 # weapon set 3) only when something is known for them.
 _SLOT_ORDER = (*_CAPTURE_ORDER, *(s for s in POB_GEAR_SLOTS if s not in _CAPTURE_ORDER))
-_DIGEST_NOW = 4
-_DIGEST_NEXT = 3
 _NOUN = {  # ParsedItem.slot -> "That's ..."
     "ring": "a ring",
     "amulet": "an amulet",
@@ -665,7 +662,6 @@ class Services:
         self._guide_sig: tuple | None = None
         self._stage_ids: dict[str, int] = {}
         self._last_card: CardResult | None = None
-        self._last_card_at: str | None = None
         self._deaths: Counter[str] = Counter()  # this session, per character
         self._playing = Playing()  # who the log shows, fed own characters' events only
         self._pair: dict[str, Any] | None = None  # the active pair's row (the user's choice)
@@ -1011,7 +1007,7 @@ class Services:
                 # not _pair_gen: that would refuse open pages and a capture walk
                 self._cleared_gen += 1
                 self._stats = self._stats_error = None  # computed with the hidden gear
-                self._last_card = self._last_card_at = None
+                self._last_card = None
             self._stats_landed = True  # the next tick() reports the change
         self._refresh_pair_state()
 
@@ -1042,7 +1038,7 @@ class Services:
         self._pair_gen += 1
         self._stats = self._stats_error = None
         self._page = PageData(pair_gen=self._pair_gen)
-        self._last_card = self._last_card_at = None
+        self._last_card = None
         if not keep_capture:
             self._capture_skipped.clear()
             self.set_setting("capture.active", False)
@@ -1346,112 +1342,6 @@ class Services:
             passives=len(b.passives),
         )
 
-    def overlay_digest(self) -> OverlayDigest:
-        """What the overlay shows (G5). Cheap enough for a 1 s tick: no engine, no file or
-        network access, no writes. It takes the lock for a few dict walks, one SELECT on the
-        captured gear and (cached) item parses; it shares `look_for` with `guide next`."""
-        with self._lock:
-            live, stats, card = self._live, self._stats, self._last_card
-            gaps = {e: v for e, v in stats.res_missing.items() if v > 0} if stats else {}
-            digest = OverlayDigest(
-                level=live.level,
-                act=live.act,
-                zone=live.zone,
-                deaths=live.deaths_session,
-                res_gaps=gaps,
-                res_capped=tuple(e for e in _ELEMENTS if e not in gaps) if stats else (),
-                res_penalty=stats.res_penalty if stats else None,
-                last_card_name=(card.item_name or card.item_base) if card else None,
-                last_card_kind=card.verdict.kind if card and card.verdict else None,
-                last_card_at=self._last_card_at if card else None,
-            )
-            found = self._current_family_stage(live)
-            if found is None:
-                return digest
-            fam, cur = found
-            nxt = self._next_stage(fam, cur)
-            worn = self._worn_items()
-            span = f"{cur.lvl_min}+" if cur.lvl_max >= MAX_LEVEL else f"{cur.lvl_min}–{cur.lvl_max}"
-            return dataclasses.replace(
-                digest,
-                stage=cur.label,
-                stage_levels=span,
-                now=self._digest_now(cur, worn, live.level),
-                next_stage=nxt.label if nxt else None,
-                next_from_level=_ahead(nxt.lvl_min, live.level) if nxt else None,
-                next=self._digest_next(cur, nxt, worn, live.level) if nxt else (),
-            )
-
-    @staticmethod
-    def _wears_unique(worn: dict[str, str], guide_slot: Slot) -> bool:
-        kind, name = slot_kind(guide_slot.slot), (guide_slot.unique_name or "").casefold()
-        return any(
-            slot_kind(POB_TO_BUILD.get(s, "")) == kind
-            and (_item_name(raw) or "").casefold() == name
-            for s, raw in worn.items()
-        )
-
-    def _digest_now(
-        self, cur: Stage, worn: dict[str, str], level: int | None
-    ) -> tuple[DigestLine, ...]:
-        """What the stage asks for in each slot that the worn gear doesn't already give."""
-        out: list[DigestLine] = []
-        for gs in cur.build.slots:
-            slot = pob_slot(gs.slot)
-            if slot is None:
-                continue
-            if len(out) == _DIGEST_NOW:
-                break
-            if gs.level_interval and level is not None:
-                if not gs.level_interval[0] <= level <= gs.level_interval[1]:
-                    continue
-            label = _label(slot)
-            if gs.unique_name:
-                if not self._wears_unique(worn, gs):
-                    out.append(DigestLine("unique_now", f"Get {gs.unique_name} for {label}", "now"))
-                continue
-            item = _shown(worn[slot]) if slot in worn else None
-            if item is None:
-                text = look_for(gs, label)
-            elif item.unidentified or item.rarity.upper() == "UNIQUE":
-                continue  # nothing readable to compare, or the player chose a unique here
-            else:
-                missing = check_priorities(gs, item)[1]
-                text = f"{label}: " + "; ".join(missing) if missing else None
-            if text:
-                out.append(DigestLine("rare_mods", text, "rare"))
-        return tuple(out)
-
-    def _digest_next(
-        self, cur: Stage, nxt: Stage, worn: dict[str, str], level: int | None
-    ) -> tuple[DigestLine, ...]:
-        """New uniques (that aren't worn) and new skills of the next stage. `when` is empty
-        once the level is reached."""
-
-        def when(interval: tuple[int, int] | None) -> str:
-            start = _ahead(interval[0] if interval else nxt.lvl_min, level)
-            return "" if start is None else f"Lv {start}"
-
-        out: list[DigestLine] = []
-        listed = {
-            (slot_kind(s.slot), s.unique_name.casefold()) for s in cur.build.slots if s.unique_name
-        }
-        for gs in nxt.build.slots:
-            slot = pob_slot(gs.slot)
-            if slot is None or not gs.unique_name:
-                continue
-            if (slot_kind(gs.slot), gs.unique_name.casefold()) in listed:
-                continue  # the current stage already asks for it
-            if not self._wears_unique(worn, gs):
-                text = f"{gs.unique_name} in {_label(slot)}"
-                out.append(DigestLine("unique_later", text, when(gs.level_interval)))
-        have = {k.id for k in cur.build.skills}
-        for k in nxt.build.skills:
-            if k.id not in have:
-                text = f"Add {gem_name(k.id)}"
-                out.append(DigestLine("skill", text, when(k.level_interval)))
-        return tuple(out[:_DIGEST_NEXT])
-
     def last_card(self) -> CardResult | None:
         with self._lock:
             card = self._last_card
@@ -1474,7 +1364,6 @@ class Services:
                 basis=self.verdict_basis,
             )
             self._last_card = result
-            self._last_card_at = datetime.now(UTC).isoformat(timespec="seconds")
             return result
 
     def check_item(self, text: str, result: CardResult) -> CardResult:
@@ -1500,16 +1389,16 @@ class Services:
             # Taken now so the final card names the item the numbers were computed against.
             worn = self._worn_items()
             snapshot = self._gear_ref(self._mine) if self._mine else None
-        slots = candidate_slots(item.item_class) or result.candidate_slots[:1]
         delta: SlotDelta | None = None
         legacy = False
         main: MainSkill | None = None
-        if unavailable is None and not slots:
-            unavailable = "this kind of item isn't compared in PoB yet."
+        slots: tuple[str, ...] = ()
         if unavailable is None:
             assert xml is not None
             try:
-                delta, legacy, main = self._run_pob(xml, text, slots, gen, cleared)
+                delta, legacy, main, slots = self._run_pob(
+                    xml, text, item.item_class, result.candidate_slots[:1], gen, cleared
+                )
             except EngineError as e:
                 unavailable = str(e)
             except (KeyError, TypeError, ValueError) as e:  # a reply we don't understand
@@ -1523,7 +1412,7 @@ class Services:
             # or cleared the old gear it was compared with
             if self._closed or result.basis != self.verdict_basis:
                 if self._last_card is result:  # nor may Show last card call it current
-                    self._last_card = self._last_card_at = None
+                    self._last_card = None
                 return result
             found = self._current_family_stage(self._live) or found
             verdict = self._judge(item, *found, delta, unavailable, legacy, worn, snapshot)
@@ -1537,6 +1426,9 @@ class Services:
                         extra_dps=tuple(zip(names, delta.extras, strict=True)),
                     )
             card = dataclasses.replace(result, verdict=verdict)
+            # A weapon's buttons must save into the set that was compared.
+            if delta is not None and delta.slot.startswith("Weapon "):
+                card = dataclasses.replace(card, candidate_slots=slots)
             # The PoB numbers replace the fast card's row; a Rough fallback changes nothing stored.
             self._remember(text, item, verdict, update=delta is not None)
             if self._last_card is result:  # a newer copy may have replaced it meanwhile
@@ -1577,11 +1469,19 @@ class Services:
         return self._client
 
     def _run_pob(
-        self, xml: str, text: str, slots: tuple[str, ...], gen: int, cleared: int
-    ) -> tuple[SlotDelta, bool, MainSkill | None]:
+        self,
+        xml: str,
+        text: str,
+        item_class: str | None,
+        fallback: tuple[str, ...],
+        gen: int,
+        cleared: int,
+    ) -> tuple[SlotDelta, bool, MainSkill | None, tuple[str, ...]]:
         """Load `xml` with the main skill if that is not the loaded build, then compare `text` in
-        `slots`; the best slot, whether the build is on the legacy tree, and the main skill the
-        numbers are about. Raises EngineError, also when there is no main skill to compare."""
+        its slots (weapons: the main skill's weapon set; `fallback` for a class not modelled);
+        the best slot, whether the build is on the legacy tree, the main skill the numbers are
+        about, and the slots compared. Raises EngineError, also when there is no main skill or
+        no weapon set to compare."""
         fresh: tuple[dict[str, Any], MainSkill | None] | None = None
         idle = float(self.get_setting("engine.idle_timeout_s"))
         with self._lock:
@@ -1593,10 +1493,16 @@ class Services:
                 fresh = (stats, main) if is_fresh else None
                 if why := _no_dps(main):
                     raise EngineError(why)
+                weapon_set = self._loaded_stats.get("weapon_set")
+                slots = candidate_slots(item_class, weapon_set or 1) or fallback
+                if not slots:
+                    raise EngineError("this kind of item isn't compared in PoB yet.")
+                if weapon_set not in (1, 2, 3) and slots[0].startswith("Weapon "):
+                    raise EngineError("which weapon set your main skill uses isn't known.")
                 picked = best(compare(client, text, slots, extras))
                 assert picked is not None  # slots is not empty
                 assert self._loaded is not None
-                return picked, self._loaded[1], main
+                return picked, self._loaded[1], main, slots
         finally:
             if fresh is not None:  # outside _engine_lock: _lock is never taken while it is held
                 self._store_stats(xml, fresh[0], gen, cleared, fresh[1])
@@ -1756,7 +1662,7 @@ class Services:
             # as for hidden old gear: not _pair_gen, so open pages and a capture walk stay valid
             self._cleared_gen += 1
             self._stats = self._stats_error = None
-            self._last_card = self._last_card_at = None
+            self._last_card = None
             self._stats_landed = True  # the next tick() reports the change
 
     def _main_ref(self) -> str | None:
@@ -2026,7 +1932,7 @@ class Services:
             self._stats = self._stats_error = None
             card = self._last_card
             if card and card.verdict and card.verdict.method.value == "pob":
-                self._last_card = self._last_card_at = None
+                self._last_card = None
             self._stats_landed = True  # the next tick() reports the change
 
         def shown(choice: treestore.TreeChoice) -> set[int]:
@@ -2155,8 +2061,12 @@ class Services:
     def _refresh_page_data(self) -> bool:
         with self._lock:
             gen, cleared = self._pair_gen, self._cleared_gen
-            if self._closed or self._pair is None:
+            if self._closed:
                 return False
+            if self._pair is None:
+                page = PageData(pair_gen=gen, panel=self._guide_panel())
+                changed, self._page = page != self._page, page
+                return changed
             name = self._pair["character"]
         try:
             stats = self.build_stats()
@@ -2172,6 +2082,7 @@ class Services:
             with self._lock:
                 main = self._main_now()
             skills, tree = self._build_pages(gen)
+            panel = self._guide_panel(stats, slots, cards, skills, tree)
         except sqlite3.ProgrammingError:
             if self._closed:  # close() ran during the refresh
                 return False
@@ -2190,6 +2101,7 @@ class Services:
             skills=skills,
             tree=tree,
             main_skill=main,
+            panel=panel,
         )
         with self._lock:
             # after a tree edit or hidden old gear these rows are old: the next refresh has them
@@ -2201,6 +2113,55 @@ class Services:
                 return False
             self._page, self._page_published = page, gen
             return True
+
+    def _guide_panel(
+        self,
+        stats: BuildStats | None = None,
+        slots: Sequence[SlotView] = (),
+        cards: Sequence[CardHistoryRow] = (),
+        skills: SkillsPage | None = None,
+        tree: TreePage | None = None,
+    ) -> GuidePanel:
+        """The guide overlay's model, from what the refresh has already read."""
+        with self._lock:
+            live = self._live
+            row = dict(self._pair) if self._pair else None
+            fam = self._current_family()
+            found = self._current_family_stage(live)
+            mismatch, playing = self._mismatch(), self._playing.current
+            saved = (
+                [r["id"] for r in pairs.pair_rows(self._db) if r["character"] == playing]
+                if mismatch
+                else []
+            )
+        card = self.last_card()
+        return build_guide_panel(
+            mismatch=mismatch,
+            playing=playing if mismatch else None,
+            switch_to=saved[0] if len(saved) == 1 else None,
+            # not pair_state(): just after a switch it can still name the old pair or guide
+            pair=pairs.to_pair(row) if row else None,
+            family=fam,
+            stage=found[1] if found else None,
+            next_stage=self._next_stage(*found) if found else None,
+            pin=_stored_pin(row) if row else None,
+            stages=tuple(map(self._stage_view, fam.stages)) if fam else (),
+            who=live.ascendancy or live.class_,
+            level=live.level,
+            act=live.act,
+            log_found=self.log_found,
+            slots=slots,
+            items={v.slot: i for v in slots if v.item_text and (i := _shown(v.item_text))},
+            has_build=self._mine is not None,
+            engine_state=self.engine_status().state,
+            stats_error=self.build_stats_error(),
+            stats=stats,
+            skills=skills,
+            tree=tree,
+            # a magic or normal item has no name of its own
+            last_card_name=(card.item_name or card.item_base) if card else None,
+            cards=cards,
+        )
 
     def _build_pages(self, gen: int) -> tuple[SkillsPage | None, TreePage | None]:
         """The Skills and Tree pages of pair `gen`: inputs read under the lock, the work done
@@ -2280,7 +2241,9 @@ class Services:
         with self._lock:
             row = self._db.execute("SELECT json FROM settings WHERE key = ?", (key,)).fetchone()
         if row is not None:
-            return json.loads(row["json"])
+            value = json.loads(row["json"])
+            if key not in _OLD_DEFAULTS or value != _OLD_DEFAULTS[key]:
+                return value
         return default if default is not None else copy.deepcopy(DEFAULT_SETTINGS.get(key))
 
     def set_setting(self, key: str, value: Any) -> None:
@@ -3633,12 +3596,31 @@ class Services:
             if (record := unique_facts(item.name)) is not None:
                 unique = to_facts(record, is_used_by(record, self._build_gem_texts(stage)))
         compared = None
+        replaces = None
         if worn is None:
             worn = self._worn_items()
         if snapshot is None and self._mine:
             snapshot = self._gear_ref(self._mine)
-        if delta is not None and (raw := worn.get(delta.slot)):
-            compared = worn_ref(delta.slot, raw)
+        if delta is not None:
+            picks = []  # worn guide picks the swap takes off
+            for slot in (delta.slot, *delta.emptied):
+                if not (raw := worn.get(slot)):
+                    continue
+                ref = worn_ref(slot, raw)
+                if slot == delta.slot:
+                    compared = ref
+                # Both kinds: a one-hander in the off hand may be listed under either, and an
+                # emptied off hand is listed as itself.
+                kinds = (
+                    POB_TO_BUILD.get(slot),
+                    *((build_ids or ())[:1] if slot == delta.slot else ()),
+                )
+                if ref.rarity == "unique" and any(
+                    k and guide_status(fam, stage, k, ref.name, level).status == "now"
+                    for k in kinds
+                ):
+                    picks.append(ref.name)
+            replaces = " and ".join(picks) or None
         return decide(
             item,
             rough,
@@ -3650,6 +3632,7 @@ class Services:
             compared=compared,
             snapshot=snapshot,
             unavailable=unavailable,
+            replaces=replaces,
         )
 
     def _build_gem_texts(self, stage: Stage) -> list[str]:

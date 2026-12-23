@@ -1,0 +1,27 @@
+{
+  "character": "titan_2h",
+  "item": {
+    "file": "24_bow_rare_copy_runes"
+  },
+  "slot": "Weapon 1",
+  "expected": {
+    "dps_pct": null,
+    "ehp_pct": null,
+    "today": {
+      "kind": "skip",
+      "reason": "Stops Earthshatter."
+    },
+    "answer": {
+      "outcome": "worse",
+      "certainty": "sure",
+      "gates": [
+        [
+          "skill_stops",
+          "Earthshatter",
+          null
+        ]
+      ]
+    }
+  },
+  "source": "Design plan section 10, column 'New'. DPS/EHP: PoB numbers the plan recorded (experiments E3/E5/E6), re-measured by this test. Gates (stops, level, attributes, Spirit): PoB/game facts. The answer word is the written spec, checked for conformance; it is not independent proof. Unsafe fixture (plan 8.3): regression only, excluded from the shares."
+}

@@ -1,0 +1,461 @@
+"""The guide panel's data: one model, built from what the services already hold.
+
+Pure: no Qt, no database, no services. Core sends kinds, names and numbers; the UI owns the
+words. Unknown is None or empty, never 0. The stage is always the character's current one.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+from typing import TYPE_CHECKING
+
+from poecoach.calc.slots import POB_GEAR_SLOTS, POB_TO_BUILD, pob_slot
+from poecoach.core.models import BuildStats, CardHistoryRow, SlotView, StageView
+from poecoach.core.skillspage import SkillsPage
+from poecoach.core.treepage import TreePage
+from poecoach.guide.lines import check_priorities, top_priorities
+from poecoach.guide.lookup import slot_kind
+from poecoach.guide.stages import Family, Stage, pick_stage
+from poecoach.ingest.buildfile import Slot
+from poecoach.ingest.itemtext import ParsedItem
+
+if TYPE_CHECKING:
+    from poecoach.core.pairs import Pair
+
+# where a resist is put first among the slots the guide leaves open
+_OPEN_ORDER = (
+    "Ring 2",
+    "Ring 1",
+    "Amulet",
+    "Belt",
+    "Gloves",
+    "Boots",
+    "Helmet",
+    "Body Armour",
+)
+_RESISTS = ("fire", "cold", "lightning")  # as core/next_steps.py: chaos under cap is no gap
+_CHANGE_KINDS = {
+    "add_skill": "add_skill",
+    "add_support": "add_support",
+    "upgrade_support": "swap_support",
+}
+
+
+@dataclass(frozen=True)
+class PanelStage:
+    ordinal: int
+    position: int  # its place in GuidePanel.stages, from 1
+    total: int
+    label: str
+    lvl_min: int
+    lvl_max: int
+    by_hand: bool
+    auto: str | None  # the stage Automatic would pick, only when it differs
+
+
+@dataclass(frozen=True)
+class PanelCounts:  # None = can't compare: hide the number
+    gear: int | None = None
+    skills: int | None = None
+    tree: int | None = None
+
+
+@dataclass(frozen=True)
+class PanelStep:
+    view: str  # gear | skills | tree
+    # get_unique | get_rare | improve | add_skill | add_support | swap_support | spend
+    kind: str
+    name: str
+    where: str | None
+    points: int | None
+    target: str  # slot, skill name or node id
+
+
+@dataclass(frozen=True)
+class ModMark:
+    text: str
+    state: str  # hit | missing | unknown
+
+
+@dataclass(frozen=True)
+class GearRow:
+    slot: str
+    label: str
+    state: str  # worn | partial | get | later | unknown
+    unique: str | None
+    base: str | None
+    from_level: int | None  # None once reached
+    mods: tuple[ModMark, ...]
+    hit: int
+    total: int  # mods that were checked; 0 = none were
+    worn_name: str | None
+    worn_source: str | None
+    worn_at: str | None
+
+
+@dataclass(frozen=True)
+class OpenSlot:
+    slot: str
+    label: str
+    element: str
+    value: int
+    cap: int
+
+
+@dataclass(frozen=True)
+class PanelAdvice:
+    kind: str  # resist | item (item arrives in O6)
+    slot: str | None
+    label: str | None
+    element: str | None
+    value: int | None
+    cap: int | None
+
+
+@dataclass(frozen=True)
+class LastItem:
+    name: str
+    current: bool  # False = "Earlier: <name>", no answer
+
+
+@dataclass(frozen=True)
+class GuidePanel:
+    # ok | no_guide | other_character | guide_missing | no_log | level_unknown | no_stage
+    status: str
+    title: str | None = None
+    author: str | None = None
+    guide_file: str | None = None  # file name, for guide_missing
+    stage: PanelStage | None = None
+    stages: tuple[StageView, ...] = ()  # the guide's stages in order, for looking
+    first_level: int | None = None  # no_stage: where the guide starts
+    level: int | None = None  # None = not known; last known when the game is closed
+    numbers: str = "no_build"  # ready | loading | failed | no_build
+    gear: tuple[GearRow, ...] = ()
+    open_slots: tuple[OpenSlot, ...] = ()
+    skills: SkillsPage | None = None
+    tree: TreePage | None = None
+    counts: PanelCounts = PanelCounts()
+    steps: tuple[PanelStep, ...] = ()  # at most 3: first of gear, of skills, of tree
+    finished: bool = False
+    advice: tuple[PanelAdvice, ...] = ()  # at most 2
+    last: LastItem | None = None  # None = nothing checked yet
+    character: str | None = None  # the followed pair's
+    playing: str | None = None  # other_character: who the game log shows
+    switch_to: int | None = None  # other_character: the one saved pair of `playing`
+
+
+def build_guide_panel(
+    *,
+    pair: Pair | None,
+    family: Family | None,
+    stage: Stage | None,
+    next_stage: Stage | None,
+    pin: int | str | None,
+    stages: Sequence[StageView],
+    who: str | None,
+    level: int | None,
+    act: int | None,
+    log_found: bool,
+    slots: Sequence[SlotView],
+    items: Mapping[str, ParsedItem],
+    has_build: bool,
+    engine_state: str,
+    stats_error: str | None,
+    stats: BuildStats | None,
+    skills: SkillsPage | None,
+    tree: TreePage | None,
+    last_card_name: str | None,
+    cards: Sequence[CardHistoryRow],
+    mismatch: bool = False,
+    playing: str | None = None,
+    switch_to: int | None = None,
+) -> GuidePanel:
+    """`family`, `stage` and `next_stage` are the services' own (current family and stage, next
+    base stage); `stages` are all of the family's stages as views; `who` is the ascendancy, else
+    the class; `items` is PoB slot -> the parsed item of each view in `slots` that can be read."""
+    if not has_build:
+        numbers = "no_build"
+    elif engine_state not in ("ready", "update_available") or stats_error:
+        numbers = "failed"
+    else:
+        numbers = "loading" if stats is None else "ready"
+    if last_card_name:
+        last = LastItem(last_card_name, True)
+    else:
+        last = LastItem(cards[0].item_name, False) if cards else None
+    if pair is not None and mismatch:
+        # level, stage and title would all be someone else's: say nothing but who is who
+        return GuidePanel(
+            "other_character",
+            numbers=numbers,
+            last=LastItem(last.name, False) if last else None,
+            character=pair.character,
+            playing=playing,
+            switch_to=switch_to,
+        )
+
+    by_hand = family is not None and any(
+        s.ordinal == pin or (isinstance(pin, str) and s.label.lower() == pin.lower())
+        for s in family.stages
+    )
+    guide = pair.guide if pair else None
+    guide_file = None
+    if pair is None:
+        status = "no_guide"
+    elif guide is not None and guide.state == "missing":
+        status = "guide_missing"
+        guide_file = guide.path.name if guide.path else guide.label
+    elif family is None:
+        status = "no_guide"
+    elif not log_found and level is None:
+        status = "no_log"
+    elif level is None and not by_hand:
+        status = "level_unknown"  # pick_stage would guess the first stage
+    elif stage is None:
+        status = "no_stage"
+    else:
+        status = "ok"
+
+    if status in ("no_guide", "guide_missing"):
+        family, stages = None, ()
+    shown = tuple(
+        v
+        for v in stages
+        if v.targets or v.skills or v.passives or (stage and v.ordinal == stage.ordinal)
+    )
+    head = dict(
+        status=status,
+        title=(f"{who} guide" if who else "Guide") if family else None,
+        author=(family.author or None) if family else None,
+        guide_file=guide_file,
+        stages=shown,
+        level=level,
+        numbers=numbers,
+        last=last,
+        character=pair.character if pair and family else None,  # only stages need it
+    )
+    if status == "no_stage":
+        return GuidePanel(**head, first_level=min((v.lvl_min for v in shown), default=None))
+    if status != "ok":
+        return GuidePanel(**head)
+
+    view = next(v for v in shown if v.ordinal == stage.ordinal)
+    auto = None
+    if by_hand and level is not None:
+        found = pick_stage(family, act, level)
+        if found and found.ordinal != stage.ordinal:
+            auto = found.label
+    gear = _gear(stage, view, slots, items, level, has_build)
+    open_slots = _open_slots(stage, stats) if numbers == "ready" else ()
+
+    worn_known = any(v.item_text for v in slots)
+    wanted = [r for r in gear if r.state in ("get", "partial")]
+    gear_count = len(wanted) if worn_known else None
+    # "nothing to get" can't be said while a slot is still unchecked
+    if gear_count == 0 and any(r.state == "unknown" for r in gear):
+        gear_count = None
+
+    changes = []
+    # without a build there is nothing to compare with: no changes and no points to spend
+    compared = has_build and skills is not None and not skills.missing
+    if compared:
+        # a gem that unlocks later is not asked for yet
+        changes = [c for c in skills.changes if c.stage is None and not _later(c.from_level, level)]
+    skill_count = len(changes) if compared else None
+    tree_count, run = _tree_now(tree) if has_build else (None, None)
+
+    steps = []
+    if not has_build:  # names only: the UI drops the verb
+        wanted = [r for r in gear if r.state not in ("worn", "later")]
+    if wanted:
+        row = wanted[0]
+        if row.state == "partial":
+            kind = "improve"
+        else:
+            kind = "get_unique" if row.unique else "get_rare"
+        name = row.unique or row.base or row.label
+        steps.append(PanelStep("gear", kind, name, row.label, None, row.slot))
+    if changes:
+        c = changes[0]
+        where = None if c.kind == "add_skill" else c.skill
+        steps.append(PanelStep("skills", _CHANGE_KINDS[c.kind], c.gem, where, None, c.skill))
+    elif not has_build and skills is not None:
+        if first := next((r for r in skills.rows if not _later(r.from_level, level)), None):
+            steps.append(PanelStep("skills", "add_skill", first.name, None, None, first.name))
+    if run is not None and tree_count:
+        target = str(run.nodes[-1])
+        steps.append(PanelStep("tree", "spend", run.target, None, tree_count, target))
+
+    finished = (
+        next_stage is None
+        and gear_count == skill_count == tree_count == 0
+        and all(r.state == "worn" for r in gear)
+        and not any(r.state in (None, "later") for r in skills.rows)
+        and tree.next_reason == "complete"
+    )
+    return GuidePanel(
+        **head,
+        stage=PanelStage(
+            stage.ordinal,
+            shown.index(view) + 1,
+            len(shown),
+            stage.label,
+            stage.lvl_min,
+            stage.lvl_max,
+            by_hand,
+            auto,
+        ),
+        gear=gear,
+        open_slots=open_slots,
+        skills=skills,
+        tree=tree,
+        counts=PanelCounts(gear_count, skill_count, tree_count),
+        steps=tuple(steps),
+        finished=finished,
+        advice=tuple(
+            PanelAdvice("resist", o.slot, o.label, o.element, o.value, o.cap)
+            for o in open_slots[:2]
+        ),
+    )
+
+
+def _later(from_level: int | None, level: int | None) -> bool:
+    return from_level is not None and level is not None and from_level > level
+
+
+def _entry(entries: list[Slot], level: int | None) -> Slot | None:
+    """The slot's row for now, else the next to come; None when every row is past."""
+    if level is None:
+        return entries[0]
+    for s in entries:
+        if not s.level_interval or s.level_interval[0] <= level <= s.level_interval[1]:
+            return s
+    ahead = [s for s in entries if s.level_interval[0] > level]
+    return min(ahead, key=lambda s: s.level_interval[0], default=None)
+
+
+def _gear(
+    stage: Stage,
+    view: StageView,
+    slots: Sequence[SlotView],
+    items: Mapping[str, ParsedItem],
+    level: int | None,
+    has_build: bool,
+) -> tuple[GearRow, ...]:
+    named: dict[str, list[Slot]] = {}
+    for s in stage.build.slots:
+        if (slot := pob_slot(s.slot)) in POB_GEAR_SLOTS:
+            named.setdefault(slot, []).append(s)
+    labels = {t.slot: t.label for t in view.targets}
+    worn = {v.slot: v for v in slots if v.item_text}
+    rows = []
+    for slot, entries in named.items():
+        gs = _entry(entries, level)
+        if gs is None:
+            continue
+        have, item = worn.get(slot), items.get(slot)
+        start = gs.level_interval[0] if gs.level_interval else None
+        later = _later(start, level)
+        mods: tuple[ModMark, ...] = ()
+        hit = total = 0
+        # nothing known for the slot: a build would list what is worn there
+        empty = "get" if has_build else "unknown"
+        if gs.unique_name:
+            match = None if later else _wearing(gs, worn, items)
+            if later:
+                state = "later"
+            elif match:
+                state, have, item = "worn", worn[match], items[match]
+            elif have is None:
+                state = empty
+            elif item is None or item.unidentified:
+                state = "unknown"
+            else:
+                state = "get"
+        else:
+            hits: list[str] = []
+            missing: list[str] = []
+            if later:
+                state = "later"
+            elif have is None:
+                state = empty
+            elif item is None or item.unidentified:
+                state = "unknown"
+            else:
+                hits, missing = check_priorities(gs, item)
+                if not hits and not missing:
+                    state = "unknown"  # no line of the guide's can be checked
+                else:
+                    state = "partial" if missing else "worn"
+            hit, total = len(hits), len(hits) + len(missing)
+            if total:
+                mods = tuple(
+                    ModMark(p.text_raw, "hit" if p.text_raw in hits else "missing")
+                    for p in top_priorities(gs, only_readable=True)
+                )
+            else:
+                mods = tuple(ModMark(p.text_raw, "unknown") for p in top_priorities(gs))
+        rows.append(
+            GearRow(
+                slot=slot,
+                label=labels.get(slot, slot),
+                state=state,
+                unique=gs.unique_name,
+                base=None if gs.unique_name else gs.item_name,
+                from_level=start if later else None,
+                mods=mods,
+                hit=hit,
+                total=total,
+                worn_name=(item.name or item.base) if item else (have.name if have else None),
+                worn_source=have.source if have else None,
+                worn_at=have.at if have else None,
+            )
+        )
+    return tuple(rows)
+
+
+def _wearing(gs: Slot, worn: Mapping[str, SlotView], items: Mapping[str, ParsedItem]) -> str | None:
+    """The slot the guide's unique is worn in (either ring, any weapon set), or None."""
+    kind, name = slot_kind(gs.slot), gs.unique_name.casefold()
+    return next(
+        (
+            s
+            for s in worn
+            if s in items
+            and slot_kind(POB_TO_BUILD.get(s, "")) == kind
+            and (items[s].name or items[s].base or "").casefold() == name
+        ),
+        None,
+    )
+
+
+def _open_slots(stage: Stage, stats: BuildStats) -> tuple[OpenSlot, ...]:
+    covered = {pob_slot(s.slot) for s in stage.build.slots}
+    gaps = sorted(
+        (
+            (stats.res_missing[e], e)
+            for e in _RESISTS
+            if e in stats.res and round(stats.res_missing.get(e, 0)) > 0
+        ),
+        key=lambda g: -g[0],
+    )
+    free = (s for s in _OPEN_ORDER if s not in covered)
+    return tuple(
+        OpenSlot(slot, slot, e, round(stats.res[e]), round(stats.res[e] + gap))
+        for slot, (gap, e) in zip(free, gaps, strict=False)
+    )
+
+
+def _tree_now(tree: TreePage | None):
+    """(points to spend now, the run to spend them on); the count is None when the tree
+    can't be compared with the guide."""
+    if tree is None or tree.left is None:
+        return None, None
+    # points that can't pay for a whole run still go towards the first one
+    fallback = tree.next[0] if tree.left > 0 and tree.next else None
+    if run := next((r for r in tree.next if r.now), fallback):
+        return tree.left, run
+    if not tree.guide_nodes or tree.next_reason not in (None, "complete", "level", "asc_full"):
+        return None, None
+    return 0, None

@@ -5,6 +5,7 @@ Pure: no Qt, no database, no services. Unknown is None or empty with a reason co
 
 from __future__ import annotations
 
+import math
 import re
 from collections.abc import Collection
 from dataclasses import dataclass
@@ -33,6 +34,10 @@ class TreeRun:  # one thing to take next, in walking order
     target: str  # node name
     from_level: int | None = None
     stage: str | None = None  # label, set only when it belongs to the next stage
+    points: int = 0  # passive (or ascendancy) points the run costs
+    now: bool = False  # the points left pay for it and every run before it
+    ref: str | None = None  # node the direction is from
+    direction: str | None = None  # n ne e se s sw w nw, as the layout draws it (y down)
 
 
 @dataclass(frozen=True)
@@ -226,10 +231,7 @@ def tree_page(
         return advice, passive[:2] + asc[:1] + passive[2:] + asc[1:]
 
     advice, runs = picks(level)
-    page["next"] = tuple(
-        TreeRun(r.nodes, layout.nodes[r.nodes[-1]].get("name", ""), r.from_level, label)
-        for r in runs
-    )
+    page["next"] = _tree_runs(graph, runs, nodes, left, label)
     page["unreached"] = advice.unreached + unknown
     if runs:
         return TreePage(**page)
@@ -249,6 +251,67 @@ def tree_page(
     elif unknown:
         reason = "unknown_node"
     return TreePage(**page, next_reason=reason, next_level=opens)
+
+
+def _tree_runs(
+    graph: TreeGraph,
+    runs: list[Run],
+    taken: set[int],
+    left: int | None,
+    label: str | None,
+) -> tuple[TreeRun, ...]:
+    out = []
+    spent = 0
+    previous = None  # target of the passive run before
+    for r in runs:
+        target = r.nodes[-1]
+        points = sum(costs_point(graph.nodes[n]) for n in r.nodes)
+        now, ref = False, None
+        # ascendancy points are not counted, so `left` says nothing about an ascendancy run
+        if not graph.asc(r.nodes[0]):
+            spent += points
+            now = left is not None and spent <= left  # `runs` are all reached at this level
+            ref = previous if previous is not None else _taken_landmark(graph, r.nodes[0], taken)
+            previous = target
+        name, direction = None, None
+        if ref is not None:
+            name = graph.nodes[ref].get("name") or None
+            direction = _direction(graph.nodes[ref], graph.nodes[target]) if name else None
+        out.append(
+            TreeRun(
+                r.nodes,
+                graph.nodes[target].get("name", ""),
+                r.from_level,
+                label,
+                points,
+                now,
+                name if direction else None,
+                direction,
+            )
+        )
+    return tuple(out)
+
+
+def _taken_landmark(graph: TreeGraph, first: int, taken: set[int]) -> int | None:
+    """The nearest taken notable or keystone, walking taken nodes back from `first`."""
+    queue, seen = [first], {first}
+    for node in queue:  # grows while walked: breadth first
+        for n in graph.neighbours(node):
+            if n in seen or n not in taken or graph.asc(n):
+                continue
+            if graph.nodes[n]["type"] in ("Notable", "Keystone"):
+                return n
+            seen.add(n)
+            queue.append(n)
+    return None
+
+
+def _direction(a: dict, b: dict) -> str | None:
+    dx, dy = b["x"] - a["x"], b["y"] - a["y"]
+    if not (dx or dy):
+        return None
+    sector = round(math.atan2(-dy, dx) / (math.pi / 4)) % 8  # y points down
+    return ("e", "ne", "n", "nw", "w", "sw", "s", "se")[sector]
 
 
 def may_keep_unconnected(graph: TreeGraph, mine: set[int], xml: str) -> bool:

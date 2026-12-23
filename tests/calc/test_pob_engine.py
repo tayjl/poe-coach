@@ -156,7 +156,10 @@ def test_titan_loads_with_real_numbers(pob_client, load_fixture):
     assert stats["CombinedDPS"] > 0
     assert stats["showAverage"] == 0
     assert stats["dps"] == stats["CombinedDPS"]
-    assert pob_client.stats() == {k: v for k, v in stats.items() if k not in ("loaded", "items")}
+    again = pob_client.stats()
+    skip = ("loaded", "items", "weapon_set")  # only load answers with these
+    kept = {k: v for k, v in stats.items() if k not in skip}
+    assert again == kept | {"groups": again["groups"]}
 
 
 def test_full_dps_via_calc_func(pob_client, load_fixture):
@@ -178,13 +181,23 @@ def test_full_dps_flag_off_leaves_it_out_of_the_swap(pob_client, load_fixture):
 
 
 def test_two_handed_swap_replaces_the_shield(pob_client, load_fixture):
+    # A bow is not a kind of weapon this build holds its tower shield with: the shield goes.
+    load_fixture("titan_2h.xml")
+    bow = "Rarity: NORMAL\nCrude Bow\nItem Level: 1"
+    res = pob_client.eval_item("Weapon 1", bow)
+    both = pob_client.eval_item("Weapon 1", "", swaps=[("Weapon 1", bow), ("Weapon 2", None)])
+    assert res["after"]["TotalEHP"] == both["after"]["TotalEHP"] < res["before"]["TotalEHP"]
+
+
+def test_another_maul_keeps_the_shield_the_build_holds_with_one(pob_client, load_fixture):
+    # The save pairs a two-hand mace with a shield, so another maul is compared like for like.
     base = load_fixture("titan_2h.xml")
     hammer = item_text("titan_2h.xml", "9")  # The Hammer of Faith, a Giant Maul
     res = pob_client.eval_item("Weapon 1", hammer)
     assert res["before"]["Life"] == base["Life"]
-    # Weapon 2 (tower shield) is dropped by the two-hander swap, so the numbers must move.
     assert res["delta"]["CombinedDPS"] != 0
-    assert res["delta"]["TotalEHP"] != 0
+    bare = pob_client.eval_item("Weapon 1", "", swaps=[("Weapon 1", hammer), ("Weapon 2", None)])
+    assert res["after"]["TotalEHP"] > bare["after"]["TotalEHP"]
     full = pob_client.eval_item("Weapon 1", hammer, full_dps=True)
     assert full["after"]["FullDPS"] > 0
 

@@ -2,7 +2,7 @@ from pathlib import Path
 
 from poecoach.ingest.itemtext import ParsedItem, parse_item
 from poecoach.ingest.pobxml import apply_overrides, read_pob_xml
-from poecoach.verdict.worn import match_worn, worn_conflict
+from poecoach.verdict.worn import match_worn, worn_conflict, worn_ref
 
 FIX = Path(__file__).parent.parent / "fixtures"
 JANE = (FIX / "pob" / "jane_lich.xml").read_text(encoding="utf-8")
@@ -10,6 +10,12 @@ RARE_RING = (FIX / "items" / "01_ring_rare_advanced.txt").read_text(encoding="ut
 UNIQUE_RING = (FIX / "items" / "20_ring_unique_advanced.txt").read_text(encoding="utf-8")
 OTHER_RING = (FIX / "items" / "02_ring_rare_copy.txt").read_text(encoding="utf-8")
 BOTH = ("Ring 1", "Ring 2")
+
+
+def test_worn_ref_reads_a_captured_game_copy():
+    # "I'm wearing this" stores the clipboard text, which starts with "Item Class:".
+    ref = worn_ref("Ring 1", UNIQUE_RING)
+    assert (ref.name, ref.rarity) == ("Death Rush", "unique")
 
 
 def _worn(**slots: str) -> dict[str, str]:

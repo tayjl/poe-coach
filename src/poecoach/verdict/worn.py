@@ -88,7 +88,7 @@ def worn_conflict(text: str, worn: dict[str, str]) -> WornConflict | None:
 
 
 def worn_ref(slot: str, raw: str) -> WornRef:
-    """Name and rarity of the item in `slot`, from PoB's stored item text."""
-    lines = normalise(raw).split("\n")
+    """Name and rarity of the item in `slot`, from PoB's item text or a captured game copy."""
+    lines = [s for s in normalise(raw).split("\n") if not s.startswith("Item Class:")]
     rarity = lines[0].split(":", 1)[1].strip().lower() if lines[0].startswith("Rarity:") else ""
     return WornRef(slot=slot, name=lines[1] if len(lines) > 1 else "", rarity=rarity)

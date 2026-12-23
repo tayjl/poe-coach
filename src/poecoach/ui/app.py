@@ -29,6 +29,7 @@ from poecoach.platform import win32 as real_win32
 from poecoach.ui.art import app_icon
 from poecoach.ui.card import CardView, VerdictCard, view_from_result
 from poecoach.ui.main_window import MainWindow
+from poecoach.ui.overlaywindow import OverlayWindow
 from poecoach.ui.strip import status_for
 from poecoach.ui.theme import QSS, Role, font, load_fonts
 from poecoach.ui.tray import STILL_RUNNING, Tray
@@ -45,6 +46,7 @@ DUPLICATE_MS = 250  # Windows can fire dataChanged twice for one copy
 CACHE_SIZE = 32
 FULLSCREEN_TIP = "Set Path of Exile 2 to Windowed Fullscreen to see the card."
 BAD_KEY = "That key can't be used as a hotkey. Choose another key."
+OVERLAY_WAITS = "The guide overlay opens when you're back in the game."
 
 
 class HotkeyHub(QAbstractNativeEventFilter):
@@ -259,8 +261,9 @@ class CardController(QObject):
         else:
             self._card.present(CardView("no_item"), anchor=self._cursor_pos())
 
-    def show_last(self) -> None:
-        """Tray → Show last card: active mode, so keyboard users can reach Pin and Close."""
+    def show_last(self, *, active: bool = True) -> None:
+        """Tray → Show last card: active mode, so keyboard users can reach Pin and Close.
+        The guide panel asks passively: it sits over the game, which must keep the focus."""
         result = self._services.last_card()
         checking = result is not None and result is self._fast
         view = view_from_result(result, checking=checking) if result is not None else None
@@ -281,7 +284,7 @@ class CardController(QObject):
             self._text = getattr(result, "item_text", "")
             self._card_basis = getattr(result, "basis", None)
             self._note_item(self._text)
-            self._card.present(view, active=True, anchor=self._cursor_pos())
+            self._card.present(view, active=active, anchor=self._cursor_pos())
 
     def hide_card(self) -> None:
         self._card.close_card()
@@ -583,6 +586,7 @@ class PoeCoachApp(QObject):
         self.tray.pause_toggled.connect(strip.set_paused)
         self.tray.pause_toggled.connect(lambda _paused: self._sync_strip())
         strip.quit_requested.connect(self.quit)
+        self._wire_overlay()
         self.clipboard = QApplication.clipboard()
         self.clipboard.dataChanged.connect(
             lambda: self.controller.on_clipboard_data_changed(self.clipboard.text)
@@ -592,6 +596,60 @@ class PoeCoachApp(QObject):
         self.timer = QTimer(self, interval=tick_ms)
         self.timer.timeout.connect(self.tick)
         self._has_quit = False
+
+    def _wire_overlay(self) -> None:
+        get = self.services.get_setting
+        self.overlay = OverlayWindow(
+            self.hotkeys,
+            geometry=get("overlay.geometry"),
+            opacity=get("overlay.opacity", "solid"),
+        )
+        self.overlay.geometry_changed.connect(
+            lambda places: self.window._remember("overlay.geometry", places)
+        )
+        # the card stays on top of a panel that appears after it
+        self.overlay.visibility_changed.connect(
+            lambda on: on and self.card.isVisible() and self.card.raise_()
+        )
+        self.tray.overlay_requested.connect(self._open_overlay)
+        self.window.page_data_changed.connect(self._feed_overlay)
+        panel = self.overlay.panel
+        panel.show_last_requested.connect(lambda: self.controller.show_last(active=False))
+        panel.switch_requested.connect(
+            # the Character tab's own write: off the UI thread, errors shown there
+            lambda pair_id: self.window.character._write_pair(
+                lambda: self.services.activate_pair(pair_id)
+            )
+        )
+        for asked in (
+            panel.add_guide_requested,
+            panel.choose_guide_requested,
+            panel.add_build_requested,
+        ):
+            asked.connect(lambda: self.window.show_settings("pairs"))
+        panel.retry_requested.connect(self._retry_numbers)
+        panel.find_log_requested.connect(self._show_log_help)
+
+    def _feed_overlay(self) -> None:
+        self.overlay.panel.set_panel(self.services.page_data().panel)
+
+    def _retry_numbers(self) -> None:
+        """The panel's "Try again". Without an engine there is nothing to ask again, and only
+        Settings may start its download."""
+        if self.services.engine_status().state in ("ready", "update_available"):
+            self.window.character.recompute(force=True)
+        else:
+            self.window.show_settings("engine")
+
+    def _open_overlay(self) -> None:
+        self.overlay.open()
+        if not self.overlay.isVisible():  # it waits for the game: don't seem to do nothing
+            self.tray.tell(OVERLAY_WAITS)
+
+    def _show_log_help(self) -> None:
+        """Settings has nothing for the game log; the Character tab says where it is looked for."""
+        self.window.tabs.setCurrentWidget(self.window.character)
+        self._open()
 
     def _log_found(self) -> bool:
         flag = getattr(self.services, "log_found", True)
@@ -603,12 +661,18 @@ class PoeCoachApp(QObject):
         self._refresh()
         self.window.request_page_refresh()
         self.tray.show()
+        # after the card's key, and after the tray is up so the message is seen
+        if msg := self.overlay.register_hotkey(
+            self.services.get_setting("overlay.hotkey") or "Ctrl+G"
+        ):
+            self.tray.tell(msg)
         self.timer.start()
         self.window.show()
 
     def tick(self) -> None:
         changed = self.services.tick()
         self.controller.sync_pair()
+        self.overlay.tick()
         if changed:
             self._refresh()
             self.window.request_page_refresh()
@@ -646,6 +710,7 @@ class PoeCoachApp(QObject):
             return
         self.timer.stop()
         self.card.close_card()
+        self.overlay.shutdown()
         if self.window.character.capturing:
             self.window.character.end_capture()  # clears the persisted capture.active flag
         self.window.save_geometry()

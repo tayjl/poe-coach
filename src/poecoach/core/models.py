@@ -217,6 +217,79 @@ class SnapshotRef(_Model):
         )
 
 
+class Outcome(StrEnum):
+    BETTER = "better"
+    WORSE = "worse"
+    SAME = "same"
+    TRADE_OFF = "trade_off"
+    NOT_YET = "not_yet"
+    CANT_TELL = "cant_tell"
+
+
+class Certainty(StrEnum):
+    SURE = "sure"
+    LIKELY = "likely"
+
+
+class Lead(StrEnum):
+    BUILD = "build"
+    GUIDE_PICK = "guide_pick"
+    GUIDE_KEEP = "guide_keep"  # keep the worn guide pick
+
+
+@dataclass(frozen=True)
+class Finding(_Model):
+    code: str
+    role: str  # gate | weighed | note | refuse
+    subject: str | None = None
+    before: float | None = None  # None = unknown, never 0
+    after: float | None = None
+    need: float | None = None
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> Self:
+        _check_schema(data)
+        return cls(
+            code=data["code"],
+            role=data["role"],
+            subject=data.get("subject"),
+            before=data.get("before"),
+            after=data.get("after"),
+            need=data.get("need"),
+        )
+
+
+@dataclass(frozen=True)
+class Answer(_Model):
+    outcome: Outcome  # always the build's answer, whoever leads
+    lead: Lead = Lead.BUILD
+    certainty: Certainty | None = None  # None only for cant_tell
+    slot: str | None = None
+    then: Outcome | None = None  # for not_yet: the answer once fixed
+    findings: tuple[Finding, ...] = ()  # most important first; [0] is the reason on the card
+    move_pct: float | None = None
+    guide: str | None = None  # now | later | earlier | not_listed
+    replaces_guide: str | None = None  # the worn guide pick this would replace
+    checks_done: bool = False  # certainty checks finished
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> Self:
+        _check_schema(data)
+        certainty, then = data.get("certainty"), data.get("then")
+        return cls(
+            outcome=Outcome(data["outcome"]),
+            lead=Lead(data.get("lead", Lead.BUILD)),
+            certainty=Certainty(certainty) if certainty else None,
+            slot=data.get("slot"),
+            then=Outcome(then) if then else None,
+            findings=_tuple_of(Finding, data.get("findings")),
+            move_pct=data.get("move_pct"),
+            guide=data.get("guide"),
+            replaces_guide=data.get("replaces_guide"),
+            checks_done=data.get("checks_done", False),
+        )
+
+
 @dataclass(frozen=True)
 class Verdict(_Model):
     kind: VerdictKind
@@ -1073,61 +1146,4 @@ class GuideView(_Model):
             current=data.get("current"),
             pinned=data.get("pinned"),
             stages=_tuple_of(StageView, data.get("stages")),
-        )
-
-
-@dataclass(frozen=True)
-class DigestLine(_Model):
-    kind: str  # unique_now | rare_mods | unique_later | skill
-    text: str
-    when: str  # "now", "rare" or "Lv 52"
-
-    @classmethod
-    def from_dict(cls, data: dict[str, Any]) -> Self:
-        _check_schema(data)
-        return cls(kind=data["kind"], text=data["text"], when=data["when"])
-
-
-@dataclass(frozen=True)
-class OverlayDigest(_Model):
-    """What the overlay shows, composed in core. The last card itself is `Services.last_card()`."""
-
-    level: int | None = None
-    act: int | None = None
-    zone: str | None = None
-    deaths: int = 0
-    stage: str | None = None
-    stage_levels: str | None = None  # "33–51" or "52+"
-    now: tuple[DigestLine, ...] = ()  # max 4
-    next_stage: str | None = None
-    next_from_level: int | None = None
-    next: tuple[DigestLine, ...] = ()  # max 3
-    res_gaps: dict[str, float] = field(default_factory=dict)  # element -> points under cap
-    res_capped: tuple[str, ...] = ()
-    res_penalty: int | None = None  # None until the build's numbers exist
-    last_card_name: str | None = None
-    last_card_kind: VerdictKind | None = None  # None: no verdict (worn, not gear, ...)
-    last_card_at: str | None = None
-
-    @classmethod
-    def from_dict(cls, data: dict[str, Any]) -> Self:
-        _check_schema(data)
-        kind = data.get("last_card_kind")
-        return cls(
-            level=data.get("level"),
-            act=data.get("act"),
-            zone=data.get("zone"),
-            deaths=data.get("deaths", 0),
-            stage=data.get("stage"),
-            stage_levels=data.get("stage_levels"),
-            now=_tuple_of(DigestLine, data.get("now")),
-            next_stage=data.get("next_stage"),
-            next_from_level=data.get("next_from_level"),
-            next=_tuple_of(DigestLine, data.get("next")),
-            res_gaps=dict(data.get("res_gaps") or {}),
-            res_capped=tuple(data.get("res_capped", ())),
-            res_penalty=data.get("res_penalty"),
-            last_card_name=data.get("last_card_name"),
-            last_card_kind=VerdictKind(kind) if kind else None,
-            last_card_at=data.get("last_card_at"),
         )

@@ -1,7 +1,7 @@
 # poe-coach: architecture plan (MIT, fresh history)
 
 Plan only, no code. Sources:
-- Research 01–04 (`docs/research/`).
+- Research notes (`docs/research/`), 01–08.
 - Path of Assistant notes (`docs/research/05-path-of-assistant-notes.md`). PoA's source is used for reference only, from a local clone.
 - Hermes source at `hermes/hermes-agent` (read-only).
 
@@ -80,7 +80,7 @@ Esc or moving the mouse away dismisses the card, and a pin icon keeps it open. U
 
 Qt Quick (QML) is the upgrade path inside the same stack if needed.
 
-**Overlay later:** the same `VerdictCard` widget in a translucent, click-through, top-most window docked to a screen edge. It needs PoE2 in windowed or borderless mode. No hooks and no injection.
+**Overlay later:** the same `VerdictCard` widget in a translucent, top-most window docked to a screen edge. The strip is click-through; the panel takes clicks in its own rectangle (focus behaviour not yet proven, step O0). Plan: [overlay/ui-spec.md](overlay/ui-spec.md). It needs PoE2 in windowed or borderless mode. No hooks and no injection.
 
 ## 3. Module map
 
@@ -98,7 +98,7 @@ src/poecoach/
   ai/         profile.py, registry.py, resolve.py, brief.py, adapters/{hermes_cli,anthropic_sdk,openai_compat,agent_cli}.py
   tools.py    one table of tool functions → CLI subcommands AND MCP tools
   cli/        main.py (`poecoach …`), mcp.py (`poecoach mcp`, stdio)
-  ui/         app.py, tray.py, card.py, main_window.py (Character · Progress · Loot, Settings as a cog; Skills · Tree planned)
+  ui/         app.py, tray.py, card.py, main_window.py (Character · Progress · Loot · Skills · Tree, Settings as a cog)
 data/mods.json   mod templates generated from the pinned PoB2 data by scripts/gen_mods.py (committed, version-stamped)
 integrations/hermes/skills/poe-coach/SKILL.md   (shipped in the repo; the user installs it)
 tests/fixtures/  trimmed Client.txt, the 7 .build files, item copies, PoB XML

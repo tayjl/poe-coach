@@ -1,0 +1,36 @@
+{
+  "character": "jane_lich",
+  "item": {
+    "file": "12_body_rare_copy_corrupted"
+  },
+  "slot": "Body Armour",
+  "expected": {
+    "dps_pct": 0.0,
+    "ehp_pct": 13.6,
+    "today": {
+      "kind": "later"
+    },
+    "answer": {
+      "outcome": "not_yet",
+      "certainty": "likely",
+      "gates": [
+        [
+          "level",
+          null,
+          60
+        ],
+        [
+          "attribute",
+          "dex",
+          43
+        ],
+        [
+          "spirit",
+          null,
+          119
+        ]
+      ]
+    }
+  },
+  "source": "Design plan section 10, column 'New'. DPS/EHP: PoB numbers the plan recorded (experiments E3/E5/E6), re-measured by this test. Gates (stops, level, attributes, Spirit): PoB/game facts. The answer word is the written spec, checked for conformance; it is not independent proof."
+}

@@ -35,6 +35,7 @@ def tooltip_for(live: Any, paused: bool, problem: bool) -> str:
 
 class Tray(QSystemTrayIcon):
     open_requested = Signal()
+    overlay_requested = Signal()
     settings_requested = Signal()
     show_last_requested = Signal()
     hide_card_requested = Signal()
@@ -51,6 +52,7 @@ class Tray(QSystemTrayIcon):
         font = self.open_action.font()
         font.setBold(True)
         self.open_action.setFont(font)
+        self.overlay_action = menu.addAction("Show guide overlay")
         self.show_last_action = menu.addAction("Show last card")
         self.hide_card_action = menu.addAction("Hide card")
         menu.addSeparator()
@@ -65,6 +67,7 @@ class Tray(QSystemTrayIcon):
         self.show_last_action.setEnabled(False)
         self.hide_card_action.setVisible(False)
         self.open_action.triggered.connect(self.open_requested)
+        self.overlay_action.triggered.connect(self.overlay_requested)
         self.show_last_action.triggered.connect(self.show_last_requested)
         self.hide_card_action.triggered.connect(self.hide_card_requested)
         self.pause_action.toggled.connect(self._on_pause)

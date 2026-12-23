@@ -1,0 +1,14 @@
+{
+  "character": [
+    "jane_lich",
+    "titan_2h",
+    "minion_skeletons"
+  ],
+  "item": "every identified gear text in tests/fixtures/items",
+  "slot": "every legal slot",
+  "expected": {
+    "rel_tolerance": 1e-09,
+    "mirror": "swapping back is never the same way round"
+  },
+  "source": "PoB by the long way (plan 8.1): the item written into the build XML and loaded fresh."
+}

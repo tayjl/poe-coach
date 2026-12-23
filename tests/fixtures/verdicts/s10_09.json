@@ -1,0 +1,27 @@
+{
+  "character": "minion_skeletons",
+  "item": {
+    "file": "03_amulet_rare_advanced_enchant_fractured"
+  },
+  "slot": "Amulet",
+  "expected": {
+    "dps_pct": -31.2,
+    "ehp_pct": 29.1,
+    "today": {
+      "kind": "later"
+    },
+    "answer": {
+      "outcome": "not_yet",
+      "certainty": "likely",
+      "then": "trade_off",
+      "gates": [
+        [
+          "attribute",
+          "dex",
+          14
+        ]
+      ]
+    }
+  },
+  "source": "Design plan section 10, column 'New'. DPS/EHP: PoB numbers the plan recorded (experiments E3/E5/E6), re-measured by this test. Gates (stops, level, attributes, Spirit): PoB/game facts. The answer word is the written spec, checked for conformance; it is not independent proof. Unsafe fixture (plan 8.3): regression only, excluded from the shares."
+}

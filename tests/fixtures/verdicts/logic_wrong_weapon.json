@@ -1,0 +1,20 @@
+{
+  "character": "titan_2h",
+  "slot": "Weapon 1",
+  "item": [
+    "06_wand_rare_copy",
+    "08_staff_rare_copy",
+    "22_sceptre_rare_advanced",
+    "23_crossbow_rare_advanced_runes_corrupted",
+    "24_bow_rare_copy_runes",
+    "class/quarterstaff_pob",
+    "class/greatsword_pob"
+  ],
+  "control": "class/greathammer_pob",
+  "expected": {
+    "outcome": "worse",
+    "kind": "skip",
+    "stops": "Earthshatter"
+  },
+  "source": "Game rule: Earthshatter is a mace skill, so no other weapon can use it. A mace can."
+}

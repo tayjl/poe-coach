@@ -3,7 +3,9 @@ from __future__ import annotations
 import sqlite3
 import time
 from collections import Counter
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 
 import pytest
 from conftest import FakeServices
@@ -14,8 +16,9 @@ from words import visible_words
 
 from poecoach.core.models import LiveState, QuestRow, SlotView
 from poecoach.core.next_steps import next_steps
-from poecoach.core.pairs import PairError, PairState
+from poecoach.core.pairs import PairError, PairSource, PairState
 from poecoach.core.services import LevelHistory, LevelPoint, PageData
+from poecoach.core.skillspage import SkillsPage
 from poecoach.guide.quests import quests
 from poecoach.ui.levelplot import LevelPlot
 from poecoach.ui.main_window import MainWindow
@@ -272,9 +275,10 @@ def test_tiles_guide_and_taken(qtbot):
 
 
 def test_no_guide(qtbot):
-    services = Fake(guide_hit=0, guide_total=0)
+    services = Fake(guide_hit=0, guide_total=0, skills=SkillsPage(missing="no_guide"))
     page = make(qtbot, services)
     assert page.no_guide.isVisible() and not page.guide_total.isVisible()
+    assert page.no_guide.text() == "No guide chosen"
     assert page.guide_button.text() == "Choose guide"
     targets = []
     page.open_pairs.connect(targets.append)
@@ -293,6 +297,35 @@ def test_a_chosen_guide_with_no_stage_says_so(qtbot, size):
     assert not page.guide_total.isVisible() and page.guide_button.text() == "Change guide"
     assert page.guide_head.aside.text() == ""
     assert len(visible_words(page)) <= 70
+
+
+@pytest.mark.parametrize("missing", ["no_guide", None])  # no_guide: a stage without skills
+def test_a_stage_with_nothing_to_count_is_a_dash(qtbot, missing):
+    skills = SkillsPage(stage="ACT 3", missing=missing)
+    page = make(qtbot, Fake(guide_hit=0, guide_total=0, skills=skills))
+    assert page.guide_total.isVisible() and page.guide_total.text() == DASH
+    assert page.guide_total.toolTip() == "Nothing to count"
+    assert not page.no_guide.isVisible() and page.guide_button.text() == "Change guide"
+
+
+@pytest.mark.parametrize("size", [(1180, 760), (960, 640)])
+def test_a_missing_guide_file_says_so(qtbot, size):
+    services = Fake(guide_hit=0, guide_total=0, skills=SkillsPage(missing="no_guide"))
+    guide = PairSource("planner", "Gone", Path("Gone.build"), None, None, None, "missing")
+    services.state = replace(services.state, pair=replace(services.state.pair, guide=guide))
+    page = make(qtbot, services, size)
+    label = page.no_guide
+    assert label.isVisible() and label.text() == "Guide file is missing"
+    assert label.width() >= label.fontMetrics().horizontalAdvance(label.text())
+    assert not page.guide_total.isVisible() and page.guide_button.text() == "Change guide"
+
+
+def test_a_guide_still_read_is_not_called_missing(qtbot):
+    services = Fake(skills=SkillsPage(stage="ACT 3"))
+    guide = PairSource("planner", "Moved", Path("Moved.build"), None, None, None, "missing")
+    services.state = replace(services.state, pair=replace(services.state.pair, guide=guide))
+    page = make(qtbot, services)
+    assert page.guide_total.text() == "7/13" and not page.no_guide.isVisible()
 
 
 def test_unknown_is_a_dash_never_zero(qtbot):

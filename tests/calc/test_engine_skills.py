@@ -9,7 +9,7 @@ import pytest
 from pobhelpers import FIXTURES
 
 from poecoach.calc.compare import compare
-from poecoach.calc.engine import NO_DPS, EngineClient, EngineError
+from poecoach.calc.engine import ILLEGAL_SLOT, NO_DPS, EngineClient, EngineError
 from poecoach.calc.worker import worker
 from poecoach.engine.manager import EngineManager
 from poecoach.ingest.pobxml import write_build
@@ -143,16 +143,16 @@ def test_item_check_adds_extras_in_their_own_unit(pob_client):
     assert "extras" not in pob_client.eval_item("Weapon 1", MACE)
 
 
-def test_compare_leaves_out_a_slot_without_a_number():
+def test_compare_leaves_out_an_illegal_slot():
     class Client:
         def eval_item(self, slot, text):
             if slot == "Ring 1":
-                raise EngineError(f"{NO_DPS} for the main skill with this change")
+                raise EngineError("this item cannot go in Ring 1", ILLEGAL_SLOT)
             zero = defaultdict(float)
             return {"before": zero, "after": zero, "delta": zero}
 
     assert [d.slot for d in compare(Client(), "item", ["Ring 1", "Ring 2"])] == ["Ring 2"]
-    with pytest.raises(EngineError, match=NO_DPS):
+    with pytest.raises(EngineError, match="cannot go in"):
         compare(Client(), "item", ["Ring 1"])
 
 
@@ -173,7 +173,8 @@ def test_main_skill_without_a_number_raises_instead_of_zero_percent(pob_client):
         compare(pob_client, "Rarity: NORMAL\nIron Ring", ["Ring 1", "Ring 2"])
 
 
-def test_number_lost_with_the_new_item_raises(pob_client):
+def test_number_lost_with_the_new_item_is_a_stop_not_a_zero(pob_client):
     pob_client.load(_xml("titan_2h.xml"))  # Earthshatter needs a mace
-    with pytest.raises(EngineError, match=NO_DPS):
-        pob_client.eval_item("Weapon 1", WAND)
+    res = pob_client.eval_item("Weapon 1", WAND)
+    assert "dps" not in res["delta"] and "dps" not in res["after"]
+    assert res["stops"] == ["Earthshatter"]

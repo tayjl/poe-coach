@@ -24,6 +24,7 @@ def test_menu_items_in_order(tray):
     labels = [a.text() if not a.isSeparator() else "---" for a in tray.menu.actions()]
     assert labels == [
         "Open poe-coach",
+        "Show guide overlay",
         "Show last card",
         "Hide card",
         "---",
@@ -54,6 +55,7 @@ def test_actions_emit_signals(tray, qtbot):
     tray.set_has_last_card(True)
     for action, signal in [
         (tray.open_action, tray.open_requested),
+        (tray.overlay_action, tray.overlay_requested),
         (tray.show_last_action, tray.show_last_requested),
         (tray.hide_card_action, tray.hide_card_requested),
         (tray.settings_action, tray.settings_requested),

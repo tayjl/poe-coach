@@ -89,9 +89,17 @@ class Engine:
         if self.hook:
             self.hook()
         value = self.values.get(self._marked())
-        if value is None or self.lose:
+        if value is None:
             raise EngineError(f"{NO_DPS} for the main skill with this change")
         self.asked.append(tuple(extras))
+        if self.lose:  # as the worker: no dps after, none in the delta, the skill named
+            return {
+                "before": _side(value),
+                "after": _side(None),
+                "delta": {"TotalEHP": 0.0, "Life": 0, "EnergyShield": 0},
+                "stops": [NAMES[self._marked()]],
+                "extras": [{"group": g, "index": i, "dps_pct": 7.0} for g, i in extras],
+            }
         return {
             "before": _side(value),
             "after": _side(value * 1.1),
@@ -296,8 +304,9 @@ def test_an_item_that_loses_the_number_is_rough(svc):
     _main(svc)
     svc._client.lose = True
     card = _check(svc)
-    assert card.verdict.method.value != "pob" and card.verdict.dps_pct is None
-    assert any(NO_DPS in w for w in card.verdict.warnings)
+    v = card.verdict
+    assert v.dps_pct is None and v.kind.value == "skip"
+    assert "Stops Soul Extraction." in (v.reason, *v.warnings)
 
 
 def test_a_chosen_skill_without_a_number_is_unknown(svc):
@@ -845,8 +854,6 @@ def test_pob_gear_has_its_base_and_no_false_missing_mods(svc, monkeypatch):
     view = next(v for v in svc.character_slots() if v.slot == "Belt")
     assert (view.name, view.base, view.item_text) == ("Beast Coil", "Heavy Belt", raw)
     assert (view.mods_hit, view.mods_missing) == (("+60 to maximum Life",), ())
-    stage = types.SimpleNamespace(build=types.SimpleNamespace(slots=[row]))
-    assert svc._digest_now(stage, {"Belt": raw}, None) == ()
 
 
 def test_a_load_without_numbers_for_an_item_is_not_still_waiting(svc):

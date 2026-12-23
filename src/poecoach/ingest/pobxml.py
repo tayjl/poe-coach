@@ -218,11 +218,13 @@ def _dump(root: ET.Element) -> str:
     return _DECLARATION + text.replace("&#10;", "\n").replace("&#09;", "\t")
 
 
-def apply_overrides(xml: str, overrides: dict[str, str]) -> str:
+def apply_overrides(xml: str, overrides: dict[str, str], *, mark_hands: bool = False) -> str:
     """Return `xml` with each slot's item in the active item set replaced by the raw item text.
 
     A fresh <Item> is added and the slot repointed (never edited in place): other item sets and
-    other slots may share the old item, and an empty slot has none to edit.
+    other slots may share the old item, and an empty slot has none to edit. `mark_hands` notes
+    on <Items> which hand slots were replaced and the item id each had ("Weapon 1:7"), so the
+    PoB worker can tell a copied hand from a saved one; PoB ignores the attribute.
     """
     root = parse_root(xml)
     items = root.find("Items")
@@ -234,6 +236,7 @@ def apply_overrides(xml: str, overrides: dict[str, str]) -> str:
         raise ValueError(f"Unknown PoB slot: {unknown[0]}")
     next_id = max((_int(i.get("id")) or 0 for i in items.findall("Item")), default=0)
     last_item = len(items.findall("Item"))
+    hands = []
     for slot_name, raw in overrides.items():
         next_id += 1
         item = ET.Element("Item", id=str(next_id))
@@ -243,7 +246,11 @@ def apply_overrides(xml: str, overrides: dict[str, str]) -> str:
         slot = next((s for s in item_set.findall("Slot") if s.get("name") == slot_name), None)
         if slot is None:
             slot = ET.SubElement(item_set, "Slot", name=slot_name, itemPbURL="")
+        if slot_name.startswith("Weapon "):
+            hands.append(f"{slot_name}:{slot.get('itemId') or 0}")
         slot.set("itemId", str(next_id))
+    if mark_hands and hands:
+        items.set("poecoachCaptured", ",".join(hands))
     return _dump(root)
 
 

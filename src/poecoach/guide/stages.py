@@ -20,7 +20,7 @@ _RANK_UNKNOWN = 1000
 # With no act known (town, unknown zone), a character below this is still levelling.
 _MIN_ENDGAME_LEVEL = 40
 
-_ACT = re.compile(r"^act\s*(\d+)(\s*[-–—]\s*endgame)?", re.I)
+_ACT = re.compile(r"^acts?\s*(\d+)(?:\s*(?:[-–—]|to)\s*(\d+))?(\s*[-–—]\s*endgame)?", re.I)
 _LEVELS = re.compile(r"^(?:lvl|levels?)\s*(\d+)\s*(?:[-–—]|to)\s*\d+", re.I)
 _INTERLUDE = re.compile(r"^interlude", re.I)
 _EARLY = re.compile(r"^early\s+(endgame|waystones)", re.I)
@@ -51,12 +51,15 @@ class Family:
     stages: tuple[Stage, ...]
 
 
-def _classify(text: str) -> tuple[int, str, int | None, str | None] | None:
-    """(rank, label, act, variant) from the text before the build title, or None."""
+def _classify(text: str) -> tuple[int, str, tuple[int, int] | None, str | None] | None:
+    """(rank, label, (first act, last act), variant) from the text before the build title,
+    or None."""
     text = text.strip()
     if m := _ACT.match(text):
+        first = int(m[1])
+        acts = (first, max(first, int(m[2] or first)))
         # "- Endgame" is the end of that act, so it follows the act's own file.
-        return int(m[1]) * 10 + bool(m[2]), m[0].strip(), int(m[1]), None
+        return first * 10 + bool(m[3]), m[0].strip(), acts, None
     if m := _LEVELS.match(text):
         return min(int(m[1]), _RANK_INTERLUDE - 1), m[0], None, None
     if m := _LATE.match(text):
@@ -104,11 +107,11 @@ def build_family(key: str, builds: list[BuildFile]) -> Family:
     for b in builds:
         # The in-file name is the primary source; the filename covers renamed/blank names.
         info = _classify(b.name) or _classify(b.path.stem)
-        rank, label, act, variant = info or (_RANK_UNKNOWN, b.path.stem, None, None)
+        rank, label, acts, variant = info or (_RANK_UNKNOWN, b.path.stem, None, None)
         if str(b.path).startswith("pob:") and b.name.strip():
             label = b.name.strip()  # a pasted guide's set titles are the labels ("Act 1-3")
         rows.append(
-            (rank, variant or "", _file_num(b), b.path.name.lower(), b, label, act, variant)
+            (rank, variant or "", _file_num(b), b.path.name.lower(), b, label, acts, variant)
         )
     rows.sort(key=lambda r: r[:4])
 
@@ -119,10 +122,11 @@ def build_family(key: str, builds: list[BuildFile]) -> Family:
         floors.append(running)
 
     stages = []
-    for i, (rank, _v, _n, _f, b, label, act, variant) in enumerate(rows):
+    for i, (rank, _v, _n, _f, b, label, acts, variant) in enumerate(rows):
         later = [f for f, r in zip(floors[i + 1 :], rows[i + 1 :], strict=True) if f > floors[i]]
         lvl_max = later[0] - 1 if later else MAX_LEVEL
-        stages.append(Stage(i, label, act, act, floors[i], lvl_max, b, rank, variant))
+        first, last = acts or (None, None)
+        stages.append(Stage(i, label, first, last, floors[i], lvl_max, b, rank, variant))
     return Family(key, rows[0][4].author if rows else "", tuple(stages))
 
 
@@ -141,7 +145,8 @@ def pick_stage(
     pin (ordinal or label, case-insensitive) always wins. Otherwise a character in the acts
     (an act is known, or the level is below _MIN_ENDGAME_LEVEL) never gets an endgame stage,
     and later an endgame stage needs its level floor. Then: the stage for the current act
-    (or the latest earlier act the guide covers), then the highest level floor <= level
+    (from act 5 an interlude counts too), else a reached "Lvl a-b" stage starting above the
+    latest earlier act the guide covers, else that act; then the highest level floor <= level
     (the earliest of the stages sharing it).
     A variant is auto-picked only when the family has no base stage of the same rank
     (e.g. only "ENDGAME (LOW LIFE)"). Files with nothing in them are not auto-picked.
@@ -164,12 +169,27 @@ def pick_stage(
         return None
     if act is not None:
         acts = [s for s in pool if s.act_from is not None]
-        exact = [s for s in acts if s.act_from == act]
-        earlier = [s for s in acts if s.act_from < act]  # type: ignore[operator]
+        # Acts 5 and 6 are the interludes and the epilogue: guides name that stretch INTERLUDE.
+        exact = [
+            s
+            for s in pool
+            if (s.act_from is not None and s.act_from <= act <= s.act_to)  # type: ignore[operator]
+            or (act >= 5 and s.rank == _RANK_INTERLUDE)
+        ]
+        earlier = [s for s in acts if s.act_to < act]  # type: ignore[operator]
         if exact:
             pool = exact
         elif earlier:
-            pool = [earlier[-1]]
+            # A "Lvl a-b" stage that starts later than that act, and is reached, has moved past it.
+            ranges = [
+                s
+                for s in pool
+                if s.act_from is None
+                and s.rank < _RANK_INTERLUDE
+                and level is not None
+                and earlier[-1].lvl_min < s.lvl_min <= level
+            ]
+            pool = ranges or [earlier[-1]]
         elif acts:
             pool = pool[:1]
     if level is None:

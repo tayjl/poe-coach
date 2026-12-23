@@ -125,7 +125,9 @@ def test_a_verdict_check_fills_the_cache_too(svc):
     svc.paste_pob_code(encode_pob_code(JANE))
     svc._client = Client()
     assert svc.build_stats() is None
-    svc._run_pob(svc.current_build_xml(), "item", ("Helmet",), svc._pair_gen, svc._cleared_gen)
+    svc._run_pob(
+        svc.current_build_xml(), "item", None, ("Helmet",), svc._pair_gen, svc._cleared_gen
+    )
     assert svc.build_stats() is not None
 
 
@@ -166,9 +168,9 @@ def test_a_verdict_after_a_tree_preview_is_the_same_as_before(svc):
     svc.paste_pob_code(encode_pob_code(JANE))
     svc._client = client = Client()
     xml = svc.current_build_xml()
-    before = svc._run_pob(xml, "item", ("Helmet",), svc._pair_gen, svc._cleared_gen)
+    before = svc._run_pob(xml, "item", None, ("Helmet",), svc._pair_gen, svc._cleared_gen)
     svc.eval_nodes(add=(5, 6))
-    assert svc._run_pob(xml, "item", ("Helmet",), svc._pair_gen, svc._cleared_gen) == before
+    assert svc._run_pob(xml, "item", None, ("Helmet",), svc._pair_gen, svc._cleared_gen) == before
     assert client.loads == 1
 
 
@@ -201,7 +203,7 @@ def test_creating_the_client_never_takes_the_main_lock_under_the_engine_lock(
     monkeypatch.setattr(EngineClient, "from_manager", classmethod(lambda cls, m, **kw: Client()))
     assert svc._client is None
     if entry == "run_pob":
-        svc._run_pob(xml, "item", ("Helmet",), svc._pair_gen, svc._cleared_gen)
+        svc._run_pob(xml, "item", None, ("Helmet",), svc._pair_gen, svc._cleared_gen)
     elif entry == "refresh":
         svc.refresh_build_stats()
     else:
@@ -398,12 +400,31 @@ def test_claiming_the_old_placeholder_keeps_its_checks(svc, env):
 
 
 def test_new_settings_have_defaults_and_defaults_are_not_shared(svc):
-    assert svc.get_setting("overlay.enabled") is False
-    assert svc.get_setting("overlay.opacity") == 0.90
-    sections = svc.get_setting("overlay.sections")
-    sections.append("junk")
-    assert svc.get_setting("overlay.sections") == DEFAULT_SETTINGS["overlay.sections"]
-    assert "junk" not in DEFAULT_SETTINGS["overlay.sections"]
+    assert svc.get_setting("overlay.hotkey") == "Ctrl+G"
+    assert svc.get_setting("overlay.opacity") == "solid"
+    assert svc.get_setting("overlay.geometry") is None
+    assert [k for k in DEFAULT_SETTINGS if k.startswith("overlay.")] == [
+        "overlay.opacity",
+        "overlay.geometry",
+        "overlay.hotkey",
+    ]
+    places = svc.get_setting("overlay.geometry", {})
+    places["junk"] = 1
+    assert DEFAULT_SETTINGS["overlay.geometry"] is None
+
+
+@pytest.mark.parametrize(
+    "key, old, now, chosen",
+    [
+        ("overlay.hotkey", None, "Ctrl+G", "F6"),
+        ("overlay.opacity", 0.90, "solid", "see_through"),
+    ],
+)
+def test_a_stored_old_overlay_default_reads_as_todays(svc, key, old, now, chosen):
+    svc.set_setting(key, old)
+    assert svc.get_setting(key) == now
+    svc.set_setting(key, chosen)
+    assert svc.get_setting(key) == chosen
 
 
 def test_resistance_penalty_reads_the_config():
@@ -468,7 +489,7 @@ def test_the_stage_pin_lives_on_the_pair_not_in_settings(svc):
     seen = []
     svc._db.set_trace_callback(seen.append)
     assert svc._stage_pin() == "Act 2"
-    svc.overlay_digest()
+    svc._guide_panel()
     svc._db.set_trace_callback(None)
     assert not any("guide." in q for q in seen)
     svc.set_stage_pin(True)  # a bool is not a pin

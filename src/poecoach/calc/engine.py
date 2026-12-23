@@ -31,10 +31,15 @@ MAX_LOG_BYTES = 1_000_000
 BACKOFF = (1.0, 2.0, 4.0, 8.0, 16.0, 30.0)  # seconds before the 1st, 2nd, ... restart attempt
 IDLE_TIMEOUT = 600.0  # the worker exits this long after the later of the last op and `touch()`
 NO_DPS = "PoB has no DPS number"  # how headless.lua starts that refusal
+ILLEGAL_SLOT = "illegal_slot"  # EngineError.code for a swap the game would not allow
 
 
 class EngineError(Exception):
     """The engine could not answer; the message is the reason shown to the user."""
+
+    def __init__(self, message: str, code: str | None = None) -> None:
+        super().__init__(message)
+        self.code = code  # the worker's, for refusals a caller branches on
 
 
 class EngineClient:
@@ -110,8 +115,10 @@ class EngineClient:
             self._last_activity = self._clock()
             return res
 
-    def stats(self) -> dict[str, Any]:
-        return self._op({"op": "stats"})
+    def stats(self, *, recalc: bool = False) -> dict[str, Any]:
+        """The loaded build's numbers; `recalc` computes them again from PoB's tables as they
+        are now, so a swap that was not put back shows."""
+        return self._op({"op": "stats", "recalc": recalc})
 
     def skills(self) -> dict[str, Any]:
         """Every active skill of the loaded build's own socket groups, each as if it were the main
@@ -127,11 +134,18 @@ class EngineClient:
         text: str,
         full_dps: bool = False,
         extras: Sequence[tuple[int, int]] = (),
+        swaps: Sequence[tuple[str, str | None]] = (),
     ) -> dict[str, Any]:
-        """Swap `text` into `slot` of the loaded build: {before, after, delta, full_dps_enabled}.
-        With `extras` ((group, index) pairs) also `extras: [{group, index, dps_pct}]`, dps_pct
-        None when that skill has no number. EngineError when the main skill has none."""
+        """Swap `text` into `slot` of the loaded build: {before, after, delta, item,
+        full_dps_enabled}. `swaps` ((slot, text or None to empty it) pairs) changes several
+        slots at once and replaces `slot` and `text`. With `extras` ((group, index) pairs)
+        also `extras: [{group, index, dps_pct}]`, dps_pct None when that skill has no number.
+        `stops` names the skills that had a number and lost it; `delta.dps` is then absent for
+        the main one. EngineError when the build itself has no number, or with code
+        ILLEGAL_SLOT."""
         req: dict[str, Any] = {"op": "eval_item", "slot": slot, "text": text, "full_dps": full_dps}
+        if swaps:
+            req["swaps"] = [{"slot": s, "text": t} for s, t in swaps]
         if extras:
             req["extras"] = [list(pair) for pair in extras]
         res = self._op(req)
@@ -315,7 +329,7 @@ class EngineClient:
         if err.startswith("boot failed"):
             raise self._fail(err)
         # The worker is alive and said no (bad item, bad build): not a crash, so no restart.
-        raise EngineError(err)
+        raise EngineError(err, msg.get("code"))
 
     def _closed(self) -> EngineError:
         self._kill()

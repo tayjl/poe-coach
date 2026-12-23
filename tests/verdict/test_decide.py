@@ -3,6 +3,8 @@
 import dataclasses
 from pathlib import Path
 
+import pytest
+
 from poecoach.calc.compare import SlotDelta
 from poecoach.core.models import (
     GuideRef,
@@ -54,6 +56,20 @@ def test_row1_unidentified():
     assert v.reason_code == "unidentified" and v.method is Method.ROUGH and v.lines == ()
 
 
+@pytest.mark.parametrize(
+    ("wanted", "kind", "code"),
+    [(False, VerdictKind.SKIP, "skill_stops"), (True, VerdictKind.GUIDE_PICK, None)],
+)
+def test_a_swap_that_stops_the_main_skill_says_so_and_gives_no_dps(wanted, kind, code):
+    d = dataclasses.replace(delta(dps=None, ehp=3), stops=("Earthshatter",))
+    g = GuideRef(status="now", **RING_GUIDE) if wanted else None
+    v = run(UNIQUE if wanted else RARE, guide=g, delta=d)
+    assert v.kind is kind and v.method is Method.POB and v.dps_pct is None
+    assert code is None or v.reason_code == code
+    assert "Stops Earthshatter." in (v.reason, *v.warnings)
+    assert "DPS" not in " ".join(v.lines)
+
+
 def test_row3_guide_pick_with_example_a_lines():
     d = delta(dps=4, ehp=-1, life=-12, es=40, slot="Helmet")
     helmet = WornRef(slot="Helmet", name="Grim Visor", rarity="rare")
@@ -77,7 +93,71 @@ def test_row3_guide_pick_still_wins_over_a_clearly_better_worn_item():
         "PoB scores your Ring 2 higher (DPS −9% · EHP −4%); your guide still picks this.",
     )
     only_dps = run(UNIQUE, guide=g, delta=delta(dps=-9, ehp=2))
-    assert only_dps.warnings == ()
+    assert only_dps.warnings == (
+        "PoB scores your Ring 2 higher (DPS −9% · EHP +2%); your guide still picks this.",
+    )
+
+
+@pytest.mark.parametrize(
+    ("dps", "ehp", "kind", "code"),
+    [
+        (-25.9, 4.1, VerdictKind.SKIP, "worn_beats"),  # the staff
+        (4.1, -25.9, VerdictKind.SKIP, "worn_beats"),  # its mirror
+        (4, -30, VerdictKind.SKIP, "worn_beats"),
+        (4.9, -16.4, VerdictKind.SKIP, "worn_beats"),
+        (13.2, -8.5, VerdictKind.SIDEGRADE, "trade_off"),
+        (-31.2, 29.1, VerdictKind.SIDEGRADE, "trade_off"),
+        (5, -2.1, VerdictKind.UPGRADE, "pob_upgrade"),
+        (0, 9.4, VerdictKind.UPGRADE, "pob_upgrade"),
+        (8, 6, VerdictKind.UPGRADE, "pob_upgrade"),
+        (30, -5, VerdictKind.UPGRADE, "pob_upgrade"),  # small loss, large gain
+    ],
+)
+def test_one_side_no_longer_makes_an_upgrade(dps, ehp, kind, code):
+    v = run(delta=delta(dps=dps, ehp=ehp))
+    assert (v.kind, v.reason_code) == (kind, code)
+    assert (v.dps_pct, v.ehp_pct) == (dps, ehp)
+
+
+def test_trade_off_gives_both_numbers():
+    assert run(delta=delta(dps=13.2, ehp=-8.5)).reason == "+13% DPS, −8% EHP."
+
+
+@pytest.mark.parametrize(
+    ("dps", "ehp", "lead"),
+    [
+        (-9, -4, "PoB scores your Ring 2 higher"),
+        (-9, 2, "PoB scores your Ring 2 higher"),
+        (13, -9, "Trade-off against your Ring 2"),  # never "scores higher" for a trade-off
+        (4, -1, None),
+    ],
+)
+def test_guide_pick_warns_about_any_real_loss(dps, ehp, lead):
+    v = run(UNIQUE, guide=GuideRef(status="now", **RING_GUIDE), delta=delta(dps=dps, ehp=ehp))
+    assert v.kind is VerdictKind.GUIDE_PICK and v.lines[1].startswith("DPS ")
+    if lead is None:
+        assert v.warnings == ()
+    else:
+        assert len(v.warnings) == 1 and v.warnings[0].startswith(lead)
+        assert v.warnings[0].endswith("your guide still picks this.")
+
+
+@pytest.mark.parametrize(("dps", "ehp"), [(12, 0), (13, -9), (0, 0)])
+def test_replacing_a_worn_guide_pick_is_never_called_an_upgrade(dps, ehp):
+    v = run(delta=delta(dps=dps, ehp=ehp), replaces="Death Rush")
+    assert (v.kind, v.reason_code) == (VerdictKind.SIDEGRADE, "replaces_guide_pick")
+    assert v.warnings == ("Replaces your guide pick Death Rush.",)
+
+
+def test_replaces_guide_pick_leaves_worse_later_and_guide_pick_answers_alone():
+    worse = run(delta=delta(dps=-9, ehp=-4), replaces="Death Rush")
+    assert (worse.kind, worse.warnings) == (VerdictKind.SKIP, ())
+    early = run(UNIQUE, delta=delta(dps=8), level=15, replaces="Death Rush")
+    assert early.reason_code == "upgrade_later"
+    later = GuideRef(status="later", **RING_GUIDE, from_stage="ENDGAME", from_level=40)
+    assert run(UNIQUE, guide=later, delta=delta(), replaces="X").reason_code == "guide_later"
+    now = GuideRef(status="now", **RING_GUIDE)
+    assert run(UNIQUE, guide=now, delta=delta(dps=8), replaces="X").reason_code == "guide_now"
 
 
 def test_row3_without_numbers_is_rough_but_definitive():
@@ -247,3 +327,67 @@ def test_res_gaps_before_comes_from_pob_not_a_75_cap():
 
 def test_res_gaps_before_empty_without_pob_numbers():
     assert run(delta=None, unavailable="no gear synced yet.").res_gaps_before == {}
+
+
+# -- the decision-engine review's cases -------------------------------------------------------
+
+
+def test_a_stopped_extra_skill_is_worse_whatever_the_main_skill_gains():
+    d = dataclasses.replace(delta(dps=10), extras=(None,), stops=("Contagion",))
+    v = run(delta=d)
+    assert v.kind is VerdictKind.SKIP and v.reason_code == "skill_stops"
+    assert "Stops Contagion." in (v.reason, *v.warnings)
+    assert v.dps_pct == 10.0  # the main skill's number stays
+    pick = run(UNIQUE, guide=GuideRef(status="now", **RING_GUIDE), delta=d)
+    assert pick.kind is VerdictKind.GUIDE_PICK and "Stops Contagion." in pick.warnings
+
+
+def short(dps=10, ehp=42, spirit=None, **points):
+    """points: str=(aided after, unaided after)."""
+    aided = {k: (0, a) for k, (a, _) in points.items()}
+    alone = {k: (0, u) for k, (_, u) in points.items()}
+    return dataclasses.replace(
+        delta(dps=dps, ehp=ehp), attributes=aided, attributes_unaided=alone, spirit=spirit
+    )
+
+
+@pytest.mark.parametrize(
+    ("d", "lack"),
+    [
+        (short(str=(71, 102), spirit=(0, 40)), "at least 71 Strength and 40 Spirit short"),
+        (short(dex=(14, 14)), "14 Dexterity short"),
+        (short(int=(9, 9)), "9 Intelligence short"),
+        (short(spirit=(20, 40)), "40 Spirit short"),
+        (short(dps=10, ehp=-20, str=(5, 5)), "5 Strength short"),
+    ],
+)
+def test_a_new_or_grown_shortfall_is_never_an_upgrade_or_a_trade_off(d, lack):
+    v = run(delta=d)
+    assert v.kind is VerdictKind.LATER and v.reason == f"Not usable yet: {lack}."
+    chip = lack.split(" and ")[0]
+    assert any(c.lower().startswith(chip.split(" short")[0].lower()) for c in v.chips), v.chips
+
+
+def test_a_guide_pick_keeps_its_lead_and_shows_the_shortfall():
+    g = GuideRef(status="now", **RING_GUIDE)
+    v = run(UNIQUE, guide=g, delta=short(str=(71, 102)))
+    assert v.kind is VerdictKind.GUIDE_PICK and "At least 71 Strength short." in v.warnings
+
+
+def test_short_only_on_one_reading_keeps_the_verdict_and_says_check():
+    v = run(delta=short(str=(0, 31)))
+    assert v.kind is VerdictKind.UPGRADE and "Check Strength." in v.warnings
+
+
+def test_a_shortfall_the_build_already_has_changes_nothing():
+    d = dataclasses.replace(delta(dps=10), spirit=(20, 20), attributes={"str": (7, 7)})
+    v = run(delta=d)
+    assert v.kind is VerdictKind.UPGRADE and not v.warnings
+
+
+def test_what_the_swap_takes_away_is_said():
+    d = dataclasses.replace(delta(dps=10), emptied=("Weapon 2",), lost_grants=("Mana Drain",))
+    v = run(delta=d)
+    assert "Your Weapon 2 comes off." in v.warnings and "You lose Mana Drain." in v.warnings
+    d = dataclasses.replace(delta(dps=10), ignored=("Weapon 2",))
+    assert any("Not counting your saved Weapon 2" in line for line in run(delta=d).lines)

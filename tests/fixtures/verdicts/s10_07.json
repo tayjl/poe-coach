@@ -1,0 +1,26 @@
+{
+  "character": "titan_2h",
+  "item": {
+    "file": "20_ring_unique_advanced"
+  },
+  "slot": null,
+  "expected": {
+    "dps_pct": 4.9,
+    "ehp_pct": -16.4,
+    "today": {
+      "kind": "skip"
+    },
+    "answer": {
+      "outcome": "worse",
+      "certainty": "likely",
+      "lead": "build"
+    }
+  },
+  "source": "Design plan section 10, column 'New'. DPS/EHP: PoB numbers the plan recorded (experiments E3/E5/E6), re-measured by this test. Gates (stops, level, attributes, Spirit): PoB/game facts. The answer word is the written spec, checked for conformance; it is not independent proof. Unsafe fixture (plan 8.3): regression only, excluded from the shares.",
+  "guide": {
+    "status": "not_listed",
+    "unique_name": "Death Rush",
+    "slot": "Ring",
+    "stage_label": "Act 3"
+  }
+}

@@ -12,7 +12,7 @@ from __future__ import annotations
 import dataclasses
 import re
 
-from poecoach.calc.compare import SlotDelta
+from poecoach.calc.compare import THRESHOLD_PCT, SlotDelta, Weighed, weigh
 from poecoach.calc.engine import rough_fallback
 from poecoach.calc.slots import pob_slot
 from poecoach.core.models import (
@@ -31,15 +31,40 @@ from poecoach.verdict.explain import (
     pct,
     resist_line,
     resist_moves,
+    signed,
 )
 
-THRESHOLD_PCT = 3.0  # architecture §1: DPS or EHP moving by this much is a real change
 FIX_RESIST_POINTS = 10  # a gap must shrink by this many points for FIX RESISTS
 LATER_REACH_LEVELS = 15  # §9.3: a non-guide item is "later" up to this many levels away
 STALE_GEAR_LEVELS = 5  # the "Gear from level N" chip
 MAX_CHIPS = 3
 
 _DIGITS = re.compile(r"\s*\d+$")
+_ATTRIBUTE_NAMES = {"str": "Strength", "dex": "Dexterity", "int": "Intelligence"}
+
+
+def _shortfalls(delta: SlotDelta) -> tuple[list[str], list[str]]:
+    """(new or grown shortfalls, as "71 Strength"; attributes to check by hand).
+
+    Short on both of PoB's readings = short. Short only when an item's own attributes are left
+    out = the sources disagree, so it is a thing to check, and an exact number is only claimed
+    when the two readings agree."""
+    short, check = [], []
+    unaided = delta.attributes_unaided or {}
+    for key, name in _ATTRIBUTE_NAMES.items():
+        before, after = (delta.attributes or {}).get(key, (0, 0))
+        low, high = unaided.get(key, (before, after))
+        if after > before:
+            short.append(f"{'' if high == after else 'at least '}{after} {name}")
+        elif high > low:
+            check.append(name)
+    if delta.spirit is not None and delta.spirit[1] > delta.spirit[0]:
+        short.append(f"{delta.spirit[1]} Spirit")
+    return short, check
+
+
+def _and(words: list[str] | tuple[str, ...]) -> str:
+    return " and ".join(filter(None, (", ".join(words[:-1]), words[-1])))
 
 
 def _kind_label(guide_slot: str | None) -> str | None:
@@ -62,9 +87,11 @@ def decide(
     compared: WornRef | None = None,
     snapshot: SnapshotRef | None = None,
     unavailable: str | None = None,
+    replaces: str | None = None,
 ) -> Verdict:
     """`rough` is `score_item`'s verdict, the fallback. `delta` is None when PoB gave no numbers
-    (no build, engine off, error, unknown base); `unavailable` then says why (shown as Rough)."""
+    (no build, engine off, error, unknown base); `unavailable` then says why (shown as Rough).
+    `replaces` names the worn guide pick (wanted now) that the compared slot holds, if it does."""
     if item.unidentified:  # row 1
         return dataclasses.replace(rough, reason_code="unidentified")
 
@@ -72,10 +99,18 @@ def decide(
     lvl_ok = need is None or level is None or need <= level
     g = guide.status if guide is not None and item.rarity.upper() == "UNIQUE" else None
     pob = delta is not None
-    dps = delta.dps_pct if delta else 0.0
+    # the swap leaves the main skill without a number: that is the answer, not a 0% change
+    main_stops = delta is not None and delta.dps_pct is None
+    # any chosen skill that stops makes the item worse, whatever the main skill gains
+    stops = main_stops or bool(delta and delta.stops)
+    names = delta.stops if delta else ()
+    stopped = f"Stops {_and(names) if names else 'your main skill'}."
+    short, check = _shortfalls(delta) if delta else ([], [])
+    dps = (delta.dps_pct or 0.0) if delta else 0.0
     ehp = delta.ehp_pct if delta else 0.0
     opened, closed = resist_moves(delta) if delta else ([], [])
-    is_up = pob and (dps >= THRESHOLD_PCT or ehp >= THRESHOLD_PCT)
+    answer = None if delta is None else Weighed.WORSE if stops else weigh(dps, ehp)[0]
+    is_up = answer is Weighed.BETTER
     slot: str | None
     if delta is not None:
         slot = delta.slot
@@ -94,11 +129,15 @@ def decide(
         assert guide is not None
         kind, code, headline_guide = VerdictKind.GUIDE_PICK, "guide_now", True
         reason = f"Your guide uses {guide.unique_name} in {slot} at {guide.stage_label}."
-        if pob and dps <= -THRESHOLD_PCT and ehp <= -THRESHOLD_PCT:  # §9.1
-            warnings = (
-                f"PoB scores your {slot} higher (DPS {pct(dps)} · EHP {pct(ehp)}); "
-                "your guide still picks this.",
+        if stops:
+            warnings = (stopped,)
+        elif answer in (Weighed.WORSE, Weighed.TRADE_OFF):  # §9.1
+            lead = (
+                f"PoB scores your {slot} higher"
+                if answer is Weighed.WORSE
+                else f"Trade-off against your {slot}"
             )
+            warnings = (f"{lead} (DPS {pct(dps)} · EHP {pct(ehp)}); your guide still picks this.",)
     elif g == "now":  # row 4
         kind, code, headline_guide, show_numbers = VerdictKind.LATER, "guide_now_level", True, False
         reason = f"Your guide uses it now, but it needs level {need}; you're {level}."
@@ -109,6 +148,8 @@ def decide(
         reason = f"Your guide uses it from {guide.from_stage}{reach}. Keep it."
     elif delta is None:  # row 6: the rough verdict stands
         code = "rough"
+    elif stops:
+        kind, code, reason = VerdictKind.SKIP, "skill_stops", stopped
     elif is_up and not opened and lvl_ok:  # row 7
         by_dps = dps >= ehp
         kind, code = VerdictKind.UPGRADE, "pob_upgrade"
@@ -123,6 +164,9 @@ def decide(
     elif is_up:  # row 9
         kind, code = VerdictKind.SIDEGRADE, "upgrade_opens_gap"
         reason = f"Better, but opens a {opened[0][1]}% {opened[0][0]} gap."
+    elif answer is Weighed.TRADE_OFF:
+        kind, code = VerdictKind.SIDEGRADE, "trade_off"
+        reason = f"{pct(dps)} DPS, {pct(ehp)} EHP."
     elif (
         closed
         and max(b - a for _e, b, a in closed) >= FIX_RESIST_POINTS
@@ -142,6 +186,34 @@ def decide(
         kind, code = VerdictKind.SKIP, "worn_beats"
         reason = f"Your {slot} {compared.rarity if compared else 'item'} beats it."
 
+    # Never tell the player to drop a guide pick: whatever isn't worse or blocked says so instead.
+    if (
+        replaces
+        and answer not in (None, Weighed.WORSE)
+        and lvl_ok
+        and g != "now"
+        and kind is not VerdictKind.LATER
+    ):
+        kind, code = VerdictKind.SIDEGRADE, "replaces_guide_pick"
+        warnings = (f"Replaces your guide pick {replaces}.",)
+
+    if stops and g is not None and stopped not in (*warnings, reason):
+        warnings = (*warnings, stopped)
+    if short:
+        lacking = f"{_and(short)} short"
+        if kind in (VerdictKind.UPGRADE, VerdictKind.SIDEGRADE, VerdictKind.FIX_RESISTS):
+            kind, code = VerdictKind.LATER, "short"
+            reason = f"Not usable yet: {lacking}."
+        elif kind is not VerdictKind.SKIP and kind is not None:
+            warnings = (*warnings, f"{lacking[0].upper()}{lacking[1:]}.")
+    if check and kind is not VerdictKind.SKIP:
+        warnings = (*warnings, f"Check {_and(check)}.")
+    if delta is not None:
+        if delta.emptied:
+            warnings = (*warnings, f"Your {_and(delta.emptied)} comes off.")
+        if delta.lost_grants:
+            warnings = (*warnings, f"You lose {_and(delta.lost_grants)}.")
+
     if kind is None:
         out = dataclasses.replace(rough, reason_code=code)
     else:
@@ -160,7 +232,7 @@ def decide(
     if delta is not None:
         out = dataclasses.replace(
             out,
-            dps_pct=round(dps, 1),
+            dps_pct=None if main_stops else round(dps, 1),
             ehp_pct=round(ehp, 1),
             life=round(delta.life),
             es=round(delta.es),
@@ -181,7 +253,13 @@ def decide(
         if show_numbers:
             if compared is not None:
                 lines.append(f"vs your {compared.slot}: {compared.name} ({compared.rarity})")
-            lines += [numbers_line(delta), resist_line(delta)]
+            tail = f"EHP {pct(ehp)} · Life {signed(delta.life)} · ES {signed(delta.es)}"
+            numbers = f"{stopped[:-1]} · {tail}" if main_stops else numbers_line(delta)
+            lines += [numbers, resist_line(delta)]
+    if delta is not None and delta.ignored:
+        lines.append(
+            f"Not counting your saved {_and(delta.ignored)}: can't be held with your main hand."
+        )
     if guide is not None and not headline_guide:
         if g == "later":
             lines.append(f"Guide: {guide.unique_name} from {guide.from_stage}")
@@ -213,6 +291,8 @@ def decide(
         chips.append("Build-enabler")
     if not lvl_ok:
         chips.append(f"Needs level {need}")
+    if short:
+        chips.append(f"{short[0][0].upper()}{short[0][1:]} short")
     if legacy_tree:
         chips.append("Old 0.5 tree")
     if (

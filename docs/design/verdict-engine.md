@@ -67,18 +67,29 @@ snapshot's gems. Thresholds are architecture §1's starting rule (±3 %), kept a
 | 4 | Unique, `G = now`, not `lvl_ok` | `later` | same | "Your guide uses it now, but it needs level {n}; you're {lvl}." |
 | 5 | Unique, `G = later`, and not (`D` upgrade and `lvl_ok`) | `later` | same | "Your guide uses it from {stage} (level {from}+). Keep it." |
 | 6 | No snapshot, engine off, PoB error, unknown base, or legacy tree not installed | rough path: `score_item` + `rough_fallback(reason)`; rows 3–5 still apply first | rough | existing reasons + "PoB check unavailable: {why}" |
-| 7 | `D`: DPS ≥ +3 % or EHP ≥ +3 %, no element pushed under cap, `lvl_ok` | `upgrade` | pob | "{+x}% DPS over your {slot}." (largest gain) |
+| 7 | `D` is Better (see below), no element pushed under cap, `lvl_ok` | `upgrade` | pob | "{+x}% DPS over your {slot}." (larger of the two) |
 | 8 | as 7 but not `lvl_ok` and needs ≤ 15 levels more (else `skip`, "Needs level {n}") (§9.3) | `later` | pob | "Upgrade at level {n}; you're {lvl}." |
 | 9 | `D`: an upgrade that pushes an element under cap | `sidegrade` | pob | "Better, but opens a {g}% {element} gap." |
+| 9a | `D` is Trade-off | `sidegrade` (`trade_off`) | pob | "{±x}% DPS, {±x}% EHP." |
 | 10 | `D`: an uncapped element gains ≥ 10 points toward cap, DPS and EHP ≥ −3 % | `fix_resists` | pob | "Closes your {g}% {element} gap." |
 | 11 | `D`: DPS and EHP both within ±3 % | `sidegrade` | pob | "About even with your {slot}." |
-| 12 | `D` worse, and `E` (enabler used by the build/guide) | `sidegrade` | pob | "PoB can't value what it grants ({skill}). Check your guide." |
-| 13 | `D` worse | `skip` | pob | "Your {slot} {rarity} beats it." |
+| 12 | `D` is Worse, and `E` (enabler used by the build/guide) | `sidegrade` | pob | "PoB can't value what it grants ({skill}). Check your guide." |
+| 13 | `D` is Worse | `skip` | pob | "Your {slot} {rarity} beats it." |
+
+**Better, Trade-off, Worse** (`calc/compare.py` `weigh`): each of DPS% and EHP% that moves by 3 % or
+more scores `ln(1 + pct/100)`, equal weights. Better: gains ≥ 3 × losses. Worse: losses ≥ 3 × gains.
+Neither side moving is rows 10–11; anything else is Trade-off. The best slot is the best of these
+answers, then the largest gains minus losses.
+
+**Replaces a guide pick:** the compared worn item is a unique the guide wants now, `D` is not Worse,
+`lvl_ok`, and no `later` row applies → `sidegrade` (`replaces_guide_pick`) with the warning
+"Replaces your guide pick {name}."
 
 Always-on modifiers (never change the kind): `legacy_tree` → chip `Old 0.5 tree`; snapshot taken
 more than 5 levels below the current level → chip `Gear from level {n}`; `G = earlier` → line
-"Your guide replaced this after {stage}."; strongly negative `D` on a `guide_pick` (DPS and EHP both
-≤ −3 %) → line "PoB scores your {slot} higher (DPS {±x}% · EHP {±x}%); your guide still picks this." (§9.1).
+"Your guide replaced this after {stage}."; a `guide_pick` whose `D` is Worse → warning "PoB scores
+your {slot} higher (DPS {±x}% · EHP {±x}%); your guide still picks this.", and one whose `D` is
+Trade-off → "Trade-off against your {slot} (…); your guide still picks this." (§9.1).
 
 **When it says Rough:** engine not installed/ready, no "my build" yet, the worker failed or timed
 out, PoB doesn't know the base, or the save is on the 0.5 tree without the add-on. The reason
@@ -362,7 +373,7 @@ folder → "watched as My build"; correct R06 §6's Builds path note (§5.1 abov
 
 ## 9. Decisions (user, 2026-12-20)
 
-1. **Guide pick vs a clearly better worn item:** GUIDE PICK, with a warning line showing PoB's numbers (DPS and EHP both ≤ −3 %).
+1. **Guide pick vs a clearly better worn item:** GUIDE PICK, with a warning line showing PoB's numbers (whenever §2 says Worse or Trade-off).
 2. **My build when there are several PoB2 saves:** the newest save, with a picker to pin one.
 3. **KEEP FOR LATER reach:** no level limit for the guide's uniques; 15 levels for other items (beyond 15, SKIP "Needs level N").
 4. **Copied item with the same name as a worn one but different mods:** update the slot automatically, and the card shows a visible "Updated your <slot>" line.
