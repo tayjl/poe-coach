@@ -692,11 +692,9 @@ class PoeCoachApp(QObject):
                 lambda: self.services.activate_pair(pair_id)
             )
         )
-        for asked in (
-            panel.add_guide_requested,
-            panel.choose_guide_requested,
-            panel.add_build_requested,
-        ):
+        for asked in (panel.add_guide_requested, panel.choose_guide_requested):
+            asked.connect(self.window.choose_guide)
+        for asked in (panel.choose_character_requested, panel.add_build_requested):
             asked.connect(lambda: self.window.show_settings("pairs"))
         panel.retry_requested.connect(self._retry_numbers)
         panel.find_log_requested.connect(self._show_log_help)

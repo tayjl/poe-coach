@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import stat
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from pathlib import Path
 
 from poecoach.ingest.gearsource import GearXml, PobSavesSource, list_saves
@@ -38,6 +39,11 @@ def save_mtime(path: Path) -> int | None:
     except OSError:
         return None
     return st.st_mtime_ns if stat.S_ISREG(st.st_mode) else None
+
+
+def file_date(at: float) -> str:
+    """A file time (seconds) as ISO text. Windows can't convert one from before 1970."""
+    return datetime.fromtimestamp(min(max(at, 0), 4e9), UTC).isoformat(timespec="seconds")
 
 
 def read_save(path: Path) -> SaveRead | None:

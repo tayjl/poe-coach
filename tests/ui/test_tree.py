@@ -290,9 +290,9 @@ def test_no_guide(qtbot, size):
     assert not any("off guide" in m.text() for m in page.marks if m.isVisible())
     assert [w.text() for w in page.tray.key.labels if w.isVisible()] == ["Taken"]
     asked = []
-    page.open_pairs.connect(asked.append)
+    page.choose_guide.connect(lambda: asked.append(1))
     page.guide_button.click()
-    assert asked == [PAIR.id]
+    assert asked == [1]
     assert_nothing_cut(page)
 
 

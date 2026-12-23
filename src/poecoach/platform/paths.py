@@ -12,6 +12,7 @@ from xml.etree import ElementTree
 POE2_STEAM_APP_ID = "2694490"
 _DEFAULT_INSTALLDIR = "Path of Exile 2"
 _FOLDERID_DOCUMENTS = "{FDD39AD0-238F-46AF-ADB4-6C85480369C7}"
+_FOLDERID_DOWNLOADS = "{374DE290-123F-4565-9164-39C4925E467B}"
 
 
 def _program_files_dirs() -> list[Path]:
@@ -69,8 +70,8 @@ def find_client_log(
     return None
 
 
-def _known_folder_documents() -> Path | None:
-    """The shell's Documents folder; follows OneDrive redirection."""
+def _known_folder(folder_id: str) -> Path | None:
+    """A shell folder by its id; follows OneDrive redirection."""
     if sys.platform != "win32":
         return None
     import ctypes
@@ -87,7 +88,7 @@ def _known_folder_documents() -> Path | None:
     ole32 = ctypes.OleDLL("ole32")
     shell32 = ctypes.OleDLL("shell32")
     guid = GUID()
-    ole32.CLSIDFromString(_FOLDERID_DOCUMENTS, ctypes.byref(guid))
+    ole32.CLSIDFromString(folder_id, ctypes.byref(guid))
     out = ctypes.c_wchar_p()
     try:
         shell32.SHGetKnownFolderPath(ctypes.byref(guid), 0, None, ctypes.byref(out))
@@ -96,14 +97,22 @@ def _known_folder_documents() -> Path | None:
         ole32.CoTaskMemFree(out)
 
 
-def documents_dir() -> Path | None:
+def _user_folder(folder_id: str, name: str) -> Path | None:
     try:
-        folder = _known_folder_documents()
+        folder = _known_folder(folder_id)
     except (OSError, AttributeError):
         folder = None
     if folder is None:
-        folder = Path.home() / "Documents"
+        folder = Path.home() / name
     return folder if folder.is_dir() else None
+
+
+def documents_dir() -> Path | None:
+    return _user_folder(_FOLDERID_DOCUMENTS, "Documents")
+
+
+def downloads_dir() -> Path | None:
+    return _user_folder(_FOLDERID_DOWNLOADS, "Downloads")
 
 
 def poe2_docs_dir(documents: Path | None = None) -> Path | None:
@@ -124,6 +133,12 @@ def buildplanner_dir(poe2_docs: Path | None = None) -> Path | None:
     d = poe2_docs if poe2_docs is not None else poe2_docs_dir()
     b = d / "BuildPlanner" if d else None
     return b if b is not None and b.is_dir() else None
+
+
+def buildplanner_home() -> Path | None:
+    """Where the game looks for `.build` files, whether or not that folder is there yet."""
+    d = poe2_docs_dir()
+    return d / "BuildPlanner" if d else None
 
 
 def _settings_build_path(settings: Path) -> Path | None:

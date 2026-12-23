@@ -23,14 +23,19 @@ lua_utf8_sha256 = "5f731810915f3ee060ea9de81d128da59130c5b48f2924dbb311ac6660731
 "_SimpleGraphic.def.lua" = "2466cf30b4ebd7633a499374aacba812dc8093c679c6158e47fa8e023e5957fe"
 
 [extract]
-# Allow-list; everything else in the zip is skipped (92 MB on disk instead of 475 MB).
+# Allow-list; everything else in the zip is skipped (39 MB on disk instead of 475 MB).
+# After a change here or in [engine], run scripts/gen_engine_files.py: it writes engine_files.json,
+# the list the app downloads from.
 include = [
   "Launch.lua", "manifest.xml", "GameVersions.lua", "UpdateCheck.lua", "LICENSE.md",
   "Modules/", "Classes/", "Data/", "lua/",
   "TreeData/1_0/", "TreeData/legion/",
   "lua51.dll", "lua-utf8.dll",
 ]
-extracted_bytes_approx = 96000000
+# Art for PoB's window: 53 of the 58 MB these folders compress to. Nothing reads it without a window
+# (ADR 0001, "Only the needed parts are downloaded").
+exclude_suffixes = [".png", ".jpg", ".webp", ".dds.zst"]
+extracted_bytes_approx = 40000000
 
 # Optional add-on: PoB2 0.5 passive tree for builds saved before 1.0. Installed on request by one
 # HTTP Range request into the release zip (local header + compressed data), never with the engine.

@@ -178,6 +178,8 @@ class GuidePanel:
     first_level: int | None = None  # no_stage: where the guide starts
     level: int | None = None  # None = not known; last known when the game is closed
     numbers: str = "no_build"  # ready | loading | failed | no_build
+    # no_build only. True: numbers from the log and copied gear; False: the engine failed at them
+    own_numbers: bool | None = None
     gear: tuple[GearRow, ...] = ()
     open_slots: tuple[OpenSlot, ...] = ()
     skills: SkillsPage | None = None
@@ -191,6 +193,11 @@ class GuidePanel:
     playing: str | None = None  # other_character: who the game log shows
     switch_to: int | None = None  # other_character: the one saved pair of `playing`
     uniques: tuple[PanelUnique, ...] = ()  # of the whole guide
+
+    @property
+    def answers(self) -> bool:
+        """Can an item be judged now?"""
+        return self.numbers == "ready" or bool(self.own_numbers)
 
 
 def build_guide_panel(
@@ -225,9 +232,13 @@ def build_guide_panel(
     base stage); `stages` are all of the family's stages as views; `who` is the ascendancy, else
     the class; `items` is PoB slot -> the parsed item of each view in `slots` that can be read;
     `last_verdict` and `last_item` belong to `last_card_name`, the card that is still valid."""
+    works = engine_state in ("ready", "update_available") and not stats_error
+    own_numbers = None
+    if not has_build and (stats_error or (works and stats is not None)):
+        own_numbers = not stats_error
     if not has_build:
         numbers = "no_build"
-    elif engine_state not in ("ready", "update_available") or stats_error:
+    elif not works:
         numbers = "failed"
     else:
         numbers = "loading" if stats is None else "ready"
@@ -240,6 +251,7 @@ def build_guide_panel(
         return GuidePanel(
             "other_character",
             numbers=numbers,
+            own_numbers=own_numbers,
             last=replace(last, current=False) if last else None,
             character=pair.character,
             playing=playing,
@@ -280,6 +292,7 @@ def build_guide_panel(
         stages=shown,
         level=level,
         numbers=numbers,
+        own_numbers=own_numbers,
         last=last,
         character=pair.character if pair and family else None,  # only stages need it
         uniques=_uniques(shown, items),

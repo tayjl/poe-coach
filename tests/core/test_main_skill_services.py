@@ -197,7 +197,7 @@ def _main_rows(svc):
 def _lose_number(svc, sid):
     """`sid` is left without a number, and the build is listed again."""
     del svc._client.values[sid]
-    svc._loaded = svc._listing = None  # as after the save changed
+    svc._loaded, svc._listing = None, {}  # as after the save changed
     svc._cleared_gen += 1
     svc._stats = None
     return _main(svc)
@@ -317,7 +317,7 @@ def test_an_item_that_loses_the_number_is_worse(svc):
 def test_a_chosen_skill_without_a_number_is_unknown(svc):
     _pick(svc, SMALL)
     del svc._client.values[SMALL]
-    svc._loaded = svc._listing = None  # as after the save changed
+    svc._loaded, svc._listing = None, {}  # as after the save changed
     svc._cleared_gen += 1
     svc._stats = None
     main = _main(svc)
@@ -607,7 +607,7 @@ def test_a_late_failure_only_clears_the_numbers_of_its_own_build(svc, newer):
     load, skills = svc._client.load, svc._client.skills
     svc._client.load = lambda x: load(x) | {"Life": 50}
     _main(svc)
-    svc._listing = None  # listed again, and that fails
+    svc._listing = {}  # listed again, and that fails
 
     def broken():
         raise EngineError("timeout")

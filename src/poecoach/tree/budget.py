@@ -36,6 +36,11 @@ def _acts() -> tuple[tuple[int, int], ...]:
     return tuple((v[0], v[1]) for _, v in sorted(table.items()))
 
 
+def points_by_level(level: int) -> int:
+    """Main-tree passives a character of `level` can have taken, its quests done as PoB expects."""
+    return level - 1 + max(points for area, points in _acts() if area <= level)
+
+
 def max_weapon_set_points() -> int:
     """Weapon-set points from all quests (PoB's `maxWeaponSets`)."""
     return _acts()[-1][1]

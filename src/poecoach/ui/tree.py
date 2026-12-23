@@ -81,6 +81,7 @@ _REASONS = {
     "unknown_node": "Guide has unknown passives",
     "log_incomplete": "Game log incomplete",
 }
+IMPORT_BUILD = "Import a PoB build"
 UNREACHED_TIP = "No route from your tree to the rest of the guide"
 DROPPED_TIP = (
     "PoB does not keep nodes that are no longer connected, "
@@ -522,6 +523,7 @@ class _Tray(QWidget):
 class TreePage(QWidget):
     data_stale = Signal()  # unused until the page can edit (ship 2)
     open_pairs = Signal(object)  # the pair to edit in Settings; None: just open Pairs
+    choose_guide = Signal()  # for the chosen pair
     open_engine_settings = Signal()
 
     def __init__(self, services: Any) -> None:
@@ -571,7 +573,7 @@ class TreePage(QWidget):
         self.guide_button.setObjectName("msgbutton")
         set_props(self.guide_button, compact=True)
         self.guide_button.setFixedHeight(28)
-        self.guide_button.clicked.connect(lambda: self.open_pairs.emit(self._pair_id))
+        self.guide_button.clicked.connect(self._on_guide_button)
         self.next_stone.body.addWidget(self.next_head)
         self.next_stone.body.addWidget(self.next_note)
         self.next_stone.body.addWidget(self.guide_button, 0, Qt.AlignmentFlag.AlignLeft)
@@ -794,7 +796,7 @@ class TreePage(QWidget):
             note, tip = DASH, "Not known yet"
         elif not guide:
             if tree.source == "none" or (skills is not None and skills.missing == "neither"):
-                ask = "Import a PoB build"
+                ask = IMPORT_BUILD
             else:
                 note, ask = "No guide chosen", "Choose guide"
         elif self.data.no_stage:
@@ -958,6 +960,12 @@ class TreePage(QWidget):
             node = mark.nodes[mark.at % len(mark.nodes)]
             mark.at += 1
             self._jump(node)
+
+    def _on_guide_button(self) -> None:
+        if self.guide_button.text() == IMPORT_BUILD:
+            self.open_pairs.emit(self._pair_id)
+        else:
+            self.choose_guide.emit()
 
     def _message_pressed(self) -> None:
         if self.tray.msg_button.text() == "Settings":

@@ -198,9 +198,14 @@ def parse_build(path: str | Path) -> BuildFile:
         data = path.read_bytes()
     except OSError as exc:
         raise BuildFileError(f"{path.name}: cannot read file: {exc}") from exc
+    return parse_build_bytes(data, path)
+
+
+def parse_build_bytes(data: bytes, path: Path) -> BuildFile:
+    """`parse_build` for a file that is not on disk yet; `path` is where it will be."""
     try:
         doc = json.loads(data.decode("utf-8-sig"))
-    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+    except (ValueError, RecursionError) as exc:  # not UTF-8, not JSON, a huge number, too deep
         raise BuildFileError(f"{path.name}: invalid JSON: {exc}") from exc
     if not isinstance(doc, dict):
         raise BuildFileError(f"{path.name}: top level is not a JSON object")

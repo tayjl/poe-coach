@@ -452,10 +452,10 @@ def _next_advice(panel: GuidePanel) -> list:
     if panel.numbers == "loading":
         line = "Guide steps are ready. Advice appears when Path of Building has finished."
         return [head, State("Checking your numbers", line, "wait")]
-    if panel.numbers == "failed":
+    if panel.numbers == "failed" or panel.own_numbers is False:
         line = "Path of Building did not start. Guide steps still work."
         return [head, State("Can't tell", line, button="Try again", action=("retry",))]
-    if panel.numbers == "no_build":
+    if panel.numbers == "no_build" and not panel.answers:
         line = "Add your build to compare your gear."
         return [
             head,
@@ -520,7 +520,7 @@ def blocked_view(panel: GuidePanel) -> View:
             "Playing another character",
             f"In game: {panel.playing}. poe-coach is following {panel.character}.",
             button="Switch character" if switch else "Choose character",
-            action=("switch", panel.switch_to) if switch else ("choose_guide",),
+            action=("switch", panel.switch_to) if switch else ("choose_character",),
             primary=True,
         )
     elif panel.status == "no_guide":
@@ -588,6 +588,7 @@ class OverlayPanel(QWidget):
     show_last_requested = Signal()
     add_guide_requested = Signal()
     choose_guide_requested = Signal()
+    choose_character_requested = Signal()
     add_build_requested = Signal()
     retry_requested = Signal()
     find_log_requested = Signal()
@@ -818,9 +819,7 @@ class OverlayPanel(QWidget):
                 mark, word, colour = answer_word(view)
             # without numbers no answer is current; "Can't tell" is all a missing build can say
             unsure = view is None or view.answer.outcome is Outcome.CANT_TELL
-            current = last.current and (
-                panel.numbers == "ready" or (panel.numbers == "no_build" and unsure)
-            )
+            current = last.current and (panel.answers or (panel.numbers == "no_build" and unsure))
             self.foot.last.set_state(
                 "Last item" if current else "Earlier:",
                 last.name,
@@ -851,6 +850,7 @@ class OverlayPanel(QWidget):
             {
                 "add_guide": self.add_guide_requested,
                 "choose_guide": self.choose_guide_requested,
+                "choose_character": self.choose_character_requested,
                 "add_build": self.add_build_requested,
                 "retry": self.retry_requested,
                 "find_log": self.find_log_requested,

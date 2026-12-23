@@ -379,7 +379,7 @@ def test_keyboard_only(make, qtbot):
 def test_clicks(make, qtbot):
     page = make(page_of())
     asked = []
-    page.open_pairs.connect(asked.append)
+    page.choose_guide.connect(lambda: asked.append(1))
     left = Qt.MouseButton.LeftButton
     qtbot.mouseClick(page.changes[2], left)
     assert page.list.open_index() == 2

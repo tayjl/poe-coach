@@ -20,7 +20,7 @@ from poecoach.tree.layout import TreeLayout
 from poecoach.tree.replay import ReplayedTree, sid_index
 
 # PoB's classInternalId (TreeData/1_0/tree.lua)
-_CLASSES = dict(enumerate(("Witch", "Ranger", "Duelist", "Shadow"), 1)) | dict(
+CLASS_IDS = dict(enumerate(("Witch", "Ranger", "Duelist", "Shadow"), 1)) | dict(
     enumerate(("Warrior", "Sorceress", "Huntress", "Mercenary", "Monk", "Druid"), 6)
 )
 
@@ -193,7 +193,8 @@ def tree_page(
     )
 
     index = sid_index(layout)
-    want, unknown, set_only = _guide(stage, layout, index)
+    want, unknown, sets_only = guide_passives(stage, layout, index)
+    set_only = sets_only.keys()
     page["guide_nodes"] = frozenset(want)
     if source == "none" or not (want or unknown):
         return TreePage(**page)  # no tree or no guide: nothing to compare
@@ -210,7 +211,8 @@ def tree_page(
     done = want.keys() - set_only <= nodes
     set_left = set_only - nodes
     if not unknown and done and next_stage is not None:  # stage complete
-        want, unknown, set_only = _guide(next_stage, layout, index)
+        want, unknown, sets_only = guide_passives(next_stage, layout, index)
+        set_only = sets_only.keys()
         label = next_stage.label
         set_left |= set_only - nodes
     want = {n: lv for n, lv in want.items() if n not in set_only}
@@ -360,7 +362,7 @@ def pob_drops(
     ):
         return set()
     if tree.class_internal_id:
-        class_ = _CLASSES.get(tree.class_internal_id)
+        class_ = CLASS_IDS.get(tree.class_internal_id)
     sid = f"Ascendancy{tree.ascendancy_internal_id}Start"
     own = next(
         (
@@ -379,15 +381,15 @@ def pob_drops(
     }
 
 
-def _guide(
+def guide_passives(
     stage: Stage | None, layout: TreeLayout, index: dict[str, int]
-) -> tuple[dict[int, int | None], int, set[int]]:
-    """(node -> the level it is meant from, how many ids the layout doesn't have, the nodes
-    meant for a weapon set only). A `.build` file names nodes, a pasted code numbers them; no
+) -> tuple[dict[int, int | None], int, dict[int, int]]:
+    """(node -> the level it is meant from, how many ids the layout doesn't have, node -> the one
+    weapon set it is meant for). A `.build` file names nodes, a pasted code numbers them; no
     name is all digits. Starts are left out."""
     want: dict[int, int | None] = {}
     unknown: set[str] = set()
-    normal: set[int] = set()
+    sets: dict[int, set[int]] = {}
     for p in stage.build.passives if stage else ():
         node = int(p.id) if p.id.isascii() and p.id.isdigit() else index.get(p.id)
         if node not in layout.nodes:
@@ -396,6 +398,7 @@ def _guide(
             level = p.level_interval[0] if p.level_interval else None
             old = want.get(node, level)
             want[node] = None if level is None or old is None else min(old, level)
-            if p.weapon_set not in (1, 2):
-                normal.add(node)
-    return want, len(unknown), want.keys() - normal
+            sets.setdefault(node, set()).update(
+                (p.weapon_set,) if p.weapon_set in (1, 2) else (1, 2)
+            )
+    return want, len(unknown), {n: min(s) for n, s in sets.items() if len(s) == 1}

@@ -1612,11 +1612,13 @@ def test_an_emptied_page_cache_takes_the_old_panel_down(qtbot, services, win32, 
 def test_overlay_requests_reach_their_targets(qtbot, services, win32, hotkeys, monkeypatch):
     app, _, _ = _overlay_app(qtbot, services, win32, hotkeys)
     panel = app.overlay.panel
-    for signal in (
-        panel.add_guide_requested,
-        panel.choose_guide_requested,
-        panel.add_build_requested,
-    ):
+    for signal in (panel.add_guide_requested, panel.choose_guide_requested):
+        app.window.hide()
+        signal.emit()
+        assert app.window.isVisible() and app.window._picker.isVisible()
+        app.window._picker.reject()
+        assert app.window._picker is None
+    for signal in (panel.choose_character_requested, panel.add_build_requested):
         app.window.hide()
         app.window.tabs.setCurrentWidget(app.window.character)
         signal.emit()

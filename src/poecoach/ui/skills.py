@@ -138,6 +138,7 @@ class _AskButton(QPushButton):
 class SkillsPage(QWidget):
     data_stale = Signal()  # the page wrote something: re-read the page data
     open_pairs = Signal(object)  # the pair to edit in Settings; None: just open Pairs
+    choose_guide = Signal()  # for the chosen pair
 
     def __init__(self, services: Any) -> None:
         super().__init__()
@@ -261,7 +262,7 @@ class SkillsPage(QWidget):
         self.guide_button.setObjectName("msgbutton")
         set_props(self.guide_button, compact=True)
         self.guide_button.setFixedHeight(28)
-        self.guide_button.clicked.connect(lambda: self.open_pairs.emit(self._pair_id))
+        self.guide_button.clicked.connect(lambda: self.choose_guide.emit())
         row.addWidget(self.guide_button)
         foot.body.addLayout(row)
         return foot

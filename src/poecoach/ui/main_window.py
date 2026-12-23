@@ -5,11 +5,20 @@ from __future__ import annotations
 import logging
 import sqlite3
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
+from pathlib import Path
 from typing import Any
 
 from PySide6.QtCore import QByteArray, QEvent, QObject, QRunnable, Qt, QThreadPool, Signal
-from PySide6.QtGui import QCloseEvent, QHideEvent, QKeySequence, QResizeEvent, QShortcut
+from PySide6.QtGui import (
+    QCloseEvent,
+    QDragEnterEvent,
+    QDropEvent,
+    QHideEvent,
+    QKeySequence,
+    QResizeEvent,
+    QShortcut,
+)
 from PySide6.QtWidgets import (
     QCheckBox,
     QFrame,
@@ -30,6 +39,7 @@ from poecoach.ui import ask, loot, progress, skills, tree
 from poecoach.ui.ai_settings import AiSettings
 from poecoach.ui.character import CharacterView
 from poecoach.ui.game_settings import GameSettings
+from poecoach.ui.guidepicker import GuidePicker, guide_files
 from poecoach.ui.overlay_settings import OverlaySettings
 from poecoach.ui.pairs_page import PairsPage, ctl_button
 from poecoach.ui.strip import TitleStrip
@@ -780,6 +790,8 @@ class MainWindow(QMainWindow):
         self.settings.pairs.changed.connect(self._on_pairs_changed)
         self.character.pairs_changed_here.connect(self._on_pairs_changed)
         self.character.pairs_changed_here.connect(self.settings.pairs.reload)
+        self.setAcceptDrops(True)  # a guide zip
+        self._picker: GuidePicker | None = None
         self.settings.engine_changed.connect(self.character.set_engine)
         self.character.set_engine(services.engine_status())
         self._pages = pages
@@ -790,6 +802,8 @@ class MainWindow(QMainWindow):
             if page is not self.character:  # wired above
                 if opens := getattr(page, "open_pairs", None):
                     opens.connect(self.show_pairs)
+                if choose := getattr(page, "choose_guide", None):
+                    choose.connect(self.choose_guide)
                 if stage := getattr(page, "stage_set", None):
                     stage.connect(self.stage_set)
                 if engine := getattr(page, "open_engine_settings", None):
@@ -876,6 +890,8 @@ class MainWindow(QMainWindow):
     def shutdown(self) -> None:
         """App quit: late page results are dropped and running downloads stop."""
         self._closed = True
+        if self._picker is not None:
+            self._picker.done(0)  # also while it is writing: it would keep the app from quitting
         for page in self._pages:
             if isinstance(page, ask.AskPage):
                 page.shutdown()  # stops and saves a running answer
@@ -892,9 +908,50 @@ class MainWindow(QMainWindow):
     def show_settings(self, section: str = "pairs") -> None:
         self.tabs.setCurrentWidget(self.settings)
         self.settings.open_section(section)
+        self._to_front()
+
+    def _to_front(self) -> None:
         self.show()
         self.raise_()
         self.activateWindow()
+
+    def choose_guide(self, files: Sequence[Path] = ()) -> None:
+        """The guide picker for the chosen pair. Without a pair a dropped guide can still be
+        added; there is nothing to choose one for."""
+        pair = self._services.pair_state().pair
+        pair_id = pair.id if pair is not None else None
+        if pair_id is None and not files:
+            self.show_pairs("")
+            return
+        self._to_front()
+        if self._picker is not None and self._picker.pair_id != pair_id:
+            self._picker.reject()  # it is another character's; it stays while it is writing
+        if self._picker is not None:
+            if files:
+                self._picker.offer(files)
+            return
+        name = pair.character if pair is not None else ""
+        self._picker = GuidePicker(self._services, pair_id, self, files, name)
+        self._picker.chosen.connect(self._on_guide_chosen)
+        self._picker.finished.connect(self._on_picker_closed)
+        self._picker.open()
+
+    def _on_guide_chosen(self, _result: Any) -> None:
+        self.settings.pairs.reload()
+        self._on_pairs_changed()
+        self.stage_set.emit()  # an update keeps the pair, but what its cards were judged by changed
+
+    def _on_picker_closed(self, _result: int) -> None:
+        self._picker = None
+
+    def dragEnterEvent(self, event: QDragEnterEvent) -> None:  # noqa: N802
+        if guide_files(event.mimeData()):
+            event.acceptProposedAction()
+
+    def dropEvent(self, event: QDropEvent) -> None:  # noqa: N802
+        if files := guide_files(event.mimeData()):
+            event.acceptProposedAction()
+            self.choose_guide(files=files)
 
     def refresh(self, live: Any, log_found: bool = True) -> None:
         self._log_found = log_found

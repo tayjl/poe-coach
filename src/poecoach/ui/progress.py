@@ -403,6 +403,7 @@ class ProgressPage(QWidget):
     data_stale = Signal()  # the page wrote something (set_quest): re-read the page data
     stage_set = Signal()  # another guide stage: a card worked out before this is now wrong
     open_pairs = Signal(object)  # the pair to edit in Settings; None: just open Pairs
+    choose_guide = Signal()  # for the chosen pair
 
     def __init__(self, services: Any) -> None:
         super().__init__()
@@ -538,7 +539,7 @@ class ProgressPage(QWidget):
         self.guide_button = QPushButton("Change guide")
         set_props(self.guide_button, compact=True)
         self.guide_button.setFixedHeight(28)
-        self.guide_button.clicked.connect(lambda: self.open_pairs.emit(self._pair_id))
+        self.guide_button.clicked.connect(lambda: self.choose_guide.emit())
         self.stage_button = QPushButton("Change stage")
         set_props(self.stage_button, compact=True)
         self.stage_button.setFixedHeight(28)

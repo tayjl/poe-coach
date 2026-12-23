@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 
-from poecoach.ingest.pobsaves import save_mtime
+from poecoach.ingest.pobsaves import file_date, save_mtime
 
 PLACEHOLDER = "My character"  # owned gear captured before the log named anyone; never offered
 _MAX_NAME = 60
@@ -97,7 +97,7 @@ class PairState:
 class PairError(ValueError):
     """str(e) is for the user. `code`: unknown_pair | bad_name | name_taken | bad_character |
     bad_source | unreadable_save | no_pair | other_character |
-    stale_card."""
+    stale_card | bad_guide | guide_there | no_game_folder."""
 
     def __init__(self, code: str, message: str) -> None:
         super().__init__(message)
@@ -185,7 +185,7 @@ def _source(
     if mtime is None:
         state, at = "missing", None
     else:
-        at = datetime.fromtimestamp(mtime / 1e9, UTC).isoformat(timespec="seconds")
+        at = file_date(mtime / 1e9)
         state = "changed" if kind == "save" and mtime != imported_mtime_ns else "ok"
     return PairSource(kind, file.stem, file, snapshot_id, None, at, state)
 
@@ -354,6 +354,16 @@ def set_guide(
         "UPDATE tracked_pairs SET guide_kind = ?, guide_path = ?, guide_snapshot_id = ?, "
         "stage_pin = NULL WHERE id = ?",
         (kind, str(path) if path else None, snapshot_id, pair_id),
+    )
+
+
+def follow_file(conn: sqlite3.Connection, pair_id: int, side: str, path: Path) -> None:
+    """The `.build` that pair's `side` ("guide" | "build") uses has another name now. Unlike
+    `set_guide` this keeps the stage pin: it is still the same guide."""
+    _update(
+        conn,
+        f"UPDATE tracked_pairs SET {side}_kind = 'planner', {side}_path = ? WHERE id = ?",
+        (str(path), pair_id),
     )
 
 

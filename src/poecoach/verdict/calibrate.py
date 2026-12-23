@@ -84,6 +84,23 @@ def solve_attributes(
     return out
 
 
+def attribute_counts(
+    game: Mapping[str, float], app: Mapping[str, float], guessed: Mapping[str, int]
+) -> dict[str, int] | None:
+    """How many Attribute passives give which attribute, when `app` has them as in `guessed` and
+    the game shows `game`. None when no choice explains the difference: something else is off."""
+    out, left = {}, 0
+    for a in _ATTRS:
+        gap = game[a] - app[a]
+        moved = round(gap / _ATTRIBUTE_NODE)
+        # "4% increased Attributes" makes one worth a little more
+        if abs(gap - moved * _ATTRIBUTE_NODE) > max(1.0, 0.1 * abs(gap)):
+            return None
+        out[a] = guessed.get(a, 0) + moved
+        left += moved
+    return out if left == 0 and min(out.values()) >= 0 else None
+
+
 def _apply_split(app: dict[str, float], game: Mapping[str, float], split: dict[str, int]) -> None:
     """Move the solved nodes in `app`: out of the attributes where the game shows less (where
     the app had put them), into the ones where it shows more."""

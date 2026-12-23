@@ -124,6 +124,16 @@ def ctl_button(text: str, name: str = "", primary: bool = False) -> QPushButton:
     return button
 
 
+def dim_behind(window: QWidget) -> QWidget:
+    """A dark sheet over `window` while a dialog is up; the caller deletes it."""
+    dim = QWidget(window)
+    dim.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+    dim.setStyleSheet("background: rgba(0, 0, 0, 150);")
+    dim.setGeometry(window.rect())
+    dim.show()
+    return dim
+
+
 class Combo(QComboBox):
     """A 32 px combo whose shown text is elided, with the full text as tooltip."""
 
@@ -986,12 +996,7 @@ class PairsPage(QWidget):
         return box
 
     def _confirm_delete(self, pair: Any) -> bool:
-        window = self.window()
-        dim = QWidget(window)
-        dim.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
-        dim.setStyleSheet("background: rgba(0, 0, 0, 150);")
-        dim.setGeometry(window.rect())
-        dim.show()
+        dim = dim_behind(self.window())
         box = self.delete_dialog(pair)
         try:
             return box.exec() == QDialog.DialogCode.Accepted

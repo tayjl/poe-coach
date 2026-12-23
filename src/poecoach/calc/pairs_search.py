@@ -47,7 +47,10 @@ class ItemPair:
 
 
 def offered(a: Answer) -> bool:
-    """Is there something another item could fix? A level is not."""
+    """Is there something another item could fix? A level is not. Nothing is tried on passives
+    only the guide knows of: a pair is judged once, not with and without them."""
+    if any(f.code == "assumed" and f.subject == "passives" for f in a.findings):
+        return False
     if any(f.code == "level" and f.role == "gate" for f in a.findings):
         return False
     if a.outcome is Outcome.WORSE:

@@ -1241,7 +1241,7 @@ def answer_word(view: AnswerView) -> tuple[str, str, str]:
 
 def current_answer(panel: GuidePanel) -> AnswerView | None:
     """The answer that still holds; none without numbers."""
-    if panel.numbers != "ready" or panel.last is None or not panel.last.current:
+    if not panel.answers or panel.last is None or not panel.last.current:
         return None
     return answer_of(panel.last)
 

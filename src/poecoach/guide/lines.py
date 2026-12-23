@@ -67,6 +67,11 @@ def gem_info(gem_id: str) -> Gem | None:
     return Gem(*row) if row else None
 
 
+def is_skill_gem(name: str) -> bool:
+    """Is there a skill gem of this name? A support has a tier in its name, and its own ids."""
+    return any(key.startswith("SkillGem") and row[0] == name for key, row in gems().items())
+
+
 def gem_name(gem_id: str) -> str:
     """'Metadata/Items/Gems/SupportGemScattershot' -> 'Multishot I' (ids are all the guide
     carries). An id newer than data/gems.json is split into words instead."""

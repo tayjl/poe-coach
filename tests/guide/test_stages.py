@@ -518,3 +518,33 @@ def test_level_ranges_at_the_end_of_a_name_count():
 def test_a_label_beats_a_longer_name_that_ends_the_same():
     fam = build_family("k", [_bf("ENDGAME - x"), _bf("Low Life - ENDGAME")])
     assert pinned_stage(fam, "ENDGAME").label == "ENDGAME"
+
+
+@pytest.mark.parametrize(
+    "guides",
+    [
+        [["ACT 1 - One", "ENDGAME - One"], ["ACT 1 - Two", "ENDGAME - Two"]],
+        [["ACT 1 - One", "ENDGAME - One"], ["ACT 2 - Two"]],
+        [["ENDGAME - One"], ["ENDGAME - Two"]],
+        [["ACT 1 - One", "ENDGAME - One and more"]],  # titles are cut to different lengths
+        [[f"{s} - Lich {x}" for s in ("ACT 1", "ENDGAME")] for x in ("Ice", "Fire")]
+        + [["ACT 2 - Lich"]],
+        [["ACT 1 - Start", "ACT 2 - Contagion", "ENDGAME - Chaos Lich"]],
+        [["ACT 1 - Start", "ACT 2 - Contagion"], ["ACT 1 - G", "ENDGAME - G"]],
+        [["Act 1 Leveling", "Act 2 Leveling", "Endgame T1 maps", "Endgame bossing"]],
+        [["ACT 1", "ACT 2", "Interlude 1", "Interlude 2", "ENDGAME"]],
+        [["ACT 1", "ACT 2 - G", "ENDGAME - G"]],
+        [["ACT 1", "ACT 2"], ["ACT 1 - G", "ENDGAME - G"]],
+        [["ACT 1 - G", "ENDGAME - G"], ["My lich"], ["My other lich"]],
+        [["ACT 1 - G"], ["My lich"]],
+        [["G - Campaign", "G - Endgame", "G - Starter"], ["H - Campaign", "H - Endgame"]],
+        [["Part 1", "Part 2"]],
+    ],
+)
+def test_guides_without_a_link(guides):
+    files = [
+        replace(_bf(n, link=""), author="", path=Path(f"{n}.build")) for g in guides for n in g
+    ]
+    for order in (files, files[::-1]):
+        found = {frozenset(s.build.name for s in f.stages) for f in group_families(order)}
+        assert found == {frozenset(g) for g in guides}

@@ -35,7 +35,7 @@ class EngineServices(FakeServices):
     def install_engine(self, progress=None, cancel=None) -> FakeEngineStatus:
         self.installs += 1
         self.cancel_seen = cancel
-        progress(100 * MIB, 402 * MIB)
+        progress(2 * MIB, 5 * MIB)
         self.release.wait(5)
         self.status = self.install_result
         return self.status
@@ -57,7 +57,7 @@ def make(qtbot, status: FakeEngineStatus) -> tuple[MainWindow, EngineServices]:
 @pytest.mark.parametrize(
     ("status", "label", "enabled"),
     [
-        (FakeEngineStatus(), "Download · 402 MiB", True),
+        (FakeEngineStatus(), "Download · 5 MiB", True),
         (replace(READY, active_version="v0.14.0"), "Up to date", False),
         (
             replace(READY, state="update_available", active_version="v0.14.0"),
@@ -97,9 +97,9 @@ def test_install_runs_off_thread_and_updates_progress(qtbot):
     s.engine_primary.click()
     assert s.engine_progress_row.isVisibleTo(s)
     assert not s.engine_primary.isEnabled()  # no double start
-    qtbot.waitUntil(lambda: s.engine_bar.value() == 100 * MIB)
-    assert s.engine_bar.maximum() == 402 * MIB
-    assert s.engine_progress_text.text() == "100 / 402 MiB"
+    qtbot.waitUntil(lambda: s.engine_bar.value() == 2 * MIB)
+    assert s.engine_bar.maximum() == 5 * MIB
+    assert s.engine_progress_text.text() == "2 / 5 MiB"
     svc.release.set()
     qtbot.waitUntil(lambda: not s.engine_progress_row.isVisibleTo(s))
     assert s.engine_primary.text() == "Up to date"
@@ -126,7 +126,7 @@ def test_failure_message_is_shown(qtbot):
     s.engine_primary.click()
     qtbot.waitUntil(lambda: not s.engine_progress_row.isVisibleTo(s))
     assert s.engine_state.full_text() == "✕ Download failed: check your connection."
-    assert s.engine_primary.text() == "Download · 402 MiB"
+    assert s.engine_primary.text() == "Download · 5 MiB"
     assert s.engine_primary.isEnabled()
 
 

@@ -32,6 +32,7 @@ def banner_text(label: str) -> str:
 
 class CaptureBanner(QFrame):
     skip_requested = Signal()
+    empty_requested = Signal()
     done_requested = Signal()
 
     def __init__(self) -> None:
@@ -51,9 +52,12 @@ class CaptureBanner(QFrame):
         row.setSpacing(6)
         row.addWidget(self.progress)
         row.addStretch(1)
+        self.empty = QPushButton("Nothing there")
+        self.empty.setToolTip("You wear nothing in this slot")
+        self.empty.hide()  # a PoB build knows its own empty slots
         self.skip = QPushButton("Skip slot")
         self.done = QPushButton("Done")
-        for b in (self.skip, self.done):
+        for b in (self.empty, self.skip, self.done):
             set_props(b, compact=True)
             b.setFixedHeight(BUTTON_H)
             row.addWidget(b)
@@ -62,8 +66,10 @@ class CaptureBanner(QFrame):
         outer.addLayout(top)
         outer.addLayout(row)
         outer.addWidget(self.note)
+        self.empty.clicked.connect(self.empty_requested)
         self.skip.clicked.connect(self.skip_requested)
         self.done.clicked.connect(self.done_requested)
+        self.setTabOrder(self.empty, self.skip)
         self.setTabOrder(self.skip, self.done)
         self.hide()
 

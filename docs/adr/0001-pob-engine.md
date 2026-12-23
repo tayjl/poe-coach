@@ -42,7 +42,7 @@ For the pin, the engine manager should store the def file in the repo (it is 553
 
 ## Files needed (minimal set, verified by running the spike on it)
 
-Path: `engine/<version>/` (the tree below). 92 MB on disk, about 55 MB zipped.
+Path: `engine/<version>/` (the tree below). 92 MB on disk with PoB's art, 39 MB without it (see below).
 
 | Path | Why |
 |---|---|
@@ -56,7 +56,16 @@ Not needed: all other DLLs (SimpleGraphic, libcurl, lcurl, GLFW, ANGLE, MSVC run
 
 Caveat: `TreeData/0_1..0_5` hold older tree versions. A build XML whose `treeVersion` is old would need them. Jane_Lich's build loaded fine on `1_0`. Step 2.2 must catch a missing-tree error and report it, not crash. The lowest-risk option is to keep the full extract when disk is not a concern (475 MB), and use the minimal set when it is. The ADR picks **minimal**; the manager should extract with an allow-list.
 
-Download is 402 MiB because the release is one portable zip (no smaller asset exists). The manager should download once, extract the allow-list, then delete the zip.
+The release is one portable zip of 402 MiB (no smaller asset exists). Until 2026-12-23 the manager downloaded all of it and extracted the allow-list.
+
+### Only the needed parts are downloaded (2026-12-23)
+
+- **5.3 MiB (5,598,106 bytes) in 8 requests**, 1,277 files, 39 MB on disk. `engine/engine_files.json` lists each file's place in the zip and its SHA-256; `scripts/gen_engine_files.py` writes it. **Run the script after every pin change**, with `--check` on a folder unpacked from the verified zip: a partial download can't prove the zip's own hash.
+- **PoB's art is left out** (113 `.png`, `.jpg`, `.webp` and `.dds.zst` files, 53 of the 58 MB the folders above compress to). `PassiveTree.lua:LoadImage` opens a tree image only to see if it exists and carries on without it. Everything else goes through `NewImageHandle`, which is a stub in `_SimpleGraphic.def.lua` that reads no file and reports 1 x 1. All `pob` tests pass without the art. Check this again when the pin changes.
+- Each file is checked before the staging folder is activated. A damaged range is fetched once more.
+- If the server ignores Range, or a range is damaged twice, the install stops and says so. The button and message then show 402 MiB, and only a second press downloads the whole zip (checked as before). The app never switches by itself, because the player agreed to the small size. A restart goes back to the small download.
+- If `engine_files.json` is for another tag or zip hash than `pin.toml`, it is not used: the size shown and the download are the whole zip's.
+- Engines installed from the whole zip stay valid; nothing is downloaded again.
 
 ## Licences (for NOTICE)
 
@@ -141,7 +150,7 @@ Notes on the numbers:
 
 **2.1 (engine manager):**
 - Read `pin.toml` (draft in `0001-pin.draft.toml`). Download the zip to a temp dir, verify SHA-256 and size before touching `engine/`, extract only the allow-list above, add `_SimpleGraphic.def.lua` from the repo (hash-checked), write to `engine/<version>/`, then atomically switch the active version.
-- Delete the zip after extraction. Show "402 MiB download" in the consent checkbox (the draft pin has the exact size).
+- Delete the zip after extraction. Show the download size before it starts (since 2026-12-23: only the needed parts, see above).
 - Keep `LICENSE.md`.
 - After extraction, check that `lua51.dll`, `lua-utf8.dll`, `Launch.lua` and `Data/` exist; a missing file means "re-download" and the heuristic mode continues.
 

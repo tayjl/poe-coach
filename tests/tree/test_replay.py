@@ -68,6 +68,115 @@ def test_an_alloc_after_log_opening_and_before_any_signal_is_unmatched():
     assert (t.nodes, t.log_unmatched) == ((reg(2),), 1)
 
 
+def _refund(r, *sids):
+    _alloc(r, *sids, kind="passive_unalloc")
+
+
+def _reopened(*names):
+    """Characters with a whole log of reg1 to reg4, then a new start of the game."""
+    r = Replay()
+    for name in names:
+        _level(r, name, 2)
+        _alloc(r, *_chain(4))
+    r.feed("log_opened", {})
+    return r
+
+
+def test_a_respec_right_after_a_start_counts_before_and_after_the_signal():
+    r = _reopened("Jane")
+    before = r.changes("Jane")
+    _refund(r, "reg4", "reg3")
+    _alloc(r, "attr1")
+    want = (reg(1), reg(2), ATTRIBUTE)
+    t = r.resolve("Jane", LAYOUT)  # nothing has named her yet
+    assert (t.nodes, t.unclear, t.lost, t.refunds) == (want, (), 0, (reg(4), reg(3)))
+    assert r.changes("Jane") == before + 3
+    r.feed("death", {"character": "Jane"})
+    t = r.resolve("Jane", LAYOUT)
+    assert (t.nodes, t.unclear, t.lost, t.log_unmatched) == (want, (), 0, 0)
+
+
+def test_a_signal_decides_between_two_with_the_same_passives():
+    r = _reopened("Jane", "Bob")
+    _refund(r, "reg4")
+    before = r.changes("Bob")
+    _level(r, "Jane", 3)
+    assert r.resolve("Jane", LAYOUT).nodes == (reg(1), reg(2), reg(3))
+    bob = r.resolve("Bob", LAYOUT)
+    assert (len(bob.nodes), bob.lost) == (4, 1)  # it may have been his, then a switch to Jane
+    assert r.changes("Bob") > before  # he showed three until then
+    _level(r, "Bob", 3)
+    _refund(r, "reg4")
+    _alloc(r, "reg4")
+    assert r.resolve("Bob", LAYOUT).lost == 0  # now the log shows it
+
+
+def test_a_switch_of_character_after_the_changes_is_a_doubt_for_both():
+    r = _reopened("Jane")
+    _level(r, "Bob", 2)
+    _alloc(r, "reg1")
+    r.feed("log_opened", {})
+    _refund(r, "reg4")  # only Jane has it
+    _alloc(r, "reg2")
+    _level(r, "Bob", 3)
+    jane, bob = r.resolve("Jane", LAYOUT), r.resolve("Bob", LAYOUT)
+    assert (len(jane.nodes), jane.lost, jane.unclear) == (4, 1, ())
+    assert (bob.nodes, bob.lost, bob.unclear) == ((reg(1),), 0, (reg(2),))
+    _alloc(r, "reg2")
+    assert r.resolve("Bob", LAYOUT).unclear == ()
+
+
+def test_each_start_of_the_game_is_judged_alone():
+    r = _reopened("Jane")
+    _alloc(r, "attr1")  # maybe another character's
+    r.feed("log_opened", {})
+    _refund(r, "reg4")
+    for _ in range(2):  # before and after the signal
+        t = r.resolve("Jane", LAYOUT)
+        assert (t.nodes, t.unclear) == ((reg(1), reg(2), reg(3)), (ATTRIBUTE,))
+        _level(r, "Jane", 3)
+    assert t.log_unmatched == 1
+
+
+def test_a_third_characters_signal_puts_a_card_out_of_date():
+    r = _reopened("Jane")
+    _refund(r, "reg4")
+    before = r.changes("Jane")
+    assert len(r.resolve("Jane", LAYOUT).nodes) == 3
+    _level(r, "New", 2)
+    assert len(r.resolve("Jane", LAYOUT).nodes) == 4 and r.changes("Jane") != before
+
+
+def test_refunds_of_what_a_late_log_never_saw_taken():
+    r = Replay()
+    _level(r, "Jane", 30)
+    r.feed("log_opened", {})
+    _refund(r, "reg1", "reg2")
+    for _ in range(2):
+        assert r.resolve("Jane", LAYOUT).refunds == (reg(1), reg(2))
+        r.feed("death", {"character": "Jane"})
+
+
+def test_changes_that_fit_nobody_leave_a_doubt():
+    r = _reopened("Jane")
+    _refund(r, "reg4", "reg9")  # reg9 was never hers
+    _alloc(r, "attr1")
+    _level(r, "Jane", 3)
+    t = r.resolve("Jane", LAYOUT)
+    assert (len(t.nodes), t.lost, t.unclear, t.log_unmatched) == (4, 1, (ATTRIBUTE,), 3)
+    r.feed("level", {"character": "Jane", "class": "Witch", "level": 9}, "2026/01/05 11:00:00")
+    r.feed("level", {"character": "Jane", "class": "Witch", "level": 2}, "2026/01/06 10:00:00")
+    t = r.resolve("Jane", LAYOUT)  # made anew
+    assert (t.nodes, t.lost, t.unclear, t.refunds) == ((), 0, (), ())
+
+
+def test_points_with_no_character_change_what_is_known():
+    r = _reopened("Jane")
+    before = r.changes("Jane")
+    r.feed("points", {"points": 2, "weapon_set": False})
+    assert not r.resolve("Jane", LAYOUT).complete and r.changes("Jane") > before
+
+
 def test_allocs_before_any_character_is_known_are_unmatched():
     r = Replay()
     _alloc(r, "reg1")

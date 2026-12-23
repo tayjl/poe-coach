@@ -2,7 +2,9 @@
 
 Layout under the engine root: ``<root>/<tag>/`` per installed version and ``<root>/active.json``
 (``{"active": tag, "previous": tag|None}``), switched with a temp file and ``os.replace``.
-Nothing is downloaded unless ``install`` is called.
+Nothing is downloaded unless ``install`` is called. It fetches only the files the worker reads, with
+HTTP Range requests into the pinned release zip (engine_files.json, written by
+scripts/gen_engine_files.py). The whole zip is the way back, and only after the user saw its size.
 """
 
 from __future__ import annotations
@@ -25,6 +27,7 @@ import zlib
 from collections.abc import Callable
 from contextlib import AbstractContextManager
 from dataclasses import dataclass
+from functools import cached_property
 from pathlib import Path, PurePosixPath
 from typing import Any
 
@@ -34,6 +37,7 @@ _HERE = Path(__file__).parent
 _CHUNK = 1024 * 256
 _TIMEOUT = 10  # seconds, for connect and for each socket read
 log = logging.getLogger(__name__)
+_MAX_GAP = 64 * 1024  # unneeded bytes worth fetching to save a request
 _DEF_LUA = "_SimpleGraphic.def.lua"  # bundled in the repo, not in the release zip
 _REQUIRED = ("Launch.lua", "Data", "lua51.dll", "lua-utf8.dll", "_SimpleGraphic.def.lua")
 _UA = f"poe-coach/{__version__} (+https://github.com/tayjl/poe-coach)"
@@ -52,6 +56,53 @@ class EngineStatus:
     download_bytes: int
     previous_version: str | None
     message: str
+
+
+@dataclass(frozen=True)
+class EngineFile:
+    """One file inside the release zip. Its local header has no extra field (the script checks)."""
+
+    path: str
+    local_header_offset: int
+    compressed_size: int
+    compression: int  # zip method: 0 stored, 8 deflate
+    extracted_size: int
+    sha256: str  # of the extracted file
+
+    @property
+    def end(self) -> int:
+        return self.local_header_offset + 30 + len(self.path.encode()) + self.compressed_size
+
+
+@dataclass(frozen=True)
+class EngineFiles:
+    """The files to fetch, stamped with the release zip they were listed from."""
+
+    tag: str
+    zip_sha256: str
+    zip_size: int
+    files: tuple[EngineFile, ...]
+
+    @cached_property
+    def ranges(self) -> list[tuple[int, int, list[EngineFile]]]:
+        """(start, end, files) per request: neighbours share one, over gaps up to _MAX_GAP."""
+        out: list[tuple[int, int, list[EngineFile]]] = []
+        for f in sorted(self.files, key=lambda f: f.local_header_offset):
+            if out and f.local_header_offset - out[-1][1] <= _MAX_GAP:
+                start, end, files = out[-1]
+                out[-1] = (start, max(end, f.end), files)
+                files.append(f)
+            else:
+                out.append((f.local_header_offset, f.end, [f]))
+        return out
+
+    @cached_property
+    def download_bytes(self) -> int:
+        return sum(end - start for start, end, _ in self.ranges)
+
+    @cached_property
+    def extracted_bytes(self) -> int:
+        return sum(f.extracted_size for f in self.files)
 
 
 @dataclass(frozen=True)
@@ -96,10 +147,22 @@ class Pin:
     extra_files: dict[str, str]
     include: tuple[str, ...]
     extracted_bytes: int
+    exclude_suffixes: tuple[str, ...] = ()
+    files: EngineFiles | None = None
     legacy_tree: LegacyTreePin | None = None
 
+    def wants(self, name: str) -> bool:
+        """Is this file of the release zip part of the engine we install?"""
+        return _allowed(name, self.include) and not name.endswith(self.exclude_suffixes)
 
-def load_pin(path: Path | None = None) -> Pin:
+
+def load_files(path: Path | None = None) -> EngineFiles:
+    d = json.loads((path or _HERE / "engine_files.json").read_text(encoding="utf-8"))
+    files = tuple(EngineFile(*row) for row in d["files"])
+    return EngineFiles(d["tag"], d["zip_sha256"], d["zip_size"], files)
+
+
+def load_pin(path: Path | None = None, files: bool = True) -> Pin:
     data = tomllib.loads((path or _HERE / "pin.toml").read_text(encoding="utf-8"))
     e, r = data["engine"], data["runtime"]
     lt = data.get("legacy_tree")
@@ -116,6 +179,8 @@ def load_pin(path: Path | None = None) -> Pin:
         extra_files=dict(data["extra_files"]),
         include=tuple(data["extract"]["include"]),
         extracted_bytes=data["extract"]["extracted_bytes_approx"],
+        exclude_suffixes=tuple(data["extract"]["exclude_suffixes"]),
+        files=load_files() if files else None,
         legacy_tree=LegacyTreePin(**lt) if lt else None,
     )
 
@@ -141,6 +206,14 @@ class _Refused(Exception):
     """An expected failure; the message is shown to the user."""
 
 
+class _RangeError(Exception):
+    """A part of the zip did not arrive as pinned; `kind` as in LegacyTreeError."""
+
+    def __init__(self, message: str, kind: str = "hash") -> None:
+        super().__init__(message)
+        self.kind = kind
+
+
 def _urlopen(req: urllib.request.Request) -> AbstractContextManager[Any]:
     # Also the per-read timeout, so keep it short: a stalled socket delays cancel by this much.
     return urllib.request.urlopen(req, timeout=_TIMEOUT)  # noqa: S310 - https URL from the pin
@@ -158,6 +231,73 @@ def _safe_name(name: str) -> str:
     return p.as_posix()
 
 
+def fetch_range(
+    open_: Opener,
+    url: str,
+    start: int,
+    length: int,
+    on_bytes: Callable[[int], None] | None = None,
+    cancel: threading.Event | None = None,
+) -> bytes:
+    """Up to `length` bytes of `url` from `start` (fewer if the server stops early)."""
+    req = urllib.request.Request(
+        url, headers={"User-Agent": _UA, "Range": f"bytes={start}-{start + length - 1}"}
+    )
+    buf = bytearray()
+    try:
+        opened = open_(req)
+    except urllib.error.HTTPError as e:
+        if e.code == 416:
+            raise _RangeError("The download server refused the range request.", "range") from e
+        raise
+    with opened as resp:
+        if getattr(resp, "status", None) != 206:  # a 200 would be the whole 400 MB zip
+            raise _RangeError("The download server ignored the range request.", "range")
+        while chunk := resp.read(_CHUNK):
+            if cancel is not None and cancel.is_set():
+                raise _Cancelled
+            buf += chunk
+            if len(buf) > length:
+                raise _RangeError("The download is larger than expected.")
+            if on_bytes:
+                on_bytes(len(buf))
+    if cancel is not None and cancel.is_set():
+        raise _Cancelled
+    return bytes(buf)
+
+
+def read_entry(buf: bytes, f: EngineFile | LegacyTreePin) -> bytes:
+    """The checked contents of the zip entry whose local header starts at buf[0]."""
+    if len(buf) < 30 or buf[:4] != b"PK\x03\x04":
+        raise _RangeError(f"The download has no zip entry where {f.path} should be.")
+    name_len, extra_len = struct.unpack("<HH", buf[26:30])
+    if buf[30 : 30 + name_len] != f.path.encode():
+        raise _RangeError(f"The download has the wrong file where {f.path} should be.")
+    body_at = 30 + name_len + extra_len
+    body = buf[body_at : body_at + f.compressed_size]
+    if len(body) != f.compressed_size:
+        raise _RangeError(f"The download of {f.path} is incomplete.", "network")
+    try:
+        if f.compression == 8:
+            data = zlib.decompressobj(-15).decompress(body, f.extracted_size + 1)  # bounded
+        elif f.compression == 0:
+            data = body
+        else:
+            raise _RangeError(f"{f.path} uses an unsupported compression.")
+    except zlib.error as e:
+        raise _RangeError(f"The download of {f.path} is corrupt.") from e
+    if len(data) != f.extracted_size or hashlib.sha256(data).hexdigest() != f.sha256:
+        raise _RangeError(f"{f.path} failed its SHA-256 check.")
+    return data
+
+
+def _target(staging: Path, name: str) -> Path:
+    target = (staging / name).resolve()
+    if not target.is_relative_to(staging.resolve()):
+        raise _Refused(f"The engine download contains an unsafe path ({name!r}).")
+    return target
+
+
 class EngineManager:
     def __init__(
         self,
@@ -171,6 +311,7 @@ class EngineManager:
         self._open = opener or _urlopen
         self._def_lua = def_lua or _HERE / "_SimpleGraphic.def.lua"
         self._busy = threading.Lock()
+        self._full_zip = False  # parts can't be fetched: offer the whole zip, at its real size
 
     # -- status -------------------------------------------------------------------------
 
@@ -192,11 +333,25 @@ class EngineManager:
     def version_dir(self, version: str) -> Path:
         return self.root / version
 
+    def _parts(self) -> EngineFiles | None:
+        """The files to fetch one by one, or None when the whole zip is the download."""
+        pin, files = self.pin, self.pin.files
+        if files is None or self._full_zip:
+            return None
+        if (files.tag, files.zip_sha256, files.zip_size) != (pin.tag, pin.sha256, pin.size):
+            log.warning("engine_files.json is for %s, not for the pinned release", files.tag)
+            return None
+        return files
+
+    def _download_bytes(self) -> int:
+        parts = self._parts()
+        return parts.download_bytes if parts else self.pin.size
+
     def status(self, message: str | None = None) -> EngineStatus:
         active, previous = self._pointer()
         if previous is not None and not (self.root / previous).is_dir():
             previous = None
-        size = self.pin.size
+        size = self._download_bytes()
         mib = round(size / 1048576)
 
         def mk(state: str, msg: str) -> EngineStatus:
@@ -215,7 +370,8 @@ class EngineManager:
             )
         if active != self.pin.tag:
             return mk(
-                "update_available", f"Engine {active} is installed; {self.pin.tag} is available."
+                "update_available",
+                f"Engine {active} is installed; {self.pin.tag} is available ({mib} MiB).",
             )
         return mk("ready", f"Engine {active} is ready.")
 
@@ -232,11 +388,17 @@ class EngineManager:
             self.root.mkdir(parents=True, exist_ok=True)
             self._sweep()
             self._check_disk()
-            tmp = Path(tempfile.mkdtemp(prefix=".download-", dir=self.root))
-            zip_path = tmp / self.pin.url.rsplit("/", 1)[-1]
-            self._download(zip_path, progress, cancel)
-            self._extract(zip_path, staging, cancel)
-            zip_path.unlink(missing_ok=True)
+            shutil.rmtree(staging, ignore_errors=True)
+            staging.mkdir()
+            if parts := self._parts():
+                self._fetch_parts(parts, staging, progress, cancel)
+            else:
+                tmp = Path(tempfile.mkdtemp(prefix=".download-", dir=self.root))
+                zip_path = tmp / self.pin.url.rsplit("/", 1)[-1]
+                self._download(zip_path, progress, cancel)
+                self._extract(zip_path, staging, cancel)
+                zip_path.unlink(missing_ok=True)
+            self._finish(staging)
             self._activate(staging)
             return self.status(f"Engine {self.pin.tag} installed.")
         except _Cancelled:
@@ -274,13 +436,64 @@ class EngineManager:
                     log.warning("could not restore %s: %s", p.name, e)
 
     def _check_disk(self) -> None:
-        need = self.pin.size + self.pin.extracted_bytes
+        parts = self._parts()
+        extracted = parts.extracted_bytes if parts else self.pin.extracted_bytes
+        need = self._download_bytes() + extracted
         free = shutil.disk_usage(self.root).free
         if free < need:
             raise _Refused(
                 f"Not enough free disk space for the engine: about {need // 1048576} MiB needed, "
                 f"{free // 1048576} MiB free. Free some space and try again."
             )
+
+    def _fetch_parts(
+        self,
+        parts: EngineFiles,
+        staging: Path,
+        progress: Progress | None,
+        cancel: threading.Event | None,
+    ) -> None:
+        """Fetch each range and write its files, every one checked against its pinned SHA-256."""
+        for f in parts.files:  # the whole list first
+            if _safe_name(f.path) != f.path:
+                raise _Refused(f"The engine file list contains an unsafe path ({f.path!r}).")
+        done, total = 0, parts.download_bytes
+        for start, end, files in parts.ranges:
+
+            def on_bytes(n: int, before: int = done) -> None:
+                if progress:
+                    progress(before + n, total)
+
+            for last_try in (False, True):
+                try:
+                    buf = fetch_range(
+                        self._open, self.pin.url, start, end - start, on_bytes, cancel
+                    )
+                    if len(buf) != end - start:
+                        raise _RangeError("The engine download is incomplete.", "network")
+                    view = memoryview(buf)
+                    for f in files:
+                        at = f.local_header_offset - start
+                        self._write(staging, f.path, read_entry(bytes(view[at : f.end - start]), f))
+                    break
+                except _RangeError as e:
+                    log.warning("engine range %d-%d: %s", start, end, e)
+                    if e.kind == "network" and last_try:
+                        raise _Refused(f"{e} Check your connection and try again.") from e
+                    if e.kind == "range" or last_try:
+                        # Never switch by itself: the user agreed to the small size.
+                        self._full_zip = True
+                        raise _Refused(
+                            "The small download did not work here. The full download is "
+                            f"{round(self.pin.size / 1048576)} MiB; start it again to use that."
+                        ) from e
+            done += end - start
+
+    @staticmethod
+    def _write(staging: Path, name: str, data: bytes) -> None:
+        target = _target(staging, name)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(data)
 
     def _download(self, dest: Path, progress: Progress | None, cancel: threading.Event | None):
         pin = self.pin
@@ -315,23 +528,21 @@ class EngineManager:
             raise _Refused("The engine download failed its SHA-256 check; it was deleted.")
 
     def _extract(self, zip_path: Path, staging: Path, cancel: threading.Event | None) -> None:
-        pin = self.pin
-        shutil.rmtree(staging, ignore_errors=True)
-        staging.mkdir(parents=True)
-        root = staging.resolve()
         with zipfile.ZipFile(zip_path) as zf:
             names = [(i, _safe_name(i.filename)) for i in zf.infolist()]  # whole archive first
             for info, name in names:
-                if info.is_dir() or not _allowed(name, pin.include):
+                if info.is_dir() or not self.pin.wants(name):
                     continue
                 if cancel is not None and cancel.is_set():
                     raise _Cancelled
-                target = (staging / name).resolve()
-                if not target.is_relative_to(root):
-                    raise _Refused(f"The engine download contains an unsafe path ({name!r}).")
+                target = _target(staging, name)
                 target.parent.mkdir(parents=True, exist_ok=True)
                 with zf.open(info) as src, target.open("wb") as dst:
                     shutil.copyfileobj(src, dst)
+
+    def _finish(self, staging: Path) -> None:
+        """Add the bundled file, then check the DLLs and the required files."""
+        pin = self.pin
         for fname, want in pin.extra_files.items():
             src = self._def_lua if fname == _DEF_LUA else _HERE / fname
             if sha256_file(src) != want:
@@ -475,48 +686,20 @@ class EngineManager:
     ) -> bytes:
         slack = 1024  # room for the local header's name and extra field (51 bytes for this file)
         want = 30 + len(lt.path) + slack + lt.compressed_size
-        start = lt.local_header_offset
-        req = urllib.request.Request(
-            self.pin.url,
-            headers={"User-Agent": _UA, "Range": f"bytes={start}-{start + want - 1}"},
-        )
-        buf = bytearray()
-        with self._open(req) as resp:
-            if getattr(resp, "status", None) != 206:  # a 200 would be the whole 400 MB zip
-                raise LegacyTreeError(
-                    "The download server ignored the range request; refusing it.", "range"
-                )
-            while chunk := resp.read(_CHUNK):
-                if cancel is not None and cancel.is_set():
-                    raise LegacyTreeCancelled("Download cancelled.")
-                buf += chunk
-                if len(buf) > want:
-                    raise LegacyTreeError("The legacy tree download is larger than expected.")
-                if progress:
-                    progress(len(buf), want)
-        if cancel is not None and cancel.is_set():
-            raise LegacyTreeCancelled("Download cancelled.")
-        if len(buf) < 30 or bytes(buf[:4]) != b"PK\x03\x04":
-            raise LegacyTreeError("The legacy tree download is not a zip entry; refusing it.")
-        name_len, extra_len = struct.unpack("<HH", buf[26:30])
-        body_at = 30 + name_len + extra_len
-        if bytes(buf[30 : 30 + name_len]) != lt.path.encode():
-            raise LegacyTreeError("The legacy tree download is the wrong file; refusing it.")
-        body = bytes(buf[body_at : body_at + lt.compressed_size])
-        if len(body) != lt.compressed_size:
-            raise LegacyTreeError("The legacy tree download is incomplete; try again.", "network")
+
+        def on_bytes(n: int) -> None:
+            if progress:
+                progress(n, want)
+
         try:
-            if lt.compression == 8:
-                data = zlib.decompressobj(-15).decompress(body, lt.extracted_size + 1)  # bounded
-            elif lt.compression == 0:
-                data = body
-            else:
-                raise LegacyTreeError("The legacy tree uses an unsupported compression.")
-        except zlib.error as e:
-            raise LegacyTreeError("The legacy tree download is corrupt; try again.") from e
-        if len(data) != lt.extracted_size or hashlib.sha256(data).hexdigest() != lt.sha256:
-            raise LegacyTreeError("The legacy tree download failed its SHA-256 check; discarded.")
-        return data
+            buf = fetch_range(
+                self._open, self.pin.url, lt.local_header_offset, want, on_bytes, cancel
+            )
+            return read_entry(buf, lt)
+        except _Cancelled:
+            raise LegacyTreeCancelled("Download cancelled.") from None
+        except _RangeError as e:
+            raise LegacyTreeError(str(e), e.kind) from e
 
     def remove_legacy_tree(self) -> str:
         if not self._busy.acquire(blocking=False):

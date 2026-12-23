@@ -10,6 +10,7 @@ from pathlib import Path
 import pytest
 
 from poecoach.calc.engine import EngineError
+from poecoach.core import ownstore
 from poecoach.core.services import CardStatus, PairError, Services
 
 FIX = Path(__file__).parents[1] / "fixtures"
@@ -311,6 +312,25 @@ def test_the_answer_covers_only_what_predates_the_drop_and_survives_a_restart(en
         assert _kept(again) == want
     finally:
         again.close()
+
+
+@pytest.mark.parametrize("clear", [True, False])
+def test_what_was_said_about_the_old_character_waits_for_the_answer(env, svc, clear):
+    _level(env, 40)
+    svc.tick()
+    cid = svc._character_id()
+    svc.nothing_worn("Belt")
+    ownstore.save_attributes(svc._db, cid, {"int": 3}, 0)
+    _remake(env, svc)
+    assert svc.pair_state().remade  # also with nothing captured and nothing checked
+    assert ownstore.empty_slots(svc._db, cid) == set()
+    assert ownstore.attributes(svc._db, cid, 0) is None
+    svc.answer_remade(clear)
+    assert not svc.pair_state().remade
+    assert ownstore.empty_slots(svc._db, cid) == (set() if clear else {"Belt"})
+    assert ownstore.attributes(svc._db, cid, 0) == (
+        None if clear else {"str": 0, "dex": 0, "int": 3}
+    )
 
 
 def test_an_unanswered_question_survives_a_restart(env, svc):

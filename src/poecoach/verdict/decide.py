@@ -13,6 +13,7 @@ from itertools import zip_longest
 
 from poecoach.calc.compare import SlotDelta
 from poecoach.core.models import (
+    Answer,
     GuideRef,
     Lead,
     Method,
@@ -77,6 +78,10 @@ class Check:
     engine_version: str | None = None
     refusal: str | None = None  # a key of explain.REFUSALS
     rechecks: tuple[Recheck, ...] | None = None  # certainty.second_pass; None = not run yet
+    assumed: tuple[str, ...] = ()  # keys of explain.ASSUMED: what nobody saw in the game
+    attribute_guesses: int = 0  # Attribute passives whose choice nobody knows
+    unseen: tuple[str, ...] = ()  # worn slots that must be copied first (refusal "not_copied")
+    logged: Check | None = None  # the same swap without the passives only the guide knows of
 
 
 def play_stage(act: int | None, level: int | None) -> str | None:
@@ -173,7 +178,14 @@ def facts_of(
         lower_quality=any(quality(_worn(d, who)) > (item.quality or 0) for d in check.deltas),
         grants=first.grants if first else None,
         unvalued_grant=unvalued,
+        assumed=check.assumed,
+        attribute_guesses=check.attribute_guesses,
+        unseen=check.unseen,
     )
+
+
+def _swapped(a: Answer, b: Answer) -> bool:
+    return {a.then or a.outcome, b.then or b.outcome} == {Outcome.BETTER, Outcome.WORSE}
 
 
 def decide(
@@ -200,6 +212,13 @@ def decide(
         check = Check()
     facts = facts_of(item, who, guide, unique, check)
     a = answer(facts)
+    if check.logged is not None and not check.refusal:
+        # the same answer from what the log shows, in the best slot and in the one just chosen
+        there = tuple(d for d in check.logged.deltas if d.slot == a.slot)
+        logged = (check.logged, dataclasses.replace(check.logged, deltas=there))
+        again = [answer(facts_of(item, who, guide, unique, c)) for c in logged if c.deltas]
+        if check.logged.refusal or any(_swapped(a, b) for b in again):
+            a = answer(dataclasses.replace(facts, refusal="passives"))
     d = next((d for d in check.deltas if d.slot == a.slot), None)
     due = d is not None and bool(asks(item, d, who.worn))
     if due and check.rechecks is not None:

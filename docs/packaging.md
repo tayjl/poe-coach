@@ -50,7 +50,7 @@ On a Windows 10 or 11 PC or VM without Python, Path of Building or an older poe-
 - [ ] Download the installer in a browser. Note what SmartScreen and Defender say.
 - [ ] Install without admin rights. The licence page shows, and both boxes are unticked.
 - [ ] The app starts from the Start menu, with the star icon in the title bar, taskbar and tray.
-- [ ] Settings, Engine: download the engine. It ends as ready, and no file is quarantined.
+- [ ] Settings, Engine: download the engine (5 MiB). It ends as ready, and no file is quarantined.
 - [ ] Add a character and a PoB code, copy an item in the game: the card shows PoB numbers, and no console window flashes.
 - [ ] Tick "Start with Windows", sign out and in: only the tray icon appears. Turn it off in Task Manager and check again.
 - [ ] Run the installer again while the app is open: it offers to close it, and characters and settings are still there.

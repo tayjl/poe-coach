@@ -450,7 +450,7 @@ def test_another_character_is_said_plainly_with_a_way_to_switch(qtbot):
     assert got.args == [7]
     w.set_panel(GuidePanel("other_character", character="One", playing="Two"))
     (button,) = [b for i in w.body.items() if (b := getattr(i, "button", None))]
-    with qtbot.waitSignal(w.choose_guide_requested):
+    with qtbot.waitSignal(w.choose_character_requested):
         button.click()
 
 
@@ -548,6 +548,17 @@ def test_without_numbers_no_answer_is_current(qtbot, numbers):
 def test_no_build_says_cant_tell(qtbot):
     w = show(qtbot, sample(last=last("cant_tell"), numbers="no_build"))
     assert w.foot.last.text() == "Last item Dire Grip Can't tell"
+
+
+def test_an_answer_without_a_pob_build_is_shown(qtbot):
+    w = show(qtbot, sample(last=last(), numbers="no_build", own_numbers=True))
+    assert w.foot.last.text() == "Last item Dire Grip Better · Likely"
+    assert "Add your build to compare your gear." not in texts(w)
+    w = show(qtbot, sample(last=last(), numbers="no_build"))
+    assert w.foot.last.text().startswith("Earlier:")
+    assert "Add your build" in texts(w)
+    w = show(qtbot, sample(last=last(), numbers="no_build", own_numbers=False))
+    assert "did not start" in texts(w) and "Add your build" not in texts(w)
 
 
 def test_item_advice_row_opens_the_comparison(qtbot):

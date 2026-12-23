@@ -1273,6 +1273,9 @@ def test_every_game_write_is_refused_without_a_pair_or_on_another_character(env)
         _append(env["client_log"], f"{LINE}: Other (Mercenary) is now level 4")
         s.tick()
         assert s.pair_state().status == "other_character"
+        with pytest.raises(PairError, match="another"):
+            s.nothing_worn("Helmet")
+        assert _rows(env["db_path"], "SELECT slot FROM captured_gear") == [("Helmet",)]
     finally:
         s.close()
 

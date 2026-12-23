@@ -108,6 +108,9 @@ class CharServices(FakeServices):
     def capture_skip(self, slot: str) -> None:
         self.skipped.append(slot)
 
+    def nothing_worn(self, slot: str, pair_gen: int | None = None) -> None:
+        self.empty = [*getattr(self, "empty", ()), slot]
+
     def capture_item(
         self,
         text: str,
@@ -422,6 +425,25 @@ def test_skip_slot_moves_on_and_done_ends(view, svc):
     view.banner.done.click()
     assert not view.capturing
     assert svc.settings["capture.active"] is False
+
+
+def test_nothing_there_is_offered_without_a_pob_build(view, svc):
+    from conftest import source
+
+    svc.state = PairState("ok", make_pair(1, build=source(label="Lich build")), None, ())
+    view.update_state(live())
+    view.reload_pairs()
+    view.start_capture()
+    assert view.banner.empty.isHidden()  # the PoB build says what is empty
+    view.end_capture()
+    for build in (source("planner"), None):  # a .build file says nothing about gear
+        svc.state = PairState("ok", make_pair(1, build=build), None, ())
+        view.reload_pairs()
+        view.start_capture()
+        assert not view.banner.empty.isHidden()
+    view.banner.empty.click()
+    assert svc.empty == ["Weapon 1"]
+    assert view.banner.text.full_text() == banner_text("Weapon set 1: off hand")
 
 
 def test_escape_ends_capture_from_the_banner(view, svc, qtbot):

@@ -37,7 +37,7 @@ from poecoach.core.pairs import (  # noqa: E402
     PairState,
     SourceInfo,
 )
-from poecoach.core.services import PageData, PairError  # noqa: E402
+from poecoach.core.services import AddedGuide, PageData, PairError  # noqa: E402
 from poecoach.ui.card import VerdictCard  # noqa: E402
 
 
@@ -140,9 +140,9 @@ class FakeEngineStatus:
     state: str = "not_installed"
     active_version: str | None = None
     pinned_version: str = "v0.15.0"
-    download_bytes: int = 402 * 1024 * 1024
+    download_bytes: int = 5 * 1024 * 1024
     previous_version: str | None = None
-    message: str = "Engine not installed. Download is 402 MiB."
+    message: str = "Engine not installed. Download is 5 MiB."
 
 
 class FakeServices:
@@ -247,6 +247,30 @@ class FakeServices:
 
     def list_guide_sources(self) -> list[SourceInfo]:
         return list(self.guide_sources)
+
+    # -- the guide picker --
+    downloads: tuple[Any, ...] = ()
+    guides: tuple[Any, ...] = ()
+    described: Any = None  # what a dropped file holds; an exception is raised
+
+    def guide_downloads(self) -> list[Any]:
+        return list(self.downloads)
+
+    def known_guides(self, pair_id=None) -> list[Any]:
+        return list(self.guides)
+
+    def describe_guide(self, files) -> Any:
+        if isinstance(self.described, Exception):
+            raise self.described
+        return self.described
+
+    def add_guide(self, files, *, replace=False, pair_id=None) -> Any:
+        self._write("add_guide", tuple(files), replace, pair_id)
+        return AddedGuide(Path("C:/bp/a.build"), "Fake Guide", 6, pair_id is not None)
+
+    def set_pair_guide(self, pair_id, guide) -> Pair:
+        self._write("set_pair_guide", pair_id, guide)
+        return next(p for p in self.pairs if p.id == pair_id)
 
     def _write(self, *call: Any) -> None:
         self.calls.append(call)

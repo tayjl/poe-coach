@@ -22,7 +22,7 @@ overlay over the game. The numbers come from Path of Building Community (PoE2), 
 
 ## First steps
 
-1. Start the app and open Settings. Under Engine, press Download (about 400 MB, once).
+1. Start the app and open Settings. Under Engine, press Download (about 5 MB, once).
 2. Add a pair: your character, your build (a Path of Building save or code) and your guide (a
    `.build` file from the game's BuildPlanner folder, or a Path of Building code).
 3. Set the game to Windowed Fullscreen and play. Copy an item with Ctrl+C.

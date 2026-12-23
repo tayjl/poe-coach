@@ -37,6 +37,24 @@ REFUSALS = {
     "unread": "Path of Building can't read this line: {}",
     "grants": "Path of Building has no number for {}, which it grants.",
     "stage": "The answer depends on your level, which isn't known yet.",
+    "not_copied": "Copy the gear you wear first: {}.",
+    "passives": "The answer depends on passives the game's log doesn't show.",
+}
+# What the numbers rest on when there is no PoB build and nobody has seen it in the game
+ASSUMED = {
+    "passives": "Some passives are from your guide",
+    "attributes": "Attribute picks are a guess",
+    "gems": "Your gems aren't confirmed",
+    "gear": "Your other weapon set isn't copied",
+    "jewels": "Your jewels aren't counted",
+}
+_HANDS = {
+    "Weapon 1": "main hand",
+    "Weapon 2": "off hand",
+    "Weapon 1 Swap": "main hand of set 2",
+    "Weapon 2 Swap": "off hand of set 2",
+    "Weapon 1 Set 3": "main hand of set 3",
+    "Weapon 2 Set 3": "off hand of set 3",
 }
 _SIDE_LOSSES = {
     "mana": "mana",
@@ -75,8 +93,16 @@ def condition(name: str) -> str:
     return re.sub(r"(?<=[a-z])(?=[A-Z])", " ", name).replace(":", " ").lower()
 
 
+def unseen(f: Finding) -> str:
+    """The worn gear nobody has copied: "Helmet and 3 more"."""
+    more = f" and {f.after - 1:.0f} more" if f.after and f.after > 1 else ""
+    return f"{_HANDS.get(f.subject, f.subject)}{more}"
+
+
 def refusal(f: Finding) -> str:
     text = REFUSALS.get(f.code, REFUSALS["no_numbers"])
+    if f.code == "not_copied":
+        return text.format(unseen(f))
     return text.format(f.subject or "your main skill")
 
 
@@ -133,6 +159,8 @@ def sentence(f: Finding) -> str:
             return "Your build is on the old 0.5 tree."
         case "old_gear":
             return f"Your gear is from level {f.before:.0f}."
+        case "assumed":
+            return f"{ASSUMED[who]}."
         case "calibration":
             return "Path of Building and the game disagree about your character."
     return ""

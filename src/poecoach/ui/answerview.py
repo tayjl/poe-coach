@@ -119,6 +119,16 @@ REFUSALS = {
     "grants": ("No number for {}", "Path of Building gives {} no number"),
     "stage": ("Set your stage", "The answer depends on your stage"),
     "other_set": ("In your other weapon set", "Only your active weapon set is compared"),
+    "not_copied": ("Copy your worn gear first", "Not seen yet: {}"),
+    "passives": ("Import your build", "It depends on passives the game's log doesn't show"),
+}
+HANDS = {
+    "Weapon 1": "main hand",
+    "Weapon 2": "off hand",
+    "Weapon 1 Swap": "main hand of set 2",
+    "Weapon 2 Swap": "off hand of set 2",
+    "Weapon 1 Set 3": "main hand of set 3",
+    "Weapon 2 Set 3": "off hand of set 3",
 }
 FIX_ASK = "What would make this work?"
 FIX_LOOKING = "Trying it with your recent items"
@@ -157,6 +167,13 @@ UNCHECKED = {
     "gear_age": "gear age",
     "calibration": "calibration",
     "stage": "stage",
+}
+ASSUMED = {  # without a PoB build: what nobody has seen in the game
+    "passives": "Some passives from your guide",
+    "attributes": "Attribute picks guessed",
+    "gems": "Gems not confirmed",
+    "gear": "Other weapon set not copied",
+    "jewels": "Jewels not counted",
 }
 WOULD_BE = {"better": "Better", "worse": "Worse", "trade_off": "Trade-off", "same": "Same"}
 GATE_ORDER = ("level", "attribute", "attribute_at_least", "spirit")
@@ -310,11 +327,19 @@ def _refusal(a: Answer) -> Finding | None:
     return next((f for f in a.findings if f.role == "refuse"), None)
 
 
+def _unseen(f: Finding) -> str:
+    """The worn gear nobody has copied: "Helmet and 3 more"."""
+    more = f" and {f.after - 1:.0f} more" if f.after and f.after > 1 else ""
+    return f"{HANDS.get(f.subject, f.subject)}{more}"
+
+
 def _refusal_text(a: Answer, which: int) -> str:
     f = _refusal(a)
     words = REFUSALS.get(f.code if f else "", UNKNOWN_REFUSAL)[which]
     if "{}" not in words:
         return words
+    if f.code == "not_copied":
+        return words.format(_unseen(f))
     return words.format(f.subject) if f.subject else UNKNOWN_REFUSAL[which]
 
 
@@ -398,6 +423,8 @@ def _say(f: Finding) -> str:
             return "Empty rune sockets" if f.subject == "empty_sockets" else "Lower quality"
         case "corrupted":
             return "Can't be improved"
+        case "assumed":
+            return ASSUMED.get(str(f.subject), "")
         case "calibration":
             return "PoB and the game disagree"
         case "grants":

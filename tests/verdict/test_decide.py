@@ -296,3 +296,52 @@ def test_every_refusal_and_finding_reads_as_a_sentence():
     assert sentence(Finding("mana", "note", "mana", 10, 5)) == "Lowers your mana."
     hit = sentence(Finding("side_loss", "note", "max_hit_fire", 10, 5))
     assert hit == "Lowers your fire hit you can survive."
+
+
+@pytest.mark.parametrize(
+    ("seen", "outcome"),
+    [
+        (delta(-20, -20), Outcome.CANT_TELL),  # without the guide's passives it is Worse
+        (delta(0, 0), Outcome.BETTER),
+        (delta(30, 30), Outcome.BETTER),
+    ],
+)
+def test_passives_only_the_guide_knows_of_never_decide_better_or_worse(seen, outcome):
+    check = Check((delta(20, 20),), assumed=("passives",), logged=Check((seen,)))
+    a = decide(RARE, WHO, Guide(), check=check).answer
+    assert a.outcome is outcome
+    if outcome is Outcome.CANT_TELL:
+        assert a.findings[0].code == "passives"
+
+
+def test_the_slot_an_item_goes_in_must_be_better_there_too():
+    check = Check(
+        (delta(20, 20, "Ring 1"), delta(-10, -10, "Ring 2")),
+        assumed=("passives",),
+        logged=Check((delta(-20, -20, "Ring 1"), delta(15, 15, "Ring 2"))),
+    )
+    assert decide(RARE, WHO, Guide(), check=check).answer.findings[0].code == "passives"
+
+
+def test_no_numbers_for_what_the_log_shows_is_no_answer():
+    check = Check((delta(20, 20),), assumed=("passives",), logged=Check(refusal="passives"))
+    assert decide(RARE, WHO, Guide(), check=check).answer.outcome is Outcome.CANT_TELL
+
+
+def test_nothing_assumed_is_ever_sure():
+    known = decide(RARE, WHO, Guide(), check=Check((delta(20, 20),), rechecks=())).answer
+    guess = Check((delta(20, 20),), rechecks=(), assumed=("gems", "gear"))
+    a = decide(RARE, WHO, Guide(), check=guess).answer
+    assert a.certainty is Certainty.LIKELY and known.outcome is a.outcome
+    assert [f.subject for f in a.findings if f.code == "assumed"] == ["gems", "gear"]
+
+
+@pytest.mark.parametrize(("asks", "checked"), [({"str": 50}, True), ({}, False)])
+def test_a_guessed_attribute_split_blocks_nothing(asks, checked):
+    item = dataclasses.replace(RARE, requirements={"level": 20, **asks})
+    short = {"str": (10, 10), "dex": (0, 0), "int": (0, 0)}  # two choices could cover it
+    d = dataclasses.replace(delta(20, 20), attributes=short, attributes_unaided=short)
+    check = Check((d,), assumed=("attributes",), attribute_guesses=2)
+    a = decide(item, WHO, Guide(), check=check).answer
+    assert a.outcome is Outcome.BETTER
+    assert ("attribute_check" in {f.code for f in a.findings}) is checked

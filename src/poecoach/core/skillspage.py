@@ -140,6 +140,15 @@ def _entries(stage: Stage | None, level: int | None) -> list[Skill]:
     return out
 
 
+def current_skills(stage: Stage | None, level: int) -> list[Skill]:
+    """The stage's skills a character of `level` should have now, each once."""
+    out: dict[str, Skill] = {}
+    for s in _entries(stage, level):
+        if not _is_later(s, level):
+            out.setdefault(_tail(s.id), s)
+    return list(out.values())
+
+
 def _pair(
     entries: Sequence[Skill], haves: Sequence[_Have]
 ) -> tuple[dict[int, Skill | None], list[Skill]]:

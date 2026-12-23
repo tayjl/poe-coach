@@ -65,6 +65,9 @@ _RANK = {
 }
 
 
+_PER_ATTRIBUTE_PASSIVE = 5
+
+
 @dataclass(frozen=True)
 class Resist:
     before: float
@@ -136,6 +139,9 @@ class Facts:
     lower_quality: bool | None = None  # than the worn item
     grants: tuple[str, ...] | None = None
     unvalued_grant: str | None = None  # something the build uses that PoB gives no number for
+    assumed: tuple[str, ...] = ()  # keys of explain.ASSUMED: no Sure on what nobody has seen
+    attribute_guesses: int = 0  # Attribute passives whose choice nobody knows
+    unseen: tuple[str, ...] = ()  # worn slots nobody has copied (refusal "not_copied")
 
 
 def answer(facts: Facts) -> Answer:
@@ -171,6 +177,8 @@ def _refusal(f: Facts, wanted: bool) -> Finding | None:
         return no("other_set")
     if f.unidentified:
         return no("unidentified")
+    if f.refusal == "not_copied" and f.unseen:
+        return Finding("not_copied", "refuse", f.unseen[0], after=len(f.unseen))
     if f.refusal:
         return no(f.refusal)
     if not f.slots:
@@ -322,6 +330,16 @@ def _shortfalls(f: Facts, s: SlotFacts) -> tuple[list[Finding], list[Finding]]:
         before, after = low
         code = "attribute" if high == low else "attribute_at_least"
         check = Finding("attribute_check", "note", name)
+        if f.attribute_guesses:  # only what no other choice could cover blocks it
+            have, asked = (s.attribute_totals or {}).get(name), (asks or {}).get(name)
+            own = after if after > before else 0
+            if asked and have is not None:  # PoB asks what the base does, the text what it says
+                own = max(own, asked - have)
+            if (short := own - _PER_ATTRIBUTE_PASSIVE * f.attribute_guesses) > 0:
+                gates.append(Finding("attribute_at_least", "gate", name, 0, short))
+            elif (after or high is None or high[1]) and (after > before or asked):
+                warnings.append(check)
+            continue
         if after > before:
             gates.append(Finding(code, "gate", name, before, after))
             continue
@@ -388,6 +406,7 @@ def _solid_ground(f: Facts, s: SlotFacts, wanted: bool) -> bool:
         and s.spirit[0] == 0
         and not f.calibration_mismatch  # the plan asks for no *known* mismatch
         and not f.old_tree
+        and not f.assumed
         and f.other_character is None
         and not s.ignored
         and f.empty_sockets is False
@@ -437,6 +456,7 @@ def _notes(f: Facts, s: SlotFacts) -> list[Finding]:
     notes = [Finding("ignored", "note", name) for name in s.ignored]
     if f.old_tree:
         notes.append(Finding("old_tree", "note"))
+    notes += [Finding("assumed", "note", name) for name in f.assumed]
     for key in MEASURED:
         before, after = (s.measured or {}).get(key, (None, None))
         if before is not None and (after is None or after < before):

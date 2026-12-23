@@ -21,6 +21,7 @@ from poecoach.core.pairs import PairError, PairSource, PairState
 from poecoach.core.services import LevelHistory, LevelPoint, PageData
 from poecoach.core.skillspage import SkillsPage
 from poecoach.guide.quests import quests
+from poecoach.ui.guidepicker import GuidePicker
 from poecoach.ui.levelplot import LevelPlot
 from poecoach.ui.main_window import MainWindow
 from poecoach.ui.progress import (
@@ -291,9 +292,9 @@ def test_no_guide(qtbot):
     assert page.no_guide.text() == "No guide chosen"
     assert page.guide_button.text() == "Choose guide"
     targets = []
-    page.open_pairs.connect(targets.append)
+    page.choose_guide.connect(lambda: targets.append(1))
     page.guide_button.click()
-    assert targets == [services.state.pair.id]
+    assert targets == [1]
 
 
 @pytest.mark.parametrize("size", [(1180, 760), (960, 640)])
@@ -439,15 +440,15 @@ def test_words_at_rest_and_deaths_only_in_the_level_band(qtbot, band):
     assert isinstance(page.level, LevelPlot)
 
 
-def test_the_window_opens_pairs_from_the_guide_button(qtbot):
+def test_the_window_opens_the_picker_from_the_guide_button(qtbot):
     services = Fake()
     window = MainWindow(services)
     qtbot.addWidget(window)
     (page,) = window.findChildren(ProgressPage)
-    opened = []
-    window.settings.pairs.edit = opened.append
     page.guide_button.click()
-    assert window.tabs.currentWidget() is window.settings and opened == [services.state.pair.id]
+    (picker,) = window.findChildren(GuidePicker)
+    assert picker.isVisible() and picker.pair_id == services.state.pair.id
+    picker.close_button.click()
 
 
 def test_the_rows_answer_for_the_pair_they_were_made_for_after_a_resize(qtbot):

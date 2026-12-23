@@ -43,7 +43,7 @@ def next_runs(
     # another class's or ascendancy's start is never something to take
     missing = {n for n in set(want) - held if n not in graph.nodes or not is_start(graph.nodes[n])}
     # before holding any back: a node that only has to wait is not one without a route
-    reachable = {n for n, _ in _walk(graph, owned, missing | loose, ascendancy)}
+    reachable = {n for n, _ in walk(graph, owned, missing | loose, ascendancy)}
     pending = {
         n for n in reachable & missing if level is None or want[n] is None or want[n] <= level
     }
@@ -51,7 +51,7 @@ def next_runs(
     while pending:
         prev: dict[int, int] = {}
         end = None
-        for node, parent in _walk(graph, owned, pending | loose, ascendancy):
+        for node, parent in walk(graph, owned, pending | loose, ascendancy):
             prev[node] = parent
             if node not in pending:
                 continue  # already held
@@ -73,7 +73,7 @@ def next_runs(
     return Advice(tuple(runs), len(missing - reachable))
 
 
-def _walk(
+def walk(
     graph: TreeGraph, owned: set[int], allowed: set[int], ascendancy: str | None
 ) -> Iterator[tuple[int, int]]:
     """Breadth first from `owned` through `allowed` nodes only, as (node, the one before it).

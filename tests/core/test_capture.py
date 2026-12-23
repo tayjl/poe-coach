@@ -6,9 +6,10 @@ from pathlib import Path
 import pytest
 
 from poecoach.calc.compose import ComposeError
-from poecoach.core.services import CardStatus, Services, SourceChoice
+from poecoach.core import ownstore
+from poecoach.core.services import CardStatus, PairError, Services, SourceChoice
 from poecoach.ingest.pobcode import encode_pob_code
-from poecoach.ingest.pobxml import read_pob_xml
+from poecoach.ingest.pobxml import PobGem, read_pob_xml
 
 FIX = Path(__file__).parents[1] / "fixtures"
 JANE = (FIX / "pob" / "jane_lich.xml").read_text(encoding="utf-8")
@@ -113,13 +114,52 @@ def test_a_jewel_without_one_free_socket_waits_for_the_tree(svc, monkeypatch):
     assert svc.capture_item(JEWEL, slot="Helmet").reason_code == "wrong_slot"
 
 
-def test_a_gem_copy_is_gem_later_and_leaves_the_slot_open(svc):
+def test_a_copied_gem_goes_to_the_gems_and_leaves_the_slot_open(svc):
     svc.capture_begin()
     r = svc.capture_item(GEM)
-    assert (r.ok, r.reason_code, r.slot) == (False, "gem_later", None)
-    assert r.message == "Gems aren't captured yet. Your skills come from your PoB code or guide."
-    assert r.next.slot == "Weapon 1"
+    assert (r.ok, r.reason_code, r.slot, r.next.slot) == (True, "gem", None, "Weapon 1")
+    assert r.message == "Essence Drain, level 12."  # 3 of its 15 levels come from gear
     assert _rows(svc, "SELECT COUNT(*) FROM captured_gear") == [(0,)]
+    assert not svc.own_gems().mine  # nobody said it is the only one
+    assert svc.own_gems().groups == ((PobGem("Essence Drain", "", 12, True, 0),),)
+    svc.set_own_gems(svc.own_gems().groups)
+    assert svc.own_gems().mine
+    svc.capture_item(GEM.replace("12 Levels", "14 Levels"))
+    ((gem,),) = svc.own_gems().groups
+    assert gem.level == 14 and svc.own_gems().mine
+    svc.set_own_gems(None)
+    assert svc.own_gems() is None  # no guide to start from
+
+
+def test_a_gem_that_is_no_skill_and_a_pob_build(svc):
+    support = GEM.replace("Essence Drain", "Rapid Attacks I")
+    assert svc.capture_item(support).reason_code == "not_skill"
+    assert svc.capture_item(_item("25")).reason_code == "not_skill"  # an uncut gem
+    svc.paste_pob_code(encode_pob_code(JANE))
+    assert svc.capture_item(GEM).reason_code == "gem_from_pob"
+    assert svc.own_gems() is None
+    with pytest.raises(PairError):
+        svc.set_own_gems(())
+
+
+def test_nothing_worn_is_kept_until_something_is(svc):
+    def empty():
+        return ownstore.empty_slots(svc._db, svc._character_id())
+
+    svc.capture_begin()
+    before = svc.verdict_basis
+    assert svc.nothing_worn("Weapon 1").slot == "Weapon 2"
+    svc.capture_begin()  # which forgets what was only skipped
+    assert empty() == {"Weapon 1"} and svc.verdict_basis != before
+    assert svc._next_needed().slot == "Weapon 2"
+    svc.nothing_worn("Helmet")
+    svc.capture_item(_item("13"), slot="Helmet")
+    assert empty() == {"Weapon 1"}
+    svc.nothing_worn("Helmet")
+    assert "Helmet" not in svc._worn_items() and "Helmet" in empty()
+    with pytest.raises(PairError):
+        svc.nothing_worn("Belt", pair_gen=-1)
+    assert "Belt" not in empty()
 
 
 def test_text_that_is_not_an_item_and_items_with_no_slot(svc):
@@ -272,6 +312,8 @@ def test_gear_alone_is_a_clear_incomplete_not_a_crash(svc):
     assert e.value.code == "incomplete"
     xml, reason, code = svc._build_for_engine()
     assert (xml, code) == (None, "incomplete") and reason == str(e.value)
+    svc.refresh_build_stats()
+    assert svc.build_stats_error() is None  # the engine didn't fail
 
 
 def test_build_for_engine_keeps_the_compose_error_code(svc, monkeypatch):

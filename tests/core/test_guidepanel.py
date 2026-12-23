@@ -311,6 +311,22 @@ def test_numbers(kw, numbers):
     assert _panel(**kw).numbers == numbers
 
 
+@pytest.mark.parametrize(
+    ("kw", "own", "answers"),
+    [
+        ({"has_build": False}, True, True),  # from the log, the guide and copied gear
+        ({"has_build": False, "stats": None}, None, False),
+        ({"has_build": False, "stats_error": "boom"}, False, False),
+        ({"has_build": False, "engine_state": "not_installed"}, None, False),
+        ({"stats": None}, None, False),
+        ({}, None, True),
+    ],
+)
+def test_items_can_be_judged_without_a_pob_build(kw, own, answers):
+    panel = _panel(**kw)
+    assert (panel.own_numbers, panel.answers) == (own, answers)
+
+
 # -- counts and steps --------------------------------------------------------------------
 
 

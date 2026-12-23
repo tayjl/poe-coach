@@ -2,7 +2,7 @@
 
 Last updated: 2026-12-23. Plan: [docs/design/architecture.md](design/architecture.md) §6.
 
-**Git:** `main` was pushed to `origin` on 2026-12-23 (`62b1f21`). Newer than that and not committed: the guide fixes below. Commit, push and deletion each need the owner's yes.
+**Git:** `main` is pushed to `origin` up to S1 to S3 of [the easier plan](design/easier-plan.md) (2026-12-23). Commit, push and deletion each need the owner's yes.
 
 **Goal:** a public Mobalytics replacement for PoE2: a Windows app plus an in-game overlay, for players with one monitor. The decision engine ("better or worse?") is the core.
 
@@ -36,11 +36,14 @@ Decided by the agent, open to a no:
 | Overlay O1 to O6: Next, Gear, Skills, Tree, strip, settings, the engine's answer ([plan](design/overlay/build-plan.md) §6) | `ui/overlay*.py`, `core/guidepanel.py` |
 | "Change stage" with "Set by you" on every page, the card and the overlay | `Services.set_stage_pin`, `ui/progress.py` |
 | Guide fixes (2026-12-23), tried on a real Mobalytics and a real Maxroll guide: every flask and charm slot, all listed stats, uniques first in Next, "Ready for Endgame? Change stage", Maxroll's markup, "Uniques" on the Progress page | `ingest/buildfile.py`, `guide/stages.py`, `core/guidepanel.py`, `ui/uniques.py` |
+| S1: add a downloaded guide zip to the game on a click; updates ask first and keep the old files | `guide/download.py`, `ui/guidepicker.py` |
+| S2: the engine is a 5.3 MiB download, each file checked against a pinned hash; the full zip is the way back | `engine/manager.py`, `engine/engine_files.json` |
+| S3: item answers without a PoB build, from the log, the guide and copied gear. No screens yet for the player's gems and attributes | `core/ownbuild.py`, `core/ownstore.py`, `Services.check_item` |
 | Prices from poe2scout, "Search on trade" opens the browser | `pricing/`, `ui/prices.py` |
 | Ask tab: the player's own AI program or API key ([docs/ai.md](ai.md)) | `ai/`, `ui/ask.py`, `ui/ai_settings.py` |
 | CLI, MCP server and OpenCode skill ([docs/opencode.md](opencode.md)) | `cli/`, `tools.py`, `integrations/` |
 | App bundle, installer script, release workflow ([docs/packaging.md](packaging.md)) | `packaging/`, `.github/workflows/release.yml` |
-| Database schema 13 (0013: AI chats); shared JSON `poecoach/5` | `storage/migrations/` |
+| Database schema 14 (0014: what a player says about a character without a PoB build); shared JSON `poecoach/5` | `storage/migrations/` |
 
 Not built on purpose: the labelled rare estimate (2.11), the `oauth_ggg` stub (GGG's registration is closed), contributor files (after the first release), blind labels (engine step 10, needs a public test version).
 
@@ -50,7 +53,7 @@ Not built on purpose: the labelled rare estimate (2.11), the `oauth_ggg` stub (G
 
 | Command | Result |
 |---|---|
-| `uv run pytest -q` (all of it, `pob` and the benchmark included; 15 to 20 min) | 5042 passed, 34 skipped, 1 expected failure |
+| `uv run pytest -q` (all of it, `pob` and the benchmark included; 15 to 20 min) | 5227 passed, 34 skipped, 1 expected failure |
 | `uv run ruff check .` and `uv run ruff format --check .` | pass |
 | `packaging\build.ps1 -Engine ...` (packaged app as a made-up player, with a check on PoB) | pass; no installer, Inno Setup isn't on this PC |
 
@@ -75,7 +78,7 @@ The last row can't be called met or missed: the two runs differ by more than the
 
 ## Waiting on the owner
 
-1. **Try the overlay in the real game** (lists in the [build plan](design/overlay/build-plan.md), O0 and §9). The first question is whether the game ignores clicks on the panel. Trial copy: `C:\poe-trial\try-poe-coach-5.ps1`.
+1. **Try the overlay in the real game** (lists in the [build plan](design/overlay/build-plan.md), O0 and §9). The first question is whether the game ignores clicks on the panel. Trial copy: `C:\poe-trial\try-poe-coach-6.ps1`.
 2. Trial answers still open: Skills marks, tree smoothness, main skill pick, card speed, level 11 stage, "Real database unchanged".
 
 ## Not verified
@@ -91,7 +94,7 @@ In the real game:
 On real machines:
 
 - The installer: Inno Setup isn't on this PC, so only the folder was built and checked. Clean PC checklist: [docs/packaging.md](packaging.md).
-- SmartScreen and Defender with unsigned files; the 402 MiB engine download; Credential Manager from the packaged app.
+- SmartScreen and Defender with unsigned files; the engine download (5 MiB since 2026-12-23) on a clean or slow PC; Credential Manager from the packaged app.
 - Mixed monitor scaling; the tray icon at 16 px.
 
 With outside services:
@@ -109,4 +112,11 @@ With outside services:
 - Guide websites (Maxroll, Mobalytics) are not fetched. Use their `.build` export or a PoB code.
 - The CLI "database is busy" message also covers other SQLite errors.
 - Engine status checks that files exist but does not re-hash them.
+- Without a PoB build, from the review of S3: the stats on the Character page also show while gear is missing, so resistances look too low (S4 asks for gear first); a late log and a guide that both lack Giant's Blood take an off hand that wasn't copied for empty; with only weapon set 2 copied, nobody asks for set 1.
+- After a remake, the first new thing said (a gem, an empty slot, an attribute count) drops all that was said about the old character, so "keep" then brings back only its gear.
+- A passive taken right after a restart, before the log names anyone, keeps the "some passives" note for good, although it is counted. With two characters of one class, a respec at that moment also puts a doubt on the other one.
+- An update of a guide without a link that renames one stage leaves the old stage file there, and the guide then splits into single files.
+- Without a PoB build: jewels aren't counted (the card says so), "Best stats" is off while passives are assumed, and so is "What would make this work?".
+- Guides without a link are told apart by title only. A renamed one is added beside the old one, never in its place.
+- A character that followed the guide selected in the game stays with the updated guide after an update, and no longer follows a later choice in the game.
 - Starting the app again in the few seconds an older copy takes to quit opens no window. Start it once more.

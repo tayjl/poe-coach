@@ -455,7 +455,8 @@ def write_skills(xml: str, groups: Sequence[Sequence[PobGem]]) -> str:
     for group in groups:
         skill = ET.SubElement(scope, "Skill", enabled="true", mainActiveSkill="1")
         for g in group:
-            gem = ET.SubElement(skill, "Gem", nameSpec=g.name, level=str(g.level or 1), quality="0")
+            gem = ET.SubElement(skill, "Gem", nameSpec=g.name, level=str(g.level or 1))
+            gem.set("quality", str(g.quality or 0))
             gem.set("enabled", "true" if g.enabled else "false")
             gem.set("enableGlobal1", "true")
             gem.set("enableGlobal2", "true")

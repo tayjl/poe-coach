@@ -934,6 +934,7 @@ class CharacterView(QWidget):
         self.tip.clear_requested.connect(self._clear)
         self.tip.best_requested.connect(self._show_best_stats)
         self.banner.skip_requested.connect(self._skip)
+        self.banner.empty_requested.connect(self._nothing_there)
         self.banner.done_requested.connect(self.end_capture)
         esc = QShortcut(QKeySequence(Qt.Key.Key_Escape), self)
         esc.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
@@ -1605,6 +1606,9 @@ class CharacterView(QWidget):
             len(order) if many else None,
         )
         self.banner.set_note("")
+        pair = getattr(self._services.pair_state(), "pair", None)
+        no_pob = pair is not None and (pair.build is None or pair.build.kind == "planner")
+        self.banner.empty.setVisible(no_pob)
         self.banner.show()
         self._fit_ledger()  # the banner's height follows its text
         self.banner.setFocus()
@@ -1642,8 +1646,8 @@ class CharacterView(QWidget):
         if not result.ok:
             self.banner.set_note(result.message, error=True)
             return True
-        if (result.slot or "").startswith("Jewel:"):
-            self.banner.set_note(result.message)  # a jewel is stored, but the walk stays here
+        if result.slot is None or result.slot.startswith("Jewel:"):
+            self.banner.set_note(result.message)  # a gem or jewel is kept; the walk stays here
             return True
         self._views = {v.slot: v for v in self._services.character_slots()}
         sv = self._view_of(slot)
@@ -1661,6 +1665,19 @@ class CharacterView(QWidget):
             self.end_capture()
         else:
             self._show_capture_slot()
+
+    def _nothing_there(self) -> None:
+        if self._cap is None:
+            return
+        try:
+            self._services.nothing_worn(self._current(), pair_gen=self._cap["gen"])
+        except PairError as e:
+            self.banner.set_note(str(e), error=True)
+        except sqlite3.OperationalError:
+            self.banner.set_note(NOT_SAVED, error=True)
+        else:
+            self._cap["got"] += 1
+            self._advance()
 
     def _skip(self) -> None:
         if self._cap is not None:
