@@ -1,6 +1,7 @@
 """The certainty checks on the real engine: conditions switched on, and the worn runes and quality
 on the new item (decision-engine plan, step 7)."""
 
+import queue
 import re
 
 import pytest
@@ -123,7 +124,7 @@ def test_everything_is_put_back_also_after_an_error(pob_client):
         _unchanged(pob_client.eval_item(slot, worn))
 
 
-def test_after_a_timeout_the_build_is_the_same(tmp_path):
+def test_after_a_timeout_the_build_is_the_same(tmp_path, monkeypatch):
     manager = EngineManager()
     status = manager.status()
     if status.state not in ("ready", "update_available") or not status.active_version:
@@ -132,11 +133,14 @@ def test_after_a_timeout_the_build_is_the_same(tmp_path):
     try:
         client.load(JANE)
         before = client.stats(recalc=True)
-        client._op_timeout = 0.0001
+
+        def too_slow(*_a, **_k):  # a tiny real limit is a race: PoB can win it
+            raise queue.Empty
+
+        monkeypatch.setattr(client._lines, "get", too_slow)  # the next worker has its own
         with pytest.raises(EngineError) as e:
             client.eval_item("Ring 1", ring(CONDITIONAL[0][0]), conditions=["LowLife"])
         assert e.value.code == "timeout"
-        client._op_timeout = 30.0
         assert client.stats(recalc=True) == before
     finally:
         client.close()

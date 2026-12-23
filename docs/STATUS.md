@@ -2,7 +2,7 @@
 
 Last updated: 2026-12-23. Plan: [docs/design/architecture.md](design/architecture.md) §6.
 
-**Git:** everything below is committed on `main` (the commit after `b4cfe04`), 5 commits ahead of `origin/main` (`7f4afce`), not pushed. Commit, push and deletion each need the owner's yes.
+**Git:** `main` was pushed to `origin` on 2026-12-23 (`d2760fd`). Newer than that: the unused trade search code is deleted. Commit, push and deletion each need the owner's yes.
 
 **Goal:** a public Mobalytics replacement for PoE2: a Windows app plus an in-game overlay, for players with one monitor. The decision engine ("better or worse?") is the core.
 
@@ -15,7 +15,7 @@ Last updated: 2026-12-23. Plan: [docs/design/architecture.md](design/architectur
 - A unique the guide wants leads the verdict. Otherwise the engine leads and the guide's line sits below.
 - No PoB numbers means "Can't tell", never a rough verdict. No public accuracy claims.
 - Wrong weapon, but the skill still works from the other weapon set (2026-12-23): show the lower DPS. "Stops" only when no weapon set can use the skill.
-- No trade search inside the app (2026-12-23). "Search on trade" opens the browser. `pricing/trade_optin.py` is unused and can go once the owner agrees to delete it.
+- No trade search inside the app (2026-12-23). "Search on trade" opens the browser. The code for it is deleted; the empty `trade_searches` table stays, as removing it would need a migration.
 - Parallel work, one review per batch; a separate review only for wrong answers, wrong gear or data loss.
 
 Decided by the agent, open to a no:
@@ -74,11 +74,8 @@ The last row can't be called met or missed: the two runs differ by more than the
 
 ## Waiting on the owner
 
-1. **Yes or no to pushing** the 5 local commits.
-2. **Try the overlay in the real game** (lists in the [build plan](design/overlay/build-plan.md), O0 and §9). The first question is whether the game ignores clicks on the panel. Trial copy: `C:\poe-trial\try-poe-coach-4.ps1`.
-3. Delete the unused trade search code (`pricing/trade_optin.py` and its tests)?
-4. Trim `docs/design/visual-v4` (37 MB in git)?
-5. Trial answers still open: Skills marks, tree smoothness, main skill pick, card speed, level 11 stage, "Real database unchanged".
+1. **Try the overlay in the real game** (lists in the [build plan](design/overlay/build-plan.md), O0 and §9). The first question is whether the game ignores clicks on the panel. Trial copy: `C:\poe-trial\try-poe-coach-4.ps1`.
+2. Trial answers still open: Skills marks, tree smoothness, main skill pick, card speed, level 11 stage, "Real database unchanged".
 
 ## Not verified
 

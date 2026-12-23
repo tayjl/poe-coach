@@ -83,14 +83,12 @@ def send(
     url: str,
     opener: Opener | None = None,
     headers: Mapping[str, str] | None = None,
-    data: bytes | None = None,
 ) -> Response:
-    """GET (or POST when `data` is given). Any HTTP status is a Response, 304 and 4xx included."""
+    """GET. Any HTTP status is a Response, 304 and 4xx included."""
     if not url.startswith("https://"):
         raise ValueError("only https is allowed")
     req = urllib.request.Request(
         url,
-        data=data,
         headers={
             "User-Agent": USER_AGENT,
             "Accept": "application/json",

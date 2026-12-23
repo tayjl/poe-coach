@@ -1,4 +1,4 @@
-"""The price tables: `prices`, `http_cache` and `trade_searches` (migration 0001).
+"""The price tables: `prices` and `http_cache` (migration 0001).
 
 How the columns are used:
 - `http_cache.etag` holds the ETag, or the Last-Modified date when a source sends no ETag.
@@ -135,13 +135,3 @@ class PriceCache:
             "SELECT league FROM prices WHERE source = ? ORDER BY fetched_at DESC LIMIT 1", (source,)
         )
         return rows[0][0] if rows else None
-
-    # -- opt-in trade search ------------------------------------------------------------
-
-    def record_search(
-        self, at: datetime, query_hash: str, status: int | None, rate_state: str
-    ) -> None:
-        self._run(
-            "INSERT INTO trade_searches (ts, query_hash, status, rate_state) VALUES (?, ?, ?, ?)",
-            (_text(at), query_hash, status, rate_state),
-        )

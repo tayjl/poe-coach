@@ -790,7 +790,10 @@ def _assert_stale_index(conn):
         if r["name"] == "idx_evaluations_stale"
     ]
     assert index["partial"] == 1
-    assert _plan(conn) == ["SEARCH evaluations USING INDEX idx_evaluations_stale (character_id=?)"]
+    (step,) = _plan(conn)  # newer SQLite versions say COVERING INDEX here
+    assert step.replace("COVERING ", "") == (
+        "SEARCH evaluations USING INDEX idx_evaluations_stale (character_id=?)"
+    )
 
 
 def test_v12_keeps_every_row_and_adds_the_index(conn, monkeypatch):

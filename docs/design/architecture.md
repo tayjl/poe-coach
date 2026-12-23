@@ -10,7 +10,7 @@ Local checks: the user's own PoB2 is 0.26.0. Client.txt lines confirmed: `: Jane
 
 | # | Topic | Decision |
 |---|---|---|
-| D1 | Rare prices | **First:** a value tier with a confidence level, plus a **Search on trade** button that opens the browser. No trade API calls. **Later:** an opt-in setting, **off by default**, with a clear ToS-risk warning. It sends one trade2 search per click, with no POESESSID or cookie, and follows the `X-Rate-Limit-*` and `Retry-After` headers. |
+| D1 | Rare prices | **First:** a value tier with a confidence level, plus a **Search on trade** button that opens the browser. No trade API calls. The app never searches the trade site itself (owner, 2026-12-23). |
 | D2 | PoB2 | The app **pins and manages its own PoB2 copy**, because the app is meant for other players too. It downloads a pinned release (MIT; the licence notice is kept) and checks its SHA-256. The copy is stored under the app data folder, together with the Lua runtime it needs, and is updated only when the user clicks update. The user's own PoB2 is at most an optional place to import builds from; it is never run. |
 | D3 | Card trigger | The card pops up on every item Ctrl+C while PoE2 is focused. A setting switches to a dedicated hotkey. Ctrl+D is blocked because Exiled Exchange 2 uses it. |
 | D4 | AI | Both directions. **First:** OpenCode calls the app's CLI through a skill shipped in the repo. **Later:** the in-app Ask tab runs OpenCode. |
@@ -91,7 +91,7 @@ src/poecoach/
   storage/    db.py, migrations/0001_init.sql …
   engine/     pin.toml (version, asset URL, sha256, runtime URL+sha256, licence path), manager.py
   calc/       worker/ (headless.lua, worker.py), engine.py, compare.py, statrank.py (best stats), pairs_search.py (a second item)
-  pricing/    scout.py, cache.py, http.py, service.py, rare.py, tradelink.py, trade_optin.py (not shown in the app)
+  pricing/    scout.py, cache.py, http.py, service.py, rare.py, tradelink.py
   guide/      stages.py, lookup.py, pobguide.py, data/zones.toml
   verdict/    answer.py (the answer), certainty.py (second look), decide.py, explain.py, score.py (guide matches)
   ai/         profile.py, registry.py, resolve.py, brief.py, adapters/{agent_cli,http_chat}.py
@@ -117,15 +117,10 @@ Import rule: `ui`, `cli` and `ai` import `core.services` only. `core` imports no
 | **storage** | `%LOCALAPPDATA%/poe-coach/coach.db`; numbered SQL migrations + `schema_version`. The app is the only writer; CLI and MCP read it and send calculations through the app. |
 | **calc** | One warm worker on the active engine. A smoke test at start (a fixture build's Life within 1%). Ops: `load`, `eval_item(slot, text)` → Full DPS, EHP, resists, Spirit and attribute deltas, plus `stats`. Rings and weapon sets are checked in both slots and the better one is shown. No engine or a failure → "Rough" badge plus a reason. |
 | **calc/heuristic** | Offline, under 50 ms: guide-priority match (weight 1/rank), resist-gap closure, weapon DPS from base data. Always runs first. |
-| **pricing** | Bulk only: poe.ninja, poe2scout and the GGG exchange CDN, at most hourly per category, with ETag; values in exalts. **Rares:** `rare.py` gives a tier ("Vendor" / "Worth a check" / "Likely valuable") with a confidence level. `tradelink.py` builds a trade-site search URL that opens in the default browser. `trade_optin.py`, **off by default**: one search plus one fetch per click, honest UA, no cookie, waits as `X-Rate-Limit-*` and `Retry-After` say, and turns itself off for the session after a 429. |
+| **pricing** | Bulk only: poe.ninja, poe2scout and the GGG exchange CDN, at most hourly per category, with ETag; values in exalts. **Rares:** `rare.py` gives a tier ("Vendor" / "Worth a check" / "Likely valuable") with a confidence level. `tradelink.py` builds a trade-site search URL that opens in the default browser. |
 | **guide** | Stage pick: act from the log → stage → level_interval; a user pin overrides. Diff: passives, gems and supports, slot priorities, resist gaps. The penalty TOML is editable: A1 0, A2 −10, A3 −20, A4 −30, A5/A6 unverified for 1.0, endgame −60, chaos excluded. Output: at most 3 next actions, in this order: cap gaps → gems → Spirit/attributes → passives → weakest slot. |
 | **ai** | See below. |
-| **ui** | Tray (always running, optional start with Windows) and the card. Now panel: character, level, act, stage, 3 next actions, resist gap bars, deaths this session, snapshot age, engine status. Settings → Prices (opt-in), Engine, Card trigger, AI. |
-
-**Opt-in wording (Settings → Prices):**
-- Toggle label: "Check rare prices from inside poe-coach (experimental)".
-- Help text, always visible: "Off: Search on trade opens the trade site in your browser. On: poe-coach runs one search on the official trade site each time you click. GGG doesn't document this for apps, so it may stop working or be limited, and using it is at your own risk. poe-coach never uses your login and waits when the site asks it to."
-- Turning it on shows that text in a confirm dialog with the buttons `Turn on` and `Keep off`.
+| **ui** | Tray (always running, optional start with Windows) and the card. Now panel: character, level, act, stage, 3 next actions, resist gap bars, deaths this session, snapshot age, engine status. Settings → Prices, Engine, Card trigger, AI. |
 
 **Storage tables (0001):**
 - `schema_version`, `settings(key, json)`, `consents`, `characters`
@@ -134,7 +129,7 @@ Import rule: `ui`, `cli` and `ai` import `core.services` only. `core` imports no
 - `engine_installs(version, path, sha256, runtime_sha256, installed_at, active, smoke_ok)`
 - `snapshots(character_id, source: code|import|planner, taken_at, engine_version, xml, stats_json)`, `snapshot_items`, `snapshot_passives`, `snapshot_gems`
 - `items_seen(hash, raw, parsed_json, ts)`, `evaluations(item_id, snapshot_id, slot, method, dps_pct, ehp_pct, res_json, verdict, reason, engine_version)`
-- `prices(source, league, category, key, value_ex, volume, fetched_at)`, `http_cache(url, etag, fetched_at, status)`, `trade_searches(ts, query_hash, status, rate_state)`
+- `prices(source, league, category, key, value_ex, volume, fetched_at)`, `http_cache(url, etag, fetched_at, status)`, `trade_searches(...)` (never used: the trade search was dropped)
 - `ai_threads`, `ai_messages`
 
 **Contract (`core/models.py`, shared by every step):**
@@ -177,7 +172,7 @@ Build order (D4):
 | Hand-written mod regex, AI CLI for translation | Mod templates generated from PoB2 data, locale tables |
 | Stage picked by level only, no passive diff, no penalty model | Act-aware stages; passive, gem and slot diffs; editable campaign penalty table; gap-first ranking |
 | One JSON blob per session, settings spread over JSON files | Normalised, versioned SQLite as the single store |
-| Per-item trade2 only, no bulk prices | Bulk ninja/scout/GGG CDN cache. Rares get a value tier and a browser link; trade2 only as an off-by-default opt-in that follows the rate limits |
+| Per-item trade2 only, no bulk prices | Bulk ninja/scout/GGG CDN cache. Rares get a value tier and a browser link; no trade2 calls |
 | Client.txt without deaths, act or Config.ini | Deaths, act, `active_builds` → guide link with no setup |
 | Nine AI CLIs required for chat | AI optional; profile registry; OpenCode skill on the CLI first, then MCP, Ask tab, SDK |
 | No snapshot freshness | "Gear snapshot 3 h old (lvl 41 → 45)" + "I equipped this" button |
@@ -208,7 +203,7 @@ Owner profiles: **database**, **backend**, **frontend**. **Parallel** = can run 
 | 0.1 to 2.10 | Built |
 | 2.11 | Not built. The answer never uses it, and "Best stats" (decision engine step 8) covers most of the need |
 | 3.1, 3.2 | Built with poe2scout as the only source; prices never change an answer |
-| 3.3 | Dropped by the owner (2026-12-23). The code and its tests are still there, unused |
+| 3.3 | Dropped by the owner (2026-12-23), code deleted |
 | 4.1, 4.2 | Covered by `core/next_steps.py`, the Progress page and the overlay, so there is no `guide/diff.py` or Guide tab |
 | 5.1 to 5.4 | Built. The SDK chat talks HTTP itself (`ai/adapters/http_chat.py`), without the vendors' packages |
 | R.1 | After the first public release |
@@ -243,7 +238,7 @@ Later plans have their own steps: tracked pairs (`tracked-pairs.md`), decision e
 | **Phase 3: prices** | | | | | |
 | 3.1 Bulk clients + cache + scheduler | backend | `pricing/ninja.py`, `scout.py`, `ggg_exchange.py`, `cache.py` | ETag 304 path; ≤ 1 fetch/h/category; offline uses cache + age | `uv run pytest -q tests/pricing` | yes, with Phase 2 (needs 1.1) |
 | 3.2 Worth line, rare tier, Search on trade link (D1 a) | backend + frontend | `pricing/rare.py`, `pricing/tradelink.py`, `ui/card.py` | Uniques/currency show ex + age; rares show a tier, never a bare number; link opens the default browser; zero trade API requests (test asserts it) | `uv run pytest -q tests/pricing/test_rare.py tests/ui/test_card.py` | no (needs 3.1, 1.6) |
-| 3.3 Opt-in trade search, off by default (D1 b) | backend + frontend | `pricing/trade_optin.py`, `ui/main_window.py` (Prices) | Off by default; confirm dialog with the exact warning; one search + fetch per click; no Cookie header (asserted); follows `X-Rate-Limit-*`/`Retry-After`; off for the session after a 429 | `uv run pytest -q tests/pricing/test_trade_optin.py` | no (needs 3.2) |
+| 3.3 Trade search in the app (D1 b) | none | none | Dropped by the owner (2026-12-23) | none | no |
 | **Phase 4: guide coach** | | | | | |
 | 4.1 Diff engine + next 3 actions | backend | `guide/diff.py` | Fixture snapshot vs ACT 3 → expected missing gems, nodes, gaps | `uv run pytest -q tests/guide` | yes, with Phase 3 (needs 2.3) |
 | 4.2 Guide tab, Now actions, deaths per session | frontend | `ui/main_window.py` | Updates on level and zone events | `uv run pytest -q tests/ui/test_now.py` | no (needs 4.1) |
@@ -264,7 +259,6 @@ Later plans have their own steps: tracked pairs (`tracked-pairs.md`), decision e
 | A PoB2 release changes its layout or Lua runtime | Pin + ADR; smoke test before activation; keep the previous engine for rollback; heuristic always works |
 | Download tampering or a changed asset | SHA-256 in `pin.toml`; release assets only, never source archives; refuse on mismatch |
 | AV/SmartScreen flags the downloaded DLL/exe | GitHub release URLs only; spike 0.2 documents the behaviour; fall back to rough verdicts |
-| Trade opt-in breaks or is rate-limited (AMBER under ToS 7i) | Off by default with a warning; follows the headers; the browser link always works |
 | Client.txt changes or isn't English; Act 5/6 penalties unverified; poe.ninja limits | One tested parser module + "log not understood" state; editable TOML marked "assumed"; hourly ETag fetches with poe2scout/GGG fallbacks |
 
 **Checks still to do** (not questions for the user):

@@ -10,5 +10,3 @@ League: Conquerors of Wraeclast.
 | `scout_currency.json` | `Currencies/ByCategory?category=currency&frequencyHours=1&referenceCurrency=exalted` |
 | `scout_uncutgems.json` | `Currencies/ByCategory?category=uncutgems&frequencyHours=1&referenceCurrency=exalted` |
 | `scout_uniques_accessory.json` | `Uniques/ByCategory?category=accessory` |
-
-The trade site answers in `tests/pricing/test_trade_optin.py` are synthetic: that API was never called.
