@@ -535,6 +535,7 @@ source = { editable = "." }
 dependencies = [
     { name = "keyring" },
     { name = "pyside6" },
+    { name = "truststore" },
 ]
 
 [package.optional-dependencies]
@@ -557,6 +558,7 @@ requires-dist = [
     { name = "keyring", specifier = ">=25.7.0" },
     { name = "mcp", marker = "extra == 'mcp'", specifier = ">=2.4.1" },
     { name = "pyside6", specifier = ">=6.12.1" },
+    { name = "truststore", specifier = ">=0.10.5" },
 ]
 provides-extras = ["mcp"]
 

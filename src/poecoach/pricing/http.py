@@ -44,12 +44,14 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
         return None  # a 3xx comes back as a plain status, so we only ever talk to the host we chose
 
 
-# build_opener adds no cookie handler, so a Set-Cookie answer is never stored or sent back.
-_OPENER = urllib.request.build_opener(_NoRedirect)
+def _opener() -> urllib.request.OpenerDirector:
+    # build_opener adds no cookie handler, so a Set-Cookie answer is never stored or sent back. Not
+    # made at import: newer Pythons choose then who checks the certificates (see ui/app.py).
+    return urllib.request.build_opener(_NoRedirect)
 
 
 def _open(req: urllib.request.Request) -> AbstractContextManager[Any]:
-    return _OPENER.open(req, timeout=_READ_TIMEOUT)
+    return _opener().open(req, timeout=_READ_TIMEOUT)
 
 
 def conditional(validator: str | None) -> dict[str, str]:

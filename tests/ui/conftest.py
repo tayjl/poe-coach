@@ -185,6 +185,8 @@ class FakeServices:
         self.equipped: list[tuple[str, str]] = []
         self.pair_gens: list[int | None] = []
         self.replaced: list[tuple[str, str]] = []
+        self.reports: list[tuple[str, str, str, int | None]] = []
+        self.report_error: Exception | None = None
         self.verdict_basis: tuple[Any, ...] = ()  # core: moves when a verdict's basis does
         self.sync_result = "unchanged"
         self.saves: list[Path] = []
@@ -385,6 +387,12 @@ class FakeServices:
         self._refuse_empty(item_text)
         self.equipped.append((slot, item_text))
         self.pair_gens.append(pair_gen)
+
+    def save_report(self, item_text, shown, said, note="", *, pair_gen) -> Path:
+        self.reports.append((item_text, said, note, pair_gen))
+        if self.report_error:
+            raise self.report_error
+        return Path("C:/Users/x/Downloads/poe-coach-report-1.txt")
 
     def confirm_worn_replacement(
         self,

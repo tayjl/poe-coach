@@ -53,6 +53,10 @@ Third-party software and data
   Copyright (c) The Qt Company Ltd. and other contributors. Used unmodified, as separate DLLs
   that can be replaced; the installed app has the licence texts in its `licences` folder.
 
+- truststore, MIT licence. https://github.com/sethmlarson/truststore
+  Copyright (c) 2022 Seth Michael Larson. Lets Windows check the certificates of the servers the
+  app downloads from.
+
 - Vollkorn (Regular, Medium, SemiBold), SIL Open Font License 1.1, bundled in
   src/poecoach/ui/fonts/ with its licence text (OFL-vollkorn.txt). Copyright 2017 The
   Vollkorn Project Authors, https://github.com/FAlthausen/Vollkorn-Typeface. The three static

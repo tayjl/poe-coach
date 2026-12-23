@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import logging
 import sqlite3
+import ssl
 import sys
 import threading
 from dataclasses import replace
@@ -10,6 +11,7 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
+import truststore
 from conftest import CardResult, bar, fast, item_name, make_pair, ok
 from PySide6.QtCore import QPoint, QRect, Qt, QThreadPool, QTimer
 from PySide6.QtGui import QScreen
@@ -674,6 +676,27 @@ def test_a_second_copy_wakes_the_first_and_leaves(monkeypatch, qtbot, tmp_path):
     assert other  # another data folder is another app
     for handle in (first, other):
         real_win32._kernel32.CloseHandle(handle)
+
+
+def test_windows_checks_the_certificates_of_what_the_app_fetches(monkeypatch):
+    """Python alone knows only the roots Windows has fetched before: on a new PC almost none."""
+    seen = []
+
+    def boom():
+        seen.append(ssl.create_default_context())  # as urllib does for every https address
+        raise sqlite3.DatabaseError
+
+    monkeypatch.setattr("poecoach.core.services.Services", boom)
+    monkeypatch.setattr(app_module.real_win32, "claim_instance", lambda *_a, **_kw: 0)
+    monkeypatch.setattr(app_module, "start_log", lambda _folder: None)
+    monkeypatch.setattr(app_module, "QApplication", MagicMock())
+    monkeypatch.setattr(app_module, "load_fonts", lambda: [])
+    monkeypatch.setattr(app_module, "QMessageBox", MagicMock())
+    try:
+        app_module.main([])
+    finally:
+        truststore.extract_from_ssl()
+    assert isinstance(seen[0], truststore.SSLContext)
 
 
 def test_a_crash_is_written_to_the_log(monkeypatch, tmp_path):

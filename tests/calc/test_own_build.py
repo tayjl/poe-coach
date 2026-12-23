@@ -12,7 +12,7 @@ from poecoach.core.models import Certainty, Outcome
 from poecoach.core.services import CardStatus, PairError, Services
 from poecoach.engine.manager import EngineManager
 from poecoach.ingest.itemtext import parse_item
-from poecoach.ingest.pobcode import encode_pob_code
+from poecoach.ingest.pobcode import decode_pob_code, encode_pob_code
 from poecoach.ingest.pobxml import read_pob_xml, read_skills, read_spec
 from poecoach.tree.advise import walk
 from poecoach.tree.graph import TreeGraph
@@ -188,6 +188,20 @@ def test_the_numbers_without_pob_are_those_of_the_build(make, truth):
     assert (a.es, b.es) == (778, 778)
     assert b.life == pytest.approx(a.life, rel=0.06)  # the attribute picks are guessed
     assert b.dps == pytest.approx(a.dps, rel=0.03)
+
+
+def test_a_report_has_the_build_with_and_without_the_guides_passives(make, truth):
+    s = make(keep=0.5, first_level=30)
+    wear(s)
+    pick_main(s, truth[1])
+    text = ITEMS[0].read_text(encoding="utf-8")
+    verdict = one(s, text).verdict
+    path = s.save_report(text, verdict, "worse", pair_gen=s.pair_gen)
+    file = path.read_text(encoding="utf-8")
+    both, logged = (decode_pob_code(c) for c in json.loads(file)["pob_codes"])
+    assert "Jane" not in file + both + logged
+    counts = [len(read_spec(xml).nodes) for xml in (both, logged)]
+    assert counts[0] > counts[1] > 0
 
 
 def rare(class_: str, base: str, name: str, *lines: str, asks: str = "Level 20") -> str:

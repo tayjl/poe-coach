@@ -14,9 +14,12 @@ packaging\build.ps1 -Engine "$env:LOCALAPPDATA\poe-coach\engine"     # also chec
 - The installer needs [Inno Setup](https://jrsoftware.org/isinfo.php) 6.3 or later. Without it only the folder is made.
 - The version comes from `poecoach.__version__`.
 - `packaging\smoke.py` does the checks. It runs the build as a made-up player in a temp folder, so your own data is
-  not touched, and closes the app the way Setup does. A window opens for a few seconds.
+  not touched, and closes the app the way Setup does. A window opens for a few seconds. The folder's name has a space and
+  letters that aren't English, as a Windows user name can. It needs the internet: the app fetches the price lists.
 - GitHub: `.github/workflows/release.yml` runs by hand or on a `v*` tag. It uploads the installer, a zip of the
   folder and `SHA256SUMS.txt` to the workflow run. It does not publish a release.
+- `packaging\check_installer.ps1` runs there too: it installs, uses, updates and removes the app on GitHub's PC. It stops on
+  a PC that has poe-coach.
 
 ## In the folder
 
@@ -45,6 +48,12 @@ Signing is the fix. Until then, publish the SHA-256 sums next to the download.
 
 ## Clean PC checklist
 
+`check_installer.ps1` covers most of it on every release build. By hand: SmartScreen and Defender, the wizard's pages, the
+engine's download, sign out and in, and an item copied in the game.
+
+A new Windows has few root certificates and fetches the others when Windows itself checks one. So the app lets Windows check
+them (`truststore`, in `ui/app.py`); Python's own check would fail there.
+
 On a Windows 10 or 11 PC or VM without Python, Path of Building or an older poe-coach:
 
 - [ ] Download the installer in a browser. Note what SmartScreen and Defender say.
@@ -55,4 +64,4 @@ On a Windows 10 or 11 PC or VM without Python, Path of Building or an older poe-
 - [ ] Tick "Start with Windows", sign out and in: only the tray icon appears. Turn it off in Task Manager and check again.
 - [ ] Run the installer again while the app is open: it offers to close it, and characters and settings are still there.
 - [ ] Uninstall while the app is open: the program folder, shortcuts and startup entry are gone, `%LOCALAPPDATA%\poe-coach` is not.
-- [ ] Repeat the install with a Windows user name that has a space and a non-English letter.
+- [x] A Windows user name with a space and non-English letters: the packaged app and the engine work there (2026-12-23).

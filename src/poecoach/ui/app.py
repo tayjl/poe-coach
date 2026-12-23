@@ -16,6 +16,7 @@ from logging.handlers import RotatingFileHandler
 from pathlib import Path
 from typing import Any
 
+import truststore
 from PySide6.QtCore import (
     QAbstractNativeEventFilter,
     QObject,
@@ -875,6 +876,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     if claim is None:  # already running: that copy shows its window
         return 0
     start_log(default_db_path().parent)
+    # Windows checks the certificates. Python alone knows only those Windows happens to have fetched
+    # before, so on a new PC every download would fail.
+    truststore.inject_into_ssl()
     app = QApplication([a for a in args if a != TRAY_ARG])
     app.setQuitOnLastWindowClosed(False)
     for name in load_fonts():

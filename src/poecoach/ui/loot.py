@@ -48,6 +48,7 @@ from poecoach.ui.lootlist import (
 )
 from poecoach.ui.ornament import FocusVisible, frame_path, paint_focus_ring, stone_edges
 from poecoach.ui.prices import worth_text
+from poecoach.ui.report import ReportDialog
 from poecoach.ui.theme import (
     BLOCK_HI,
     BLOCK_TOP,
@@ -73,7 +74,7 @@ from poecoach.ui.theme import (
     Role,
     apply_font,
 )
-from poecoach.ui.widgets import v4_label
+from poecoach.ui.widgets import set_props, v4_label
 
 READY = True  # the window gives the page a tab only when this is True
 
@@ -287,6 +288,7 @@ class LootPage(QWidget):
         self.data: Any = None
         self.row: CardHistoryRow | None = None  # the item in the card
         self.slot_menu: QMenu | None = None
+        self.report: ReportDialog | None = None
         self._asked: tuple[CardHistoryRow, int | None] | None = None  # the menu's item
         self._gen: int | None = None  # PageData.pair_gen of the list `row` is from
         self._slots: dict[str, SlotView] = {}
@@ -338,7 +340,7 @@ class LootPage(QWidget):
         page.addWidget(self.main, 1)
         page.addStretch(0)  # keeps the plate at the left when the list is hidden
 
-        chain = [self.wear, self.trade, *self.filter.buttons.values(), self.list.view]
+        chain = [self.wear, self.wrong, self.trade, *self.filter.buttons.values(), self.list.view]
         for a, b in zip(chain, chain[1:], strict=False):
             QWidget.setTabOrder(a, b)
 
@@ -346,6 +348,11 @@ class LootPage(QWidget):
         self.card = card = _Raised()
         self.mark = _Mark(card)
         self.word = _text(card, Role.NAME)
+        self.wrong = _Button("Wrong?", card)
+        set_props(self.wrong, link=True)
+        self.wrong.setToolTip("Report a wrong answer")
+        self.wrong.setAccessibleName("Report a wrong answer")
+        self.wrong.clicked.connect(self._on_wrong)
         self.tile = _Tile(card)
         self.name = _text(card, Role.TIP_NAME)
         self.sub = _text(card, Role.LABEL, BONE_2)
@@ -490,7 +497,10 @@ class LootPage(QWidget):
         _colour(self.word, colour)
         tips = (verdict.reason, old_tip(row)) if verdict else ("No stored verdict for this item",)
         self.word.setToolTip("\n".join(filter(None, tips)))
-        self.word.setGeometry(x, 7, width - x - _PAD, 40)
+        w = self.wrong.sizeHint().width()
+        self.wrong.setVisible(verdict is not None and verdict.answer is not None)
+        self.wrong.setGeometry(width - _PAD - w, 14, w, 26)
+        self.word.setGeometry(x, 7, width - x - _PAD - w - 6, 40)
 
         rarity = (row.rarity or "").title()
         side, top = (88, 51) if c else (128, 54)
@@ -695,6 +705,14 @@ class LootPage(QWidget):
             self.note.setGeometry(_PAD, y - 20, width - 2 * _PAD, 18)
         else:
             self.note.setGeometry(x, y, width - x - method_w - _PAD - 8, 28)
+
+    def _on_wrong(self) -> None:
+        if self.row is None:
+            return
+        if self.report is not None:
+            self.report.deleteLater()
+        self.report = ReportDialog(self._services, self.row, self._gen, self)
+        self.report.show()
 
     def _on_trade(self) -> None:
         if self.row and (url := self._services.trade_url(self.row.item_text)):

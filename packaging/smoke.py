@@ -8,11 +8,13 @@ without it the PoB checks are skipped. The app is closed the way Setup closes it
 from __future__ import annotations
 
 import argparse
+import contextlib
 import ctypes
 import hashlib
 import json
 import os
 import shutil
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -128,11 +130,15 @@ def package_data(app: Path) -> None:
 def processes(app: Path) -> dict[int, str]:
     """pid -> command line of everything running from the built folder."""
     script = (
-        "Get-CimInstance Win32_Process | Where-Object ExecutablePath |"
+        "[Console]::OutputEncoding = [Text.Encoding]::UTF8;"  # a path may have any letter
+        " Get-CimInstance Win32_Process | Where-Object ExecutablePath |"
         " Select-Object ProcessId, ExecutablePath, CommandLine | ConvertTo-Json -Compress"
     )
     out = subprocess.run(
-        ["powershell", "-NoProfile", "-Command", script], capture_output=True, text=True, check=True
+        ["powershell", "-NoProfile", "-Command", script],
+        capture_output=True,
+        encoding="utf-8",
+        check=True,
     ).stdout
     return {
         p["ProcessId"]: p["CommandLine"] or ""
@@ -180,6 +186,13 @@ def wait_for(condition, seconds: float) -> bool:
     return bool(done)
 
 
+def fetched(tmp: Path) -> list[tuple[str, int]]:
+    """What the app has asked the price source for, and the answers' HTTP status."""
+    uri = (tmp / "local" / "poe-coach" / "coach.db").as_uri() + "?mode=ro"
+    with contextlib.closing(sqlite3.connect(uri, uri=True)) as conn:
+        return conn.execute("SELECT url, status FROM http_cache").fetchall()
+
+
 def run_app(app: Path, tmp: Path, engine: bool, *args: str) -> None:
     errors = tmp / "app-errors.txt"
     with errors.open("wb") as err:
@@ -193,6 +206,9 @@ def run_app(app: Path, tmp: Path, engine: bool, *args: str) -> None:
             check(started, f"{name} started its PoB worker")
         time.sleep(5)
         check(proc.poll() is None, f"{name} is running")
+        if not args:  # over HTTPS, from the packaged app: the engine's download needs the same
+            online = wait_for(lambda: any(status == 200 for _, status in fetched(tmp)), 60)
+            check(online, f"{name} fetched the price lists", len(fetched(tmp)))
         titles = visible_windows(set(processes(app)))
         check(titles == ([] if args else ["poe-coach"]), f"{name} windows on screen", titles)
         check((error := close_like_setup(app)) == 0, f"{name} closes when Setup asks", error)
@@ -217,7 +233,9 @@ def main() -> int:
     print(f"     {app}: {size / 1e6:.1f} MB")
     package_data(app)
 
-    with tempfile.TemporaryDirectory(prefix="poe-coach-smoke-", ignore_cleanup_errors=True) as d:
+    # a Windows user name can have a space and any letter
+    prefix = "poe-coach smöke Ж "
+    with tempfile.TemporaryDirectory(prefix=prefix, ignore_cleanup_errors=True) as d:
         tmp = Path(d)
         made_up_player(tmp)
         if args.engine:

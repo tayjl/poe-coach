@@ -2,7 +2,7 @@
 
 Last updated: 2026-12-23. Plan: [docs/design/architecture.md](design/architecture.md) §6.
 
-**Git:** `main` is pushed to `origin` up to S1 to S4 of [the easier plan](design/easier-plan.md) (2026-12-23). Commit, push and deletion each need the owner's yes.
+**Git:** `main` is pushed to `origin` up to S1 to S5 of [the easier plan](design/easier-plan.md) (2026-12-23). Commit, push and deletion each need the owner's yes.
 
 **Goal:** a public Mobalytics replacement for PoE2: a Windows app plus an in-game overlay, for players with one monitor. The decision engine ("better or worse?") is the core.
 
@@ -40,6 +40,7 @@ Decided by the agent, open to a no:
 | S2: the engine is a 5.3 MiB download, each file checked against a pinned hash; the full zip is the way back | `engine/manager.py`, `engine/engine_files.json` |
 | S3: item answers without a PoB build, from the log, the guide and copied gear | `core/ownbuild.py`, `core/ownstore.py`, `Services.check_item` |
 | S4: setup on the Character page, one question at a time: who, guide, gear, gems, calculator, attributes. The overlay shows which gear to copy ([as built](design/easier-plan.md)) | `core/setup.py`, `ui/setup.py`, `CharacterView._sync_setup` |
+| S5: "Wrong?" on the Loot page saves a report without names, ready to paste in a chat ([as built](design/easier-plan.md)); [a page for testers](testers.md) | `core/report.py`, `ui/report.py`, `Services.save_report` |
 | Prices from poe2scout, "Search on trade" opens the browser | `pricing/`, `ui/prices.py` |
 | Ask tab: the player's own AI program or API key ([docs/ai.md](ai.md)) | `ai/`, `ui/ask.py`, `ui/ai_settings.py` |
 | CLI, MCP server and OpenCode skill ([docs/opencode.md](opencode.md)) | `cli/`, `tools.py`, `integrations/` |
@@ -54,7 +55,7 @@ Not built on purpose: the labelled rare estimate (2.11), the `oauth_ggg` stub (G
 
 | Command | Result |
 |---|---|
-| `uv run pytest -q` (all of it, `pob` and the benchmark included; 15 to 20 min) | 5293 passed, 34 skipped, 1 expected failure |
+| `uv run pytest -q` (all of it, `pob` and the benchmark included; 15 to 20 min) | 5317 passed, 34 skipped, 1 expected failure |
 | `uv run ruff check .` and `uv run ruff format --check .` | pass |
 | `packaging\build.ps1 -Engine ...` (packaged app as a made-up player, with a check on PoB) | pass; no installer, Inno Setup isn't on this PC |
 
@@ -79,8 +80,9 @@ The last row can't be called met or missed: the two runs differ by more than the
 
 ## Waiting on the owner
 
-1. **Try the overlay in the real game** (lists in the [build plan](design/overlay/build-plan.md), O0 and §9). The first question is whether the game ignores clicks on the panel. Trial copy: `C:\poe-trial\try-poe-coach-7.ps1`; with `-Fresh` it starts without data, which shows the setup.
-2. Trial answers still open: Skills marks, tree smoothness, main skill pick, card speed, level 11 stage, "Real database unchanged".
+1. **Try the overlay in the real game** (lists in the [build plan](design/overlay/build-plan.md), O0 and §9). The first question is whether the game ignores clicks on the panel. Trial copy: `C:\poe-trial\try-poe-coach-8.ps1`; with `-Fresh` it starts without data, which shows the setup.
+2. **The testers:** the installer from GitHub's "Release build", how they get it, and [testers.md](testers.md) for them to read.
+3. Trial answers still open: Skills marks, tree smoothness, main skill pick, card speed, level 11 stage, "Real database unchanged".
 
 ## Not verified
 
@@ -95,8 +97,9 @@ In the real game:
 
 On real machines:
 
-- The installer: Inno Setup isn't on this PC, so only the folder was built and checked. Clean PC checklist: [docs/packaging.md](packaging.md).
-- SmartScreen and Defender with unsigned files; the engine download (5 MiB since 2026-12-23) on a clean or slow PC; Credential Manager from the packaged app.
+- The installer: Inno Setup isn't on this PC, so only the folder was built and checked. The release build on GitHub makes it and runs `packaging/check_installer.ps1` on it; that has not run yet. Clean PC checklist: [docs/packaging.md](packaging.md).
+- SmartScreen with an unsigned installer (Defender on this PC finds nothing in the app folder); the engine download (5 MiB) on a clean or slow PC. A new PC's nearly empty certificate list was only imitated here. Credential Manager from the packaged app.
+- Pasting a report into a real chat. That only the file is on the clipboard is tested.
 - Mixed monitor scaling; the tray icon at 16 px.
 
 With outside services:
@@ -106,6 +109,7 @@ With outside services:
 
 ## Known limits
 
+- A report leaves out party buffs, and says so: PoB then gives other numbers for the build in it.
 - PoB conditions that can never be switched on ("while you have a Bestial Minion") still count as 0% without a word.
 - A conditional line for one weapon or skill type can be named although the main skill can't use it.
 - Files whose names say nothing of their order ("Bossing", "Farming") get no "next stage" unless one starts at a later level.

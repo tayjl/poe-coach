@@ -25,6 +25,8 @@ jobs:
         env:
           QT_QPA_PLATFORM: offscreen
       - run: packaging\build.ps1 -Out "$env:RUNNER_TEMP\build" -RequireInstaller
+      - name: Install it, use it, update it and remove it
+        run: packaging\check_installer.ps1 -Setup (Get-Item "$env:RUNNER_TEMP\build\installer\*-setup.exe").FullName
       - name: Collect the files and their SHA-256 sums
         run: |
           $files = New-Item -ItemType Directory "$env:RUNNER_TEMP\files"

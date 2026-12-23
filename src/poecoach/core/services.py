@@ -26,6 +26,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any, TypeVar
 
+from poecoach import __version__
 from poecoach.calc.compare import candidate_slots, compare
 from poecoach.calc.compose import ComposeError, compose_xml, quest_inputs_by_key
 from poecoach.calc.engine import ILLEGAL_SLOT, EngineClient, EngineError
@@ -33,7 +34,7 @@ from poecoach.calc.heuristic import is_gear
 from poecoach.calc.pairs_search import ItemPair, Partner, find_pair, offered
 from poecoach.calc.slots import ITEM_SLOT_BUILD_IDS, POB_GEAR_SLOTS, POB_TO_BUILD, pob_slot
 from poecoach.calc.statrank import Ranking, rank_stats
-from poecoach.core import mainskill, mainstore, ownstore, pairs, treestore
+from poecoach.core import mainskill, mainstore, ownstore, pairs, report, treestore
 from poecoach.core.guidepanel import GuidePanel, build_guide_panel
 from poecoach.core.history import LevelHistory, LevelPoint, level_history
 from poecoach.core.mainskill import MainSkill, SkillDps
@@ -754,6 +755,23 @@ def _event_record(ev: clientlog.Event) -> tuple[str, dict[str, Any]] | None:
     return None
 
 
+# `decide`'s arguments
+_Inputs = tuple[ParsedItem, Character, Guide, UniqueFacts | None, Check | None]
+REPORTABLE = 50  # answers kept with what they were worked out from, as many as the list shows
+
+
+@dataclass(frozen=True)
+class _Answered:
+    verdict: Verdict
+    inputs: _Inputs | None  # None = not known any more
+    builds: tuple[str, ...]  # the XML, and the one without the guide's passives if there was one
+    main: SkillDps | None  # the skill the builds must be marked with to give the same numbers
+
+
+def _gist(verdict: Verdict) -> tuple[Any, ...]:
+    return verdict.answer and verdict.answer.outcome, verdict.slot
+
+
 class Services:
     def __init__(
         self,
@@ -782,6 +800,7 @@ class Services:
         self._guide_sig: tuple | None = None
         self._stage_ids: dict[str, int] = {}
         self._last_card: CardResult | None = None
+        self._answers: dict[tuple[int | None, str], _Answered] = {}  # by character and item text
         self._deaths: Counter[str] = Counter()  # this session, per character
         self._playing = Playing()  # who the log shows, fed own characters' events only
         self._pair: dict[str, Any] | None = None  # the active pair's row (the user's choice)
@@ -1697,10 +1716,11 @@ class Services:
                 if self._last_card is result:  # nor may Show last card call it current
                     self._last_card = None
                 return result
-            verdict = self._judge(item, check, slots, worn, snapshot)
-            card = dataclasses.replace(
-                result, verdict=verdict, judged=(item, check, slots, worn, snapshot, xml)
-            )
+            inputs = self._inputs(item, check, slots, worn, snapshot)
+            verdict = self._judge(inputs)
+            judged = (item, check, slots, worn, snapshot, xml)
+            card = dataclasses.replace(result, verdict=verdict, judged=judged)
+            self._keep_answer(text, verdict, inputs, tuple(b for b in (xml, logged) if b))
             # A weapon's buttons must save into the set that was compared.
             if slots and slots[0].startswith("Weapon "):
                 card = dataclasses.replace(card, candidate_slots=slots)
@@ -1741,10 +1761,11 @@ class Services:
         with self._lock:
             if done is None or not self._is_current(card):
                 return card
-            verdict = self._judge(item, done, slots, worn, snapshot)
-            final = dataclasses.replace(
-                card, verdict=verdict, judged=(item, done, slots, worn, snapshot, xml)
-            )
+            inputs = self._inputs(item, done, slots, worn, snapshot)
+            verdict = self._judge(inputs)
+            judged = (item, done, slots, worn, snapshot, xml)
+            final = dataclasses.replace(card, verdict=verdict, judged=judged)
+            self._keep_answer(text, verdict, inputs)
             self._remember(text, item, verdict, update=True)
             self._last_card = final
             return final
@@ -2446,6 +2467,66 @@ class Services:
         """'fullscreen' | 'windowed_fullscreen' | 'windowed' from the PoE2 Config.ini (G7), or
         None when the file or the setting isn't there. Read-only; reads the file each call."""
         return read_display_mode(self._config_ini)
+
+    def _keep_answer(
+        self, text: str, verdict: Verdict, inputs: _Inputs, builds: tuple[str, ...] = ()
+    ) -> None:
+        """For `save_report`: the build and the guide's stage may be others by then. Without
+        `builds` they are those of the item's answer so far. Call with the lock held."""
+        key = (self._character_id(), text.strip())
+        old = self._answers.pop(key, None)
+        main = self._main_now()
+        main = main.main if main and inputs[4] else None
+        if main is not None and main.name != inputs[4].main_skill:
+            main = None
+        if not builds and old is not None:
+            builds, main = old.builds, old.main
+        for other in self._answers.values():  # a build is large, and most answers share one
+            if other.builds == builds:
+                builds = other.builds
+                break
+        self._answers[key] = _Answered(verdict, inputs, builds, main)
+        while len(self._answers) > REPORTABLE:
+            del self._answers[next(iter(self._answers))]
+
+    def save_report(
+        self, item_text: str, shown: Verdict, said: str, note: str = "", *, pair_gen: int
+    ) -> Path:
+        """The player says that `shown`, the answer for this item, is wrong: a new file in Downloads
+        with all it was worked out from, without names (core/report.py). Nothing is sent.
+        `pair_gen` is the page's: PairError("stale_card") if it is old. Blocking: off the UI
+        thread. OSError when nothing could be written."""
+        with self._lock:
+            if pair_gen != self._pair_gen:
+                raise PairError("stale_card", "That item was checked for another character.")
+            kept = self._answers.get((self._character_id(), item_text.strip()))
+            # the later checks may have come in since; another answer is about another build
+            if kept is None or _gist(kept.verdict) != _gist(shown):
+                xml, _why, _code = self._build_for_engine()
+                main = self._main_now()
+                builds = (xml,) if xml else ()
+                kept = _Answered(shown, None, builds, main.main if main else None)
+            names = (self._pair["character"] if self._pair else None, self._live.character)
+        builds = kept.builds
+        if kept.main is not None:
+            group, index = kept.main.group, kept.main.index
+            builds = tuple(
+                write_build(b, main_socket_group=group, main_active_skill=index) for b in builds
+            )
+        text = report.report_text(
+            version=__version__,
+            said=said,
+            note=note,
+            item_text=item_text,
+            verdict=kept.verdict,
+            inputs=kept.inputs,
+            builds=builds,
+            names=names,
+        )
+        downloads = folders.downloads_dir()
+        if downloads is None or not downloads.is_dir():
+            downloads = self._kept_guides.parent / "reports"
+        return report.save(text, downloads)
 
     def recent_cards(self, limit: int = 50) -> list[CardHistoryRow]:
         """The active pair's last `limit` checked items, newest first (G6). One row per item,
@@ -4459,8 +4540,11 @@ class Services:
                 **fields,
             )
         found = self._guide_stage()
-        verdict = self._judge(item)
+        inputs = self._inputs(item)
+        verdict = self._judge(inputs)
         self._remember(text, item, verdict)
+        if verdict.answer is not None:  # answered without PoB
+            self._keep_answer(text, verdict, inputs)
         no_stage = found is None and self._current_family() is not None
         return CardResult(
             CardStatus.VERDICT,
@@ -4484,31 +4568,22 @@ class Services:
         known = self._live.level is not None or self._live.act is not None
         return found if known or self._stage_by_hand(found[0]) else None
 
-    def _judge(
+    def _judge(self, inputs: _Inputs) -> Verdict:
+        now = datetime.now(UTC).isoformat(timespec="seconds")
+        return dataclasses.replace(decide(*inputs), created_at=now, worth=self._worth(inputs[0]))
+
+    def _inputs(
         self,
         item: ParsedItem,
         check: Check | None = None,
         slots: tuple[str, ...] = (),
         worn: dict[str, str] | None = None,
         snapshot: SnapshotRef | None = None,
-    ) -> Verdict:
-        """Gather what `decide` needs (cheap, no engine). `check` is PoB's side of it, for the
-        PoB `slots` it compared; `worn` and `snapshot` what it compared with. Call with the lock
-        held."""
-        verdict = decide(*self._inputs(item, check, slots, worn, snapshot))
-        now = datetime.now(UTC).isoformat(timespec="seconds")
-        return dataclasses.replace(verdict, created_at=now, worth=self._worth(item))
-
-    def _inputs(
-        self,
-        item: ParsedItem,
-        check: Check | None,
-        slots: tuple[str, ...],
-        worn: dict[str, str] | None,
-        snapshot: SnapshotRef | None,
         also: tuple[str, ...] = (),
-    ) -> tuple[ParsedItem, Character, Guide, UniqueFacts | None, Check | None]:
-        """`decide`'s arguments. `also`: more slots whose guide picks matter."""
+    ) -> _Inputs:
+        """`decide`'s arguments (cheap, no engine). `check` is PoB's side of it, for the PoB `slots`
+        it compared; `worn` and `snapshot` what it compared with. `also`: more slots whose guide
+        picks matter. Call with the lock held."""
         found, level = self._guide_stage(), self._live.level
         is_unique = item.rarity.upper() == "UNIQUE"
         guide, unique, picks = Guide(), None, {}

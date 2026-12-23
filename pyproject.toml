@@ -12,6 +12,7 @@ requires-python = ">=3.11"
 dependencies = [
     "keyring>=25.7.0",
     "pyside6>=6.12.1",
+    "truststore>=0.10.5",
 ]
 
 [project.urls]

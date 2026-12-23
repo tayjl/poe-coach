@@ -332,6 +332,8 @@ def test_tab_order_and_budget(qtbot):
     page = make(qtbot, LootServices(*cards))
     page.wear.setFocus()
     qtbot.keyClick(page.wear, Qt.Key.Key_Tab)
+    assert page.focusWidget() is page.wrong
+    qtbot.keyClick(page.wrong, Qt.Key.Key_Tab)
     assert page.focusWidget() is page.trade
     qtbot.keyClick(page.trade, Qt.Key.Key_Tab)
     assert page.focusWidget() is page.filter.buttons["all"]

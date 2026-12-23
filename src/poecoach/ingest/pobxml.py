@@ -438,6 +438,42 @@ def write_build(
     return _dump(root)
 
 
+_COMPUTED_FROM = frozenset(("Build", "Tree", "Items", "Skills", "Config"))
+
+
+# what the player typed or pasted: names of sets and groups, notes on slots and gems, item links
+_OWN_WORDS = ("title", "label", "note", "itemPbURL")
+_ITEM_ID = re.compile(r"^([ \t]*Unique ID:).*$", re.MULTILINE)
+
+
+def without_ids(item_text: str) -> str:
+    """PoB's item text without the id the item has in the game's account. The line itself stays:
+    whether there is one decides which quality PoB gives the item."""
+    return _ITEM_ID.sub(r"\1 0", item_text)
+
+
+def without_names(xml: str) -> str:
+    """The build without the player: no notes, no traces of the account, no party members, none of
+    the names they gave to things. The numbers stay the same, but for buffs from a party
+    (`has_party`)."""
+    root = parse_root(xml)
+    for part in list(root):
+        if part.tag not in _COMPUTED_FROM:
+            root.remove(part)
+    for element in root.iter():
+        for name in _OWN_WORDS:
+            element.attrib.pop(name, None)
+        if element.tag == "Item" and element.text:
+            element.text = without_ids(element.text)
+    return _dump(root)
+
+
+def has_party(xml: str) -> bool:
+    """Does the save count buffs of party members?"""
+    party = parse_root(xml).find("Party")
+    return party is not None and len(party) > 0
+
+
 def write_skills(xml: str, groups: Sequence[Sequence[PobGem]]) -> str:
     """Replace the active skill set with `groups` (one <Skill> per socket group).
 

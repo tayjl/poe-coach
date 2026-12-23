@@ -138,6 +138,25 @@ their own full log, not with a PoB save, so they show that a late log is safe, n
 - Also: a game in exclusive fullscreen is said, an item in another language says so, and the game's log is found through Steam's own
   setting or beside the running game.
 
+## S5: as built (2026-12-23)
+
+- **"Wrong?" beside the answer on the Loot page.** The player says what it should be, and why if they like. The file goes to
+  Downloads and on the clipboard, so Ctrl+V in a chat sends it. The app itself sends nothing.
+- **The file holds what the answer was worked out from** (`core/report.py`): the item, `decide`'s inputs with PoB's numbers, the
+  answer, and the build as a PoB code, marked with the main skill that was used; for a late log also the build without the
+  guide's passives. The last 50 answers keep this in memory. The answer in the file is always the one that was on screen: if the
+  facts behind it are gone (a restart, or the item was judged again with other gear), it says so and has the build as it is now.
+- **Without names:** only the parts PoB computes from are kept: no notes (also none on slots and gems), titles, item links or
+  import data, and no item ids of the game's account. The character's name is taken out of the app's sentences. Party buffs are
+  left out too, and the file says when there were any. Custom modifiers and a tester's own note go in as typed.
+- **The clipboard gets only the file,** through Windows itself: Qt would add its path as text, with the Windows user name in it.
+- `tests/core/test_report.py` works the answer out again from the file alone (`replay`), and PoB gives the same numbers for the
+  build in it. A tester's report can become a test that way.
+- **Clean PC:** the downloads would have failed on a new Windows, whose certificate list is nearly empty; Windows checks them
+  now. User names with a space and non-English letters work. `packaging/check_installer.ps1` installs, updates and removes
+  the app in the release build.
+- What testers get to read: [testers.md](../testers.md).
+
 ## What stays weak
 
 - Guides and trading open in the browser: the sites' terms rule out fetching, and trade search was dropped (2026-12-23).

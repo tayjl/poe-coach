@@ -51,10 +51,10 @@ def test_only_https():
 
 
 def test_the_real_opener_has_no_cookies_and_follows_no_redirect():
-    kinds = [type(h) for h in http._OPENER.handlers]
+    handlers = http._opener().handlers
+    kinds = [type(h) for h in handlers]
     assert not any(issubclass(k, urllib.request.HTTPCookieProcessor) for k in kinds)
-    redirects = [h for h in http._OPENER.handlers
-                 if isinstance(h, urllib.request.HTTPRedirectHandler)]  # fmt: skip
+    redirects = [h for h in handlers if isinstance(h, urllib.request.HTTPRedirectHandler)]
     assert [type(h) for h in redirects] == [http._NoRedirect]
     req = urllib.request.Request(URL)
     assert redirects[0].redirect_request(req, None, 302, "x", Message(), "https://evil/") is None

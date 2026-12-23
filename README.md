@@ -42,7 +42,9 @@ packets, inject code, or send keys or mouse input. Its only inputs are:
 
 It goes online only to download the engine during setup or from Settings, to fetch public price lists (you can
 turn that off in Settings), and to send a question to the AI you set up, if you did. Your items and
-characters are not sent with the price requests. Everything else stays on your PC.
+characters are not sent with the price requests. Everything else stays on your PC. When an answer
+looks wrong, "Wrong?" on the Loot page saves a file with the item, gear, gems and passives, without
+names. The app never sends it; you do, if you want to.
 
 ## Command line
 
