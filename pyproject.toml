@@ -1,6 +1,6 @@
 [project]
 name = "poecoach"
-version = "0.1.1"
+version = "0.1.2"
 description = "Windows desktop coach for Path of Exile 2 builds, powered by Path of Building."
 readme = "README.md"
 license = "MIT"
