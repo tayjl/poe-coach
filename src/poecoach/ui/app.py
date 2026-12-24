@@ -469,6 +469,15 @@ class CardController(QObject):
         self.worn_changed.emit()
         self.tip_requested.emit(f"Replaced your worn {slot}.")
 
+    def check_again(self, text: str = "") -> None:
+        """The card's "Try again": the same copy once more, with the card where it is. Loot's
+        "Check again": a copy of before (`text`), with the card at the pointer."""
+        at = self._anchor
+        self._cache.clear()
+        self._evaluate(text or self._text, _hash(text or self._text))
+        if not text:
+            self._anchor = at
+
     def find_fix(self) -> None:
         """The card's "What would make this work?": try it with the items copied lately."""
         result, view = self._result, self._card.view
@@ -640,6 +649,8 @@ class PoeCoachApp(QObject):
         self.window.settings.settings_changed.connect(self.card.sync_esc)
         self.window.first_hidden_to_tray.connect(lambda: self.tray.tell(STILL_RUNNING))
         self.controller.tip_requested.connect(self.tray.tell)
+        self.card.go_requested.connect(self._go)
+        self.window.check_requested.connect(self.controller.check_again)
         self.controller.has_last_card.connect(self.tray.set_has_last_card)
         self.card.visibility_changed.connect(self.tray.set_card_visible)
         self.tray.open_requested.connect(self.show_window)
@@ -760,6 +771,24 @@ class PoeCoachApp(QObject):
 
     def _show_log_help(self) -> None:
         self.window.show_settings("game")
+
+    def _go(self, where: str) -> None:
+        """The button of a card that can't tell (answerview.FIXES): where its fix is."""
+        if where == "again":
+            self.controller.check_again()
+            return
+        self.controller.hide_card()  # it would lie over the page
+        if where.startswith("capture:"):
+            self.window.copy_slot(where.partition(":")[2])
+            return
+        pair = self.services.pair_state().pair
+        {
+            "setup": self.window.finish_setup,
+            "build": lambda: self.window.show_pairs(pair.id if pair else None),
+            "engine": lambda: self.window.show_settings("engine"),
+            "log": self._show_log_help,
+            "skill": self.window.pick_main_skill,
+        }[where]()
 
     def _log_found(self) -> bool:
         flag = getattr(self.services, "log_found", True)

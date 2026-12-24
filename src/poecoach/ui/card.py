@@ -240,6 +240,7 @@ class VerdictCard(QWidget):
     equip_requested = Signal(str)  # a PoB slot: "I'm wearing this" was clicked
     replace_requested = Signal(str)  # a PoB slot: "Replace" on a changed worn item was clicked
     fix_requested = Signal()  # "What would make this work?" was clicked
+    go_requested = Signal(str)  # the button of a "Can't tell" (answerview.FIXES)
 
     def __init__(
         self,
@@ -279,6 +280,7 @@ class VerdictCard(QWidget):
         self.panel.equip_requested.connect(self.equip_requested)
         self.panel.replace_requested.connect(self.replace_requested)
         self.panel.fix_requested.connect(self.fix_requested)
+        self.panel.go_requested.connect(self.go_requested)
         self.panel.pin_toggled.connect(self._on_pin)
         self.panel.detail_changed.connect(self._on_detail)
         self.panel.close_requested.connect(self.close_card)

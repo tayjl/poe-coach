@@ -51,14 +51,15 @@ class Context:
 
 
 def clean_readings(readings: Mapping[str, object]) -> dict[str, float]:
-    """The user's numbers, or ValueError: known fields only, finite and not negative."""
+    """The user's numbers, or ValueError: known fields only, finite, and only a resistance may be
+    below zero."""
     out: dict[str, float] = {}
     for key, value in readings.items():
         if key not in FIELDS:
             raise ValueError(f"unknown stat {key!r}")
         if isinstance(value, bool) or not isinstance(value, (int, float)):
             raise ValueError(f"{key}: {value!r} is not a number")
-        if not math.isfinite(value) or value < 0:
+        if not math.isfinite(value) or (value < 0 and key not in _RESISTS):
             raise ValueError(f"{key}: {value!r} is not a valid reading")
         out[key] = float(value)
     if not out:

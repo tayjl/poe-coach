@@ -752,6 +752,7 @@ class MainWindow(QMainWindow):
     first_hidden_to_tray = Signal()
     page_data_changed = Signal()  # the pages have re-read services.page_data()
     stage_set = Signal()  # the player chose another guide stage
+    check_requested = Signal(str)  # Loot: check this item text once more
 
     def __init__(
         self,
@@ -818,6 +819,8 @@ class MainWindow(QMainWindow):
         self._pages = pages
         for page in pages:
             # a page that wrote something says so (CharacterView gains this signal in its step)
+            if again := getattr(page, "check_requested", None):
+                again.connect(self.check_requested)
             if stale := getattr(page, "data_stale", None):
                 stale.connect(self.request_page_refresh)
             if page is not self.character:  # wired above
@@ -942,6 +945,18 @@ class MainWindow(QMainWindow):
         self.tabs.setCurrentWidget(self.character)
         self.character.finish_setup()
         self._to_front()
+
+    def copy_slot(self, slot: str) -> None:
+        """The Character page, waiting for a copy of what is worn in `slot`."""
+        self.tabs.setCurrentWidget(self.character)
+        self._to_front()
+        self.character.start_capture(slot)
+
+    def pick_main_skill(self) -> None:
+        """The Character page with the list of skills open."""
+        self.tabs.setCurrentWidget(self.character)
+        self._to_front()
+        self.character.open_skills()
 
     def show_settings(self, section: str = "pairs") -> None:
         self.tabs.setCurrentWidget(self.settings)

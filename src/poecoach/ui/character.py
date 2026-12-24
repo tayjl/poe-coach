@@ -882,7 +882,7 @@ class CharacterView(QWidget):
         self.engine_button = self.stats.engine_button
         self.stats.try_again.connect(lambda: self.recompute(force=True))
         self.stats.compare.connect(self.open_calibration)
-        self.stats.hero.line.clicked.connect(self._open_skills)
+        self.stats.hero.line.clicked.connect(self.open_skills)
         for b in (self.open_build_button, self.paste_button):
             b.clicked.connect(lambda: self.open_pairs.emit(self._pair_id()))
         self.stats.fix_button.clicked.connect(lambda: self.open_pairs.emit(self._pair_id()))
@@ -1049,7 +1049,8 @@ class CharacterView(QWidget):
 
     # -- the main skill -----------------------------------------------------------------------
 
-    def _open_skills(self) -> None:
+    def open_skills(self) -> None:
+        """The list to pick the main skill from, under its line."""
         data = self._services.page_data()
         skill = data.main_skill
         if skill is None or skill.state == "none" or self._picked is not None:
@@ -1211,9 +1212,10 @@ class CharacterView(QWidget):
         self.guide_button.setVisible(self._setup_on and paired and "guide" != asks.step)
         self.paste_code.setVisible(self._setup_on and paired and not asks.has_build)
         plain = paired and not (self._setup_on or warned)
-        self.finish_button.setVisible(plain and bool(asks.later))
+        # "Compare with game" is on the page anyway
+        self.finish_button.setVisible(plain and bool(asks.later - {"check"}))
         if plain and asks.later:
-            only = asks.later == {"attributes"}
+            only = asks.later - {"check"} == {"attributes"}
             self.finish_button.setText("Attributes" if only else "Finish setup")
         # with a PoB build the gems are its own; not confirmed, they are part of the setup
         self.gems_button.setVisible(
@@ -1497,6 +1499,9 @@ class CharacterView(QWidget):
         if self._calibrate is None:
             self._calibrate = CalibrateDialog(self._services, self, self._can_act)
             self._calibrate.action.connect(self._cause_action)
+            self._calibrate.compared.connect(self._sync_setup)
+        if not self._calibrate.isVisible():  # open, it has what the player typed
+            self._calibrate.fill()
         self._calibrate.show()
         self._calibrate.raise_()
         self._calibrate.edits[next(iter(self._calibrate.edits))].setFocus()
@@ -1809,14 +1814,23 @@ class CharacterView(QWidget):
         step = "gems" if self._editing else asks.step
         paired = asks.step != "who"
         self.gems.load(self._services.own_gems() if paired else None, paired, asks.who)
-        busy, failed = step == "engine" and self._downloading, ""
-        if step == "attributes":
+        busy, failed, numbers = step == "engine" and self._downloading, "", {}
+        if step in ("attributes", "check"):
             busy = self._computing or self._services.build_stats() is None
             busy = busy or "attributes" in self._answers
             failed = "" if self._computing else self._services.build_stats_error() or ""
+            numbers = self._services.panel_numbers()
         moved = step != self.ask.step or self.ask.isHidden()
         paused = self._walk_paused if step == "gear" else ""
-        self.ask.ask(step, asks, editing=self._editing, busy=busy, paused=paused, failed=failed)
+        self.ask.ask(
+            step,
+            asks,
+            editing=self._editing,
+            busy=busy,
+            paused=paused,
+            failed=failed,
+            numbers=numbers,
+        )
         self.ask.setVisible(self._cap is None)
         panel = self._services.page_data().panel
         if moved:  # the file is read once a question, not every second
@@ -1871,9 +1885,11 @@ class CharacterView(QWidget):
         elif step == "ready":
             self._ready = False
             self._sync_setup()
-        elif step == "attributes" and answer is None:
+        elif step == "again":
             self.recompute(force=True)
             self._sync_setup()
+        elif step == "check" and answer is None:
+            self.open_calibration()
         elif step == "attributes" and "attributes" not in self._answers:
             self._answers.add("attributes")
             gen = self._asks.gen if self._asks is not None else None
@@ -1930,6 +1946,8 @@ class CharacterView(QWidget):
         try:
             if step == "later":
                 s.setup_later(answer)
+            elif step == "check":
+                s.numbers_match(answer, pair_gen=gen)
             elif step == "gems":
                 s.set_own_gems(self.gems.value(), pair_gen=gen)
                 self._editing = False
@@ -1937,6 +1955,8 @@ class CharacterView(QWidget):
                 s.nothing_worn(asks.next.slot, pair_gen=gen)
         except PairError as e:
             self._announce(str(e), error=True)
+            if e.code == "not_ready":  # a passive was taken meanwhile, say
+                self.recompute(force=True)
             return
         except sqlite3.OperationalError:
             self._announce(NOT_SAVED, error=True)
@@ -1993,6 +2013,8 @@ class CharacterView(QWidget):
         if error is not None:
             known = isinstance(error, PairError)
             self.ask.say(str(error) if known else "Something went wrong.", error=True)
+            if known and error.code == "not_ready":
+                self.recompute(force=True)
         elif not fits:
             self.ask.say(NO_MATCH, error=True)
         else:

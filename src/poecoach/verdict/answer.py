@@ -139,8 +139,8 @@ class Facts:
     lower_quality: bool | None = None  # than the worn item
     grants: tuple[str, ...] | None = None
     unvalued_grant: str | None = None  # something the build uses that PoB gives no number for
-    assumed: tuple[str, ...] = ()  # keys of explain.ASSUMED: no Sure on what nobody has seen
-    attribute_guesses: int = 0  # Attribute passives whose choice nobody knows
+    # a key of explain.ASSUMED -> how many: no Sure on what nobody has seen
+    assumed: Mapping[str, int] = field(default_factory=dict)
     unseen: tuple[str, ...] = ()  # worn slots nobody has copied (refusal "not_copied")
 
 
@@ -249,6 +249,17 @@ def _any_stage(f: Facts, wanted: bool) -> Answer:
     )
 
 
+def _log(pct: float) -> float:
+    """A % change on a scale where swapping back is the same step the other way; the floor keeps
+    -100% finite."""
+    return math.log(max(1 + pct / 100, 1e-9))
+
+
+def _counts(pct: float, dead: float) -> bool:
+    """Is it past the dead band? +3% and the -2.9% that undoes it are the same step."""
+    return abs(_log(pct)) >= _log(dead) - 1e-9
+
+
 def _scores(
     stage: str, dps: float, ehp: float, move: float | None
 ) -> list[tuple[str, float, float]]:
@@ -259,11 +270,10 @@ def _scores(
         ("ehp", ehp, TUNING["ehp_weight"][stage], band),
         ("movement", move, TUNING["move_weight"], TUNING["move_dead_band_pct"]),
     )
-    # The log makes swapping back mirror the answer; the floor keeps -100% finite.
     return [
-        (name, p, weight * math.log(max(1 + p / 100, 1e-9)))
+        (name, p, weight * _log(p))
         for name, p, weight, dead in rows
-        if p is not None and abs(p) >= dead
+        if p is not None and _counts(p, dead)
     ]
 
 
@@ -330,12 +340,13 @@ def _shortfalls(f: Facts, s: SlotFacts) -> tuple[list[Finding], list[Finding]]:
         before, after = low
         code = "attribute" if high == low else "attribute_at_least"
         check = Finding("attribute_check", "note", name)
-        if f.attribute_guesses:  # only what no other choice could cover blocks it
+        guessed = f.assumed.get("attributes")
+        if guessed:  # only what no other choice could cover blocks it
             have, asked = (s.attribute_totals or {}).get(name), (asks or {}).get(name)
             own = after if after > before else 0
             if asked and have is not None:  # PoB asks what the base does, the text what it says
                 own = max(own, asked - have)
-            if (short := own - _PER_ATTRIBUTE_PASSIVE * f.attribute_guesses) > 0:
+            if (short := own - _PER_ATTRIBUTE_PASSIVE * guessed) > 0:
                 gates.append(Finding("attribute_at_least", "gate", name, 0, short))
             elif (after or high is None or high[1]) and (after > before or asked):
                 warnings.append(check)
@@ -456,7 +467,7 @@ def _notes(f: Facts, s: SlotFacts) -> list[Finding]:
     notes = [Finding("ignored", "note", name) for name in s.ignored]
     if f.old_tree:
         notes.append(Finding("old_tree", "note"))
-    notes += [Finding("assumed", "note", name) for name in f.assumed]
+    notes += [Finding("assumed", "note", name, after=n) for name, n in f.assumed.items()]
     for key in MEASURED:
         before, after = (s.measured or {}).get(key, (None, None))
         if before is not None and (after is None or after < before):
@@ -471,7 +482,7 @@ def _notes(f: Facts, s: SlotFacts) -> list[Finding]:
     for skill, pct in (s.extras or {}).items():
         if skill in s.extra_falls_back:
             notes.append(Finding("falls_back", "note", skill[0], after=s.extra_falls_back[skill]))
-        elif pct is not None and abs(pct) >= TUNING["dead_band_pct"]:
+        elif pct is not None and _counts(pct, TUNING["dead_band_pct"]):
             notes.append(Finding("extra_skill", "note", skill[0], after=pct))
     notes += [Finding("unread", "note", line) for line in (*(f.new_unread or ()),)]
     notes += [Finding("unread", "note", line) for line in (s.worn_unread or ())]

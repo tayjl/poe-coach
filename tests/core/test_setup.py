@@ -164,7 +164,7 @@ def test_a_pob_build_leaves_only_the_guide_and_the_calculator_to_ask(svc):
     follow_the_guide(svc)
     assert svc.setup_state().step == "engine"  # nothing can be checked without it
     svc._engine.status = lambda: SimpleNamespace(state="ready", active_version=None)
-    assert svc.setup_state().step == "ready"
+    assert svc.setup_state().step == "check"  # its numbers against the game's
 
 
 # -- the copies -----------------------------------------------------------------------------------
@@ -316,6 +316,11 @@ def test_attributes_wait_until_all_gear_is_known(svc, monkeypatch):
     assert svc.setup_state().step == "attributes"
     svc.nothing_worn("Helmet")
     assert svc.setup_state().step == "ready"
+    svc.capture_item(_item("13"), slot="Helmet")
+    own.assumed.attributes = 0
+    assert svc.setup_state().step == "check"  # guessed ones would make life differ
+    monkeypatch.setattr(svc, "_own_build", lambda: None)  # no guide, and no passives in the log
+    assert svc.setup_state().step == "ready"  # there will never be a number to look at
 
 
 def test_a_weapon_set_nobody_asked_about_is_not_called_missing(svc):

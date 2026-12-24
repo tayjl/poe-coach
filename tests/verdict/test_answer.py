@@ -316,12 +316,24 @@ def test_cases_1_and_9_never_contradict_when_swapped(stage, dps, ehp):
 
 
 @pytest.mark.parametrize("stage", STAGES)
-@pytest.mark.parametrize(("dps", "ehp"), [(13.2, -8.5), (4, -30), (0, 9), (-31.2, 29.1), (5, 5)])
+@pytest.mark.parametrize(
+    ("dps", "ehp"),
+    [
+        (13.2, -8.5),
+        (4, -30),
+        (0, 9),
+        (-31.2, 29.1),
+        (5, 5),
+        (0, 3),
+        (3.05, 0),
+        (0, -2.95),
+        (2.9, 0),
+    ],
+)
 def test_swapping_back_mirrors_the_answer(stage, dps, ehp):
     back = [(1 / (1 + p / 100) - 1) * 100 for p in (dps, ehp)]
     one = answer(facts(slot(dps, ehp), stage=stage)).outcome
     two = answer(facts(slot(*back), stage=stage)).outcome
-    # dead bands are measured on each direction's own %, so only clear opposites are asserted
     assert (one, two) in {(B, W), (W, B), (T, T), (S, S)}
 
 
@@ -356,6 +368,13 @@ def test_shortfall_that_was_already_there_is_no_gate():
 
 def test_level_far_away_is_marked():
     assert answer(facts(slot(9, 9), level=60, required_level=80)).findings[0].subject == "far"
+
+
+def test_the_dead_band_is_the_same_step_both_ways():
+    for pct, out in ((3, B), (2.99, S), (-2.9, S), (-2.92, W), (-3, W)):
+        assert answer(facts(slot(pct, 0))).outcome is out, pct
+    for move, out in ((5, B), (-4.7, S), (-4.77, W)):  # 5% and what taking it off costs
+        assert answer(facts(slot(0, 0, movement_pct=move))).outcome is out, move
 
 
 def test_movement_weighs_lightly_and_has_a_wider_dead_band():

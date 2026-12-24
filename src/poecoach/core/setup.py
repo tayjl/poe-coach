@@ -14,7 +14,7 @@ if TYPE_CHECKING:  # pairs.py brings the database along
     from poecoach.core.pairs import DetectedCharacter
 
 # In the order they are asked. "who" comes before them and "ready" after.
-STEPS = ("guide", "gear", "gems", "engine", "attributes")
+STEPS = ("guide", "gear", "gems", "engine", "attributes", "check")
 # The gear every answer rests on: what the "gear" step asks for
 BODY_SLOTS = ("Helmet", "Body Armour", "Gloves", "Boots", "Amulet", "Ring 1", "Ring 2", "Belt")
 SLOTS = ("Weapon 1", "Weapon 2", *BODY_SLOTS)

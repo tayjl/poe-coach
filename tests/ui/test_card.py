@@ -90,7 +90,7 @@ def test_until_pob_answers_the_card_says_checking(card):
 def test_a_check_that_failed_is_an_answer_not_an_endless_wait(card):
     show(card, fast())
     assert not card.view.checking and bar(card) == "? Can't tell"
-    assert rows(card)[0] == "No PoB numbers"
+    assert rows(card)[0] == "Path of Building gave no numbers"
 
 
 @pytest.mark.parametrize(

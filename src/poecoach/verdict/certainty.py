@@ -8,6 +8,7 @@ never changes here.
 from __future__ import annotations
 
 import dataclasses
+import math
 import re
 from collections.abc import Generator, Iterable, Mapping
 from dataclasses import dataclass
@@ -103,6 +104,37 @@ def _improves(old: Outcome, new: Outcome) -> bool:
     return old is Outcome.WORSE and new in (Outcome.TRADE_OFF, Outcome.SAME)
 
 
+def _moves(d: SlotDelta) -> list[float | None]:
+    """Every change of the swap that PoB has a number for."""
+    pairs = [*(d.measured or {}).values(), d.mana_cost, d.minion_limit, d.spirit]
+    pairs += [*(d.attributes or {}).values()]
+    pairs += [(before, d.resists.get(e)) for e, before in d.resists_before.items()]
+    out = [d.dps_pct, d.ehp_pct, d.movement_pct, d.life, d.es, *d.extras]
+    for before, after in (p or (None, None) for p in pairs):
+        if before == after:  # both may be None, or without limit
+            out.append(0.0)
+        else:  # nan is like nothing else: a number that comes or goes is a difference
+            out.append(math.nan if None in (before, after) else after - before)
+    return out
+
+
+def _idle(base: SlotDelta, again: Iterable[Recheck]) -> set[str]:
+    """Conditions that change nothing here when true, say of a line for bows on a mace build. Only
+    where a line waits for that alone: with two, both may have to be true."""
+    lines = (*(base.new_condition_lines or ()), *(base.worn_condition_lines or ()))
+    names = {name for line in lines for name in line}
+    names -= {name for line in lines if len(line) > 1 for name in line}
+    now = _moves(base)
+    return {r.name for r in again if r.name in names and _alike(now, _moves(r.delta))}
+
+
+def _alike(now: list[float | None], then: list[float | None]) -> bool:
+    return len(now) == len(then) and all(
+        a is b is None or None not in (a, b) and math.isclose(a, b, rel_tol=1e-6, abs_tol=1e-6)
+        for a, b in zip(now, then, strict=True)
+    )
+
+
 def _conditions_met(f: Facts) -> Facts:
     slots = tuple(dataclasses.replace(s, worn_conditions=()) for s in f.slots)
     return dataclasses.replace(f, slots=slots, new_conditions=())
@@ -119,12 +151,18 @@ def _sure(first: Answer, base: Facts, again: Mapping[str | None, Facts]) -> bool
     return all(b.certainty is Certainty.SURE and b.outcome is first.outcome for b in both)
 
 
-def settle(first: Answer, base: Facts, again: Iterable[tuple[Recheck, Facts]]) -> Answer:
-    """`first` with what the rechecks showed. `base` is what it was made from, and each recheck
-    comes with its own facts."""
+def settle(
+    first: Answer, base: Facts, delta: SlotDelta, again: Iterable[tuple[Recheck, Facts]]
+) -> Answer:
+    """`first` with what the rechecks showed. `base` is what it was made from, `delta` its swap,
+    and each recheck comes with its own facts."""
     again = list(again)
     said: list[Finding] = []
-    replaced: set[tuple[str, str | None]] = set()
+    replaced: set[tuple[str, str | None]] = {
+        (code, name)
+        for name in _idle(delta, (r for r, _ in again))
+        for code in ("condition", "worn_condition")
+    }
     for r, facts in again:
         outcome = answer(facts).outcome
         if r.name is None:

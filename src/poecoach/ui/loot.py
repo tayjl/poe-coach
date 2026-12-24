@@ -30,7 +30,7 @@ from poecoach.core.services import (
     item_glance,
     item_glance_text,
 )
-from poecoach.ui.answerview import OTHER_BUILD, notes_of
+from poecoach.ui.answerview import OTHER_BUILD, can_be_fixed, notes_of
 from poecoach.ui.art import symbol_for, symbol_image
 from poecoach.ui.card import item_view
 from poecoach.ui.character import BlockHead, NamePlate, Stone
@@ -280,6 +280,7 @@ class _DeltaPair(HeroPair):
 
 class LootPage(QWidget):
     data_stale = Signal()  # the page wrote something (mark_equipped): re-read the page data
+    check_requested = Signal(str)  # an item text to check once more, on the card
 
     def __init__(self, services: Any) -> None:
         super().__init__()
@@ -340,7 +341,14 @@ class LootPage(QWidget):
         page.addWidget(self.main, 1)
         page.addStretch(0)  # keeps the plate at the left when the list is hidden
 
-        chain = [self.wear, self.wrong, self.trade, *self.filter.buttons.values(), self.list.view]
+        chain = [
+            self.wear,
+            self.again,
+            self.wrong,
+            self.trade,
+            *self.filter.buttons.values(),
+            self.list.view,
+        ]
         for a, b in zip(chain, chain[1:], strict=False):
             QWidget.setTabOrder(a, b)
 
@@ -353,6 +361,11 @@ class LootPage(QWidget):
         self.wrong.setToolTip("Report a wrong answer")
         self.wrong.setAccessibleName("Report a wrong answer")
         self.wrong.clicked.connect(self._on_wrong)
+        self.again = _Button("Check again", card)
+        self.again.setProperty("compact", True)
+        self.again.setToolTip("What was missing may be there now")
+        apply_font(self.again, Role.BUTTON)
+        self.again.clicked.connect(self._on_again)
         self.tile = _Tile(card)
         self.name = _text(card, Role.TIP_NAME)
         self.sub = _text(card, Role.LABEL, BONE_2)
@@ -498,8 +511,15 @@ class LootPage(QWidget):
         tips = (verdict.reason, old_tip(row)) if verdict else ("No stored verdict for this item",)
         self.word.setToolTip("\n".join(filter(None, tips)))
         w = self.wrong.sizeHint().width()
-        self.wrong.setVisible(verdict is not None and verdict.answer is not None)
+        answer = verdict.answer if verdict else None
+        self.wrong.setVisible(answer is not None)
         self.wrong.setGeometry(width - _PAD - w, 14, w, 26)
+        stuck = verdict is None or (answer is not None and can_be_fixed(answer))
+        self.again.setVisible(stuck and bool(row.item_text))
+        if not self.again.isHidden():
+            wide = self.again.sizeHint().width()
+            self.again.setGeometry(width - _PAD - w - 8 - wide, 15, wide, 24)
+            w += 8 + wide
         self.word.setGeometry(x, 7, width - x - _PAD - w - 6, 40)
 
         rarity = (row.rarity or "").title()
@@ -705,6 +725,10 @@ class LootPage(QWidget):
             self.note.setGeometry(_PAD, y - 20, width - 2 * _PAD, 18)
         else:
             self.note.setGeometry(x, y, width - x - method_w - _PAD - 8, 28)
+
+    def _on_again(self) -> None:
+        if self.row is not None and self.row.item_text:
+            self.check_requested.emit(self.row.item_text)
 
     def _on_wrong(self) -> None:
         if self.row is None:

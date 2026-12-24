@@ -15,11 +15,14 @@ from PySide6.QtGui import QFontMetrics
 
 from poecoach.core.models import Answer, Certainty, Finding, Lead, Outcome
 from poecoach.ui.answerview import (
+    FIXES,
     GUIDE_BAR,
     REFUSALS,
     ROOM,
     AnswerPanel,
     AnswerView,
+    detail_lines,
+    fix_of,
     notes_of,
 )
 from poecoach.ui.theme import BAD, BLOCK_HI, BONE_3, GOOD, WARN, Role, font
@@ -229,13 +232,71 @@ def test_cant_tell_says_one_fix_and_why(panel, code):
     bar, row_a, _ = texts(panel)
     assert bar == "? Can't tell"
     assert row_a and "{}" not in row_a
-    if code == "something_new":
-        assert row_a == "Can't check this item"
+    fix = REFUSALS.get(code, ["Can't check this item"])[0].format(subject)
+    if code in FIXES:  # the button says what to do, the row says why
+        assert panel.go_button.text() == FIXES[code][0] and not panel.go_button.isHidden()
+        assert row_a == panel.dps_cell.toolTip() and panel.dps_cell.isHidden()
+    else:
+        assert row_a == fix and panel.go_button.isHidden() and not panel.dps_cell.isHidden()
     assert numbers(panel)[:2] == ("– DPS", "– EHP")
     assert panel.dps_cell.toolTip() and "{}" not in panel.dps_cell.toolTip()
     assert panel.tag_label.text() == ""
     panel.set_view(V(replace(answer, lead=Lead.GUIDE_PICK)))
-    assert texts(panel)[2] == f"Build: ? Can't tell · {row_a}"
+    assert texts(panel)[2] == f"Build: ? Can't tell · {fix}"
+    assert panel.go_button.isHidden()  # the guide answered
+
+
+def test_what_was_assumed_is_said_in_one_line_a_kind(panel):
+    def note(subject, n=1):
+        return Finding("assumed", "note", subject, after=n)
+
+    found = (note("passives", 14), note("attributes", 22), note("gems"), note("unplaced"))
+    guessed, left = "Guessed: gems, 14 passives, 22 attribute picks", "Left out: 1 passive, jewels"
+    a = A(B, *found, note("jewels"))
+    panel.set_view(V(a, dps_pct=4.0, ehp_pct=4.0))
+    assert panel.row_a_label.full_text() == guessed
+    assert panel.row_a_label.text() == guessed  # it fits
+    assert panel.certainty_label.toolTip() == f"{guessed}\n{left}"
+    panel.pin_button.click()
+    assert [t for t in panel.shown_detail() if "Guessed" in t or "Left" in t] == [left]
+    assert [t for t in notes_of(V(a)) if t] == [guessed, left]
+    old = A(B, Finding("assumed", "note", "passives"), Finding("assumed", "note", "luck"))
+    assert notes_of(V(old)) == ["Guessed: passives"]  # stored before there was a number
+    assert [line.text for line in detail_lines(V(old), set(), False)] == ["Guessed: passives"]
+
+
+def test_the_fix_button_says_where_to_go(panel, clock, qtbot):
+    asked = []
+    panel.go_requested.connect(asked.append)
+    no_engine = A(Outcome.CANT_TELL, F("no_engine", role="refuse"))
+    panel.set_view(V(no_engine))
+    clock.now += 1000
+    panel.go_button.click()
+    assert asked == ["engine"]
+    panel.set_view(V(no_engine, name="Other Loop"))  # it changed under the pointer
+    panel.go_button.click()
+    assert asked == ["engine"]
+    panel.set_view(V(no_engine, outdated=True))
+    assert panel.go_button.isHidden()
+    panel.set_view(V(A(B), dps_pct=4.0, ehp_pct=4.0))
+    assert panel.go_button.isHidden() and not panel.dps_cell.isHidden()
+
+
+def test_a_missing_hand_of_another_set_is_copied_by_itself():
+    def leads(slot):
+        f = Finding("not_copied", "refuse", slot, after=1)
+        return fix_of(V(A(Outcome.CANT_TELL, f)))
+
+    assert leads("Helmet") == leads("Weapon 2") == ("Copy your gear", "setup")
+    assert leads("Weapon 2 Swap") == ("Copy your gear", "capture:Weapon 2 Swap")
+
+
+def test_every_fix_is_for_a_refusal_and_its_reason_fits():
+    assert set(FIXES) <= set(REFUSALS)
+    fm = QFontMetrics(font(Role.STATUS))
+    for code in FIXES:
+        if "{}" not in REFUSALS[code][1]:
+            assert fm.horizontalAdvance(REFUSALS[code][1]) <= ROOM, code
 
 
 def test_absent_engine_data_is_left_out(panel):

@@ -183,6 +183,7 @@ def test_result_round_trips_through_json():
 
 def test_clean_readings_validates_the_boundary():
     assert clean_readings({"life": 100, "cold": 75.5}) == {"life": 100.0, "cold": 75.5}
+    assert clean_readings({"fire": -30}) == {"fire": -30.0}  # what the game shows in late acts
     for bad in ({"luck": 1}, {"life": "100"}, {"life": True}, {"life": -1}, {"life": float("nan")}):
         with pytest.raises(ValueError):
             clean_readings(bad)

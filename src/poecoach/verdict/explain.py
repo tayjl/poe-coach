@@ -42,12 +42,14 @@ REFUSALS = {
 }
 # What the numbers rest on when there is no PoB build and nobody has seen it in the game
 ASSUMED = {
-    "passives": "Some passives are from your guide",
-    "attributes": "Attribute picks are a guess",
+    "passives": "Passives taken from your guide, not seen in the game",
+    "attributes": "Attribute picks that are a guess",
+    "unplaced": "Passives not counted, as nobody knows which",
     "gems": "Your gems aren't confirmed",
     "gear": "Your other weapon set isn't copied",
     "jewels": "Your jewels aren't counted",
 }
+_COUNTED = ("passives", "attributes", "unplaced")
 _HANDS = {
     "Weapon 1": "main hand",
     "Weapon 2": "off hand",
@@ -160,7 +162,8 @@ def sentence(f: Finding) -> str:
         case "old_gear":
             return f"Your gear is from level {f.before:.0f}."
         case "assumed":
-            return f"{ASSUMED[who]}."
+            n = f": {f.after:.0f}" if f.after and who in _COUNTED else ""
+            return f"{ASSUMED[who]}{n}."
         case "calibration":
             return "Path of Building and the game disagree about your character."
     return ""

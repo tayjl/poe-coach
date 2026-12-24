@@ -491,18 +491,19 @@ def _no_dps(main: MainSkill | None) -> EngineError | None:
     return None
 
 
-def _assumed(own: OwnBuild, missing: Collection[str], jewels: bool) -> tuple[str, ...]:
-    """What an answer rests on that nobody saw in the game (explain.ASSUMED)."""
+def _assumed(own: OwnBuild, missing: Collection[str], jewels: bool) -> dict[str, int]:
+    """What an answer rests on that nobody saw in the game (explain.ASSUMED), and how many."""
     a = own.assumed
     said = {
-        "passives": a.passives or a.unplaced,
+        "passives": a.passives,
         "attributes": a.attributes,
+        "unplaced": a.unplaced,
         "gems": a.gems,
         # the set in use must be copied; the other one matters to a tree with passives for it
         "gear": any(missing & set(candidate_slots("Wands", n)) for n in own.spec.weapon_sets),
         "jewels": jewels,
     }
-    return tuple(name for name, on in said.items() if on)
+    return {name: int(n) for name, n in said.items() if n}
 
 
 # On a copied gem: "12 Levels from Gem" when gear adds to it, else "Level: 12"
@@ -1768,7 +1769,6 @@ class Services:
                         refusal="not_copied" if unseen else None,
                         unseen=unseen,
                         assumed=_assumed(own, missing, jewels),
-                        attribute_guesses=own.assumed.attributes,
                     )
             except EngineError as e:
                 why, check = str(e), Check(refusal=_refusal_code(e))
@@ -4304,12 +4304,14 @@ class Services:
                 found = pairs.detected_characters(self._db, self._roster, self._playing.current)
                 return Setup("who", characters=likeliest(found), gen=gen)
             later = frozenset(self._put_off().get(str(self._pair["character_id"]), ()))
+            if later.issuperset(STEPS[:-1]):  # finished before there was a "check"
+                later |= {"check"}
             needs, family = set(), self._current_family()
             if family is None and self._pair["guide_kind"] is None:
                 needs.add("guide")  # a chosen guide whose file is gone is said elsewhere
             if self._engine.status().state not in ("ready", "update_available"):
                 needs.add("engine")
-            slots = ()
+            slots, worn = (), self._mine is not None
             if self._mine is None:
                 slots = self._setup_slots()
                 if any(s.state == "needed" for s in slots):
@@ -4317,10 +4319,15 @@ class Services:
                 if not ownstore.gems(self._db, self._pair["character_id"])[1]:
                     needs.add("gems")
                 own = self._own_build()
-                # the three numbers say nothing while some gear isn't known, or without any
+                # the numbers say nothing while some gear isn't known, or without any, and there
+                # are none without a level and a tree
                 worn = "gear" not in needs and any(s.state == "captured" for s in slots)
-                if worn and own is not None and own.assumed.attributes:
+                worn = worn and own is not None
+                if worn and own.assumed.attributes:
                     needs.add("attributes")
+            # guessed attributes would make life differ by themselves
+            if worn and not needs & {"engine", "attributes"} and self.last_calibration() is None:
+                needs.add("check")
             return Setup(
                 next_step(needs, later),
                 slots=slots,
@@ -4337,6 +4344,8 @@ class Services:
         if step not in STEPS:
             raise ValueError(f"Unknown setup step: {step}")
         self._put_off_steps(lambda had: {*had, step})
+        if step == "check":  # the page's own offer to compare would ask the same again
+            self.mark_calibration_nudged()
 
     def setup_again(self) -> None:
         """Ask the active character's put-off steps again."""
@@ -4694,6 +4703,37 @@ class Services:
     def calibration_fields(self) -> tuple[str, ...]:
         return calibrate_mod.FIELDS
 
+    def panel_numbers(self) -> dict[str, float]:
+        """What the app has for the numbers on the game's character panel; empty without any."""
+        with self._lock:
+            stats = self._stats
+            if stats is None:
+                return {}
+            return {
+                "life": stats.life,
+                "es": stats.es,
+                "mana": stats.mana,
+                "spirit": stats.spirit,
+                "str": stats.str_,
+                "dex": stats.dex,
+                "int": stats.int_,
+                **stats.res,
+            }
+
+    def numbers_match(self, shown: Mapping[str, float], pair_gen: int | None = None) -> None:
+        """The player says the game shows the same as `shown`, which came from panel_numbers().
+        PairError when those aren't the character's numbers any more. No engine work."""
+        clean = calibrate_mod.clean_readings(shown)
+        with self._lock:
+            if pair_gen is not None and pair_gen != self._pair_gen:
+                raise PairError("stale_card", "Page was for another pair")
+            if refusal := self._record_refusal():
+                raise refusal
+            app, (xml, _why, _code) = self.panel_numbers(), self._build_for_engine()
+            if xml is None or self._stats_sha != _sha(xml) or clean.items() - app.items():
+                raise PairError("not_ready", "Your numbers just changed. Look again.")
+            self._keep_calibration(clean, app, calibrate_mod.calibrate(clean, app))
+
     def calibrate(self, readings: dict[str, float]) -> CalibrationResult:
         """Compare numbers read off the game's character panel (the user types them in; keys
         from `calibration_fields()`) with the app's, and name the likely causes. Blocking: it
@@ -4711,19 +4751,9 @@ class Services:
                 raise EngineError("You switched characters. Try again.")
             if refusal := self._record_refusal():
                 raise EngineError(str(refusal))
-            stats = self._stats
-            if stats is None:
+            app = self.panel_numbers()
+            if not app:
                 raise EngineError(self._stats_error or "The app has no numbers to compare yet.")
-            app = {
-                "life": stats.life,
-                "es": stats.es,
-                "mana": stats.mana,
-                "spirit": stats.spirit,
-                "str": stats.str_,
-                "dex": stats.dex,
-                "int": stats.int_,
-                **stats.res,
-            }
             # unknown_attributes and the budget come from the tree (log replay and my PoB build).
             ctx = calibrate_mod.Context(
                 quests=self.quest_rewards(),
@@ -4735,26 +4765,31 @@ class Services:
                 **self._tree_context(),
             )
             result = calibrate_mod.calibrate(clean, app, ctx)
-            try:
-                xml = self.current_build_xml() or ""
-            except (ComposeError, PobCodeError, ValueError):
-                xml = ""
-            cid = self._character_id()
-            self._db.execute(
-                "INSERT INTO calibrations (character_id, ts, level, readings, computed, "
-                "build_sha, result) VALUES (?, ?, ?, ?, ?, ?, ?)",
-                (
-                    cid,
-                    datetime.now(UTC).isoformat(timespec="seconds"),
-                    self._live.level,
-                    json.dumps(clean),
-                    json.dumps(app),
-                    hashlib.sha256(xml.encode("utf-8")).hexdigest(),
-                    result.to_json(),
-                ),
-            )
-            self._notes_gen += 1  # a mismatch belongs on every card
+            self._keep_calibration(clean, app, result)
             return result
+
+    def _keep_calibration(
+        self, read: dict[str, float], app: dict[str, float], result: CalibrationResult
+    ) -> None:
+        """Call with the lock held."""
+        try:
+            xml = self.current_build_xml() or ""
+        except (ComposeError, PobCodeError, ValueError):
+            xml = ""
+        self._db.execute(
+            "INSERT INTO calibrations (character_id, ts, level, readings, computed, "
+            "build_sha, result) VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (
+                self._character_id(),
+                datetime.now(UTC).isoformat(timespec="seconds"),
+                self._live.level,
+                json.dumps(read),
+                json.dumps(app),
+                hashlib.sha256(xml.encode("utf-8")).hexdigest(),
+                result.to_json(),
+            ),
+        )
+        self._notes_gen += 1  # a mismatch belongs on every card
 
     def last_calibration(self) -> CalibrationResult | None:
         """The newest stored result for this character, or None."""

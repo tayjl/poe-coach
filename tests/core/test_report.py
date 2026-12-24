@@ -13,7 +13,7 @@ from pathlib import Path
 import pytest
 from core.test_services import _item, env  # noqa: F401
 
-from poecoach.calc.compare import compare
+from poecoach.calc.compare import SlotDelta, compare
 from poecoach.core import report
 from poecoach.core.models import SnapshotRef, UniqueFacts
 from poecoach.core.services import PairError, Services
@@ -58,6 +58,10 @@ def _back(kind, data):
 def replay(data: dict):
     """The verdict from the file alone, by today's rules and without PoB."""
     facts = data["worked_out_from"]
+    for check in (facts["check"], (facts["check"] or {}).get("logged")):
+        if check and isinstance(check["assumed"], list):  # up to 0.1.1: names, one with a count
+            guesses = check.pop("attribute_guesses")
+            check["assumed"] = {n: guesses if n == "attributes" else 1 for n in check["assumed"]}
     kinds = {"who": Character, "guide": Guide, "unique": UniqueFacts, "check": Check}
     return decide(parse_item(data["item"]), *(_back(k, facts[n]) for n, k in kinds.items()))
 
@@ -157,6 +161,18 @@ def test_the_answer_that_was_on_screen_is_the_one_in_the_file(s):
 
 
 @pytest.mark.pob
+def test_a_report_of_an_older_version_still_works():
+    who, d = Character(level=80, stage="early"), SlotDelta("Ring 1", 20.0, 20.0, 0, 0, {}, {})
+    check = Check((d,), assumed={"gems": 1, "attributes": 4}, logged=Check((d,)))
+    facts = report._facts((None, who, Guide(), None, check))
+    now = json.loads(json.dumps({"item": _item("01"), "worked_out_from": facts}))
+    old = json.loads(json.dumps(now))
+    for part in (old["worked_out_from"]["check"], old["worked_out_from"]["check"]["logged"]):
+        part |= {"assumed": list(part["assumed"])}
+        part |= {"attribute_guesses": 4 if part["assumed"] else 0}
+    assert replay(old).answer == replay(now).answer
+
+
 def test_after_a_restart_the_answer_and_the_build_are_still_there(s, env):  # noqa: F811
     text = _item("01")
     card = s.check_item(text, s.evaluate_item_text(text))

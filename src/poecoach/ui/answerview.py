@@ -117,10 +117,28 @@ REFUSALS = {
     "not_compared": ("Not compared yet", "This kind of item isn't compared yet"),
     "unread": ("PoB can't read a line", "{}"),
     "grants": ("No number for {}", "Path of Building gives {} no number"),
-    "stage": ("Set your stage", "The answer depends on your stage"),
+    "stage": ("Level not known yet", "The answer depends on your level"),
     "other_set": ("In your other weapon set", "Only your active weapon set is compared"),
     "not_copied": ("Copy your worn gear first", "Not seen yet: {}"),
-    "passives": ("Import your build", "It depends on passives the game's log doesn't show"),
+    "passives": ("Import your build", "It depends on passives the log doesn't show"),
+}
+# refusal code -> (the button that fixes it, where it leads: PoeCoachApp._go). A code that isn't
+# here has nothing to click: the item, or PoB, is what it is. Setup never asks for the weapon sets
+# it doesn't know of: their slots are copied one by one ("capture:<slot>").
+FIXES = {
+    "no_build": ("Finish setup", "setup"),
+    "not_copied": ("Copy your gear", "setup"),
+    "bad_build": ("Choose another build", "build"),
+    "passives": ("Import your build", "build"),
+    "legacy_tree": ("Add the 0.5 tree", "engine"),
+    "no_engine": ("Install PoB", "engine"),
+    "main_skill": ("Pick a main skill", "skill"),
+    "main_skill_gone": ("Pick a main skill", "skill"),
+    "no_dps": ("Pick another skill", "skill"),
+    "stage": ("Check the game log", "log"),
+    "timeout": ("Try again", "again"),
+    "crashed": ("Try again", "again"),
+    "no_numbers": ("Try again", "again"),
 }
 HANDS = {
     "Weapon 1": "main hand",
@@ -130,6 +148,7 @@ HANDS = {
     "Weapon 1 Set 3": "main hand of set 3",
     "Weapon 2 Set 3": "off hand of set 3",
 }
+OTHER_SETS = tuple(slot for slot in HANDS if slot not in ("Weapon 1", "Weapon 2"))
 FIX_ASK = "What would make this work?"
 FIX_LOOKING = "Trying it with your recent items"
 FIX_NONE = "Nothing you copied lately makes it work"
@@ -168,12 +187,16 @@ UNCHECKED = {
     "calibration": "calibration",
     "stage": "stage",
 }
-ASSUMED = {  # without a PoB build: what nobody has seen in the game
-    "passives": "Some passives from your guide",
-    "attributes": "Attribute picks guessed",
-    "gems": "Gems not confirmed",
-    "gear": "Other weapon set not copied",
-    "jewels": "Jewels not counted",
+# Without a PoB build, what nobody has seen in the game: (one of them, more, is it counted?)
+GUESSED = {
+    "gems": ("gems", "gems", False),
+    "passives": ("passive", "passives", True),
+    "attributes": ("attribute pick", "attribute picks", True),
+}
+LEFT_OUT = {
+    "unplaced": ("passive", "passives", True),
+    "jewels": ("jewels", "jewels", False),
+    "gear": ("other weapon set", "other weapon set", False),
 }
 WOULD_BE = {"better": "Better", "worse": "Worse", "trade_off": "Trade-off", "same": "Same"}
 GATE_ORDER = ("level", "attribute", "attribute_at_least", "spirit")
@@ -343,6 +366,25 @@ def _refusal_text(a: Answer, which: int) -> str:
     return words.format(f.subject) if f.subject else UNKNOWN_REFUSAL[which]
 
 
+def can_be_fixed(a: Answer) -> bool:
+    """No numbers for the build, for a reason the player can do something about."""
+    f = _refusal(a)
+    return f is not None and f.code in FIXES
+
+
+def fix_of(view: AnswerView) -> tuple[str, str] | None:
+    """The FIXES entry for a card that can't tell, if it has one."""
+    a = view.answer
+    if a is None or a.outcome is not Outcome.CANT_TELL or a.lead is not Lead.BUILD:
+        return None
+    f = _refusal(a)
+    if f is None or view.outdated or view.not_saved or view.worn_slot:
+        return None
+    if f.code == "not_copied" and f.subject in OTHER_SETS:
+        return FIXES[f.code][0], f"capture:{f.subject}"
+    return FIXES.get(f.code)
+
+
 def _gates(findings: list[Finding]) -> str:
     found = sorted((f for f in findings if f.code in GATE_ORDER), key=_gate_rank)
     parts = []
@@ -387,6 +429,20 @@ def _only_counts(found: Sequence[Finding]) -> str:
     return f"{whose} counts {' or '.join(parts)}"
 
 
+def _assumed(findings: Sequence[Finding], like: Finding) -> tuple[str, list[Finding]]:
+    """The assumptions of the same kind as `like` in one line, and which findings it says:
+    "Guessed: gems, 14 passives"."""
+    kinds, head = (GUESSED, "Guessed") if like.subject in GUESSED else (LEFT_OUT, "Left out")
+    found = {f.subject: f for f in findings if f.code == "assumed"}
+    names, said = [], []
+    for key, (one, more, counted) in kinds.items():
+        if (f := found.get(key)) is not None:
+            n = f"{f.after:.0f} " if counted and f.after else ""
+            names.append(f"{n}{one if f.after == 1 else more}")
+            said.append(f)
+    return f"{head}: {', '.join(names)}" if names else "", said
+
+
 def _say(f: Finding) -> str:
     """One finding in the card's words; empty for one that has none."""
     match f.code:
@@ -424,7 +480,7 @@ def _say(f: Finding) -> str:
         case "corrupted":
             return "Can't be improved"
         case "assumed":
-            return ASSUMED.get(str(f.subject), "")
+            return _assumed([f], f)[0]
         case "calibration":
             return "PoB and the game disagree"
         case "grants":
@@ -481,9 +537,13 @@ def notes_of(view: AnswerView) -> list[str]:
     a = view.answer
     texts = [row_b(view)[0]]
     if a is not None:
+        if a.outcome is Outcome.CANT_TELL and a.lead is Lead.BUILD:
+            texts.insert(0, _refusal_text(a, 0))
         for f in a.findings:
             if f.code in CONDITIONS:  # said once, for all of them
                 texts.append(_only_counts([g for g in a.findings if g.code == f.code]))
+            elif f.code == "assumed":
+                texts.append(_assumed(a.findings, f)[0])
             elif f.role != "refuse":
                 texts.append(_say(f).removeprefix("⚠ "))
         texts.append(_unchecked(a.findings))
@@ -523,6 +583,9 @@ def row_a(a: Answer) -> tuple[str, str, set[str]]:
         same = [f for f in a.findings if f.code == first.code and _say(f)]
         if not same:
             continue
+        if first.code == "assumed":
+            text, same = _assumed(same, first)
+            return text, BONE_2, {_key(f) for f in same}
         if first.code == "unread":
             return "PoB doesn't count a line", BONE_2, set()  # the line itself is in the detail
         if first.code in CONDITIONS:
@@ -606,6 +669,10 @@ def detail_lines(view: AnswerView, said: set[str], then_shown: bool) -> list[_Li
         if f.code in CONDITIONS:
             if f is conditions[f.code][0]:
                 out.append(_Line(f"{f.code}s", _only_counts(conditions[f.code])))
+        elif f.code == "assumed":
+            text, same = _assumed(a.findings, f)
+            if same and f is next(g for g in a.findings if g in same):  # a line for each kind
+                out.append(_Line(_key(f), text))
         elif text := _say(f):
             out.append(_Line(_key(f), text))
     if "unchecked" not in said and (text := _unchecked(a.findings)):
@@ -686,6 +753,7 @@ class AnswerPanel(QWidget):
     close_requested = Signal()
     detail_changed = Signal(bool)  # the height changed: is the detail open now
     fix_requested = Signal()  # "What would make this work?"
+    go_requested = Signal(str)  # the button of a "Can't tell": where it leads (FIXES)
 
     def __init__(
         self,
@@ -740,6 +808,12 @@ class AnswerPanel(QWidget):
         self.slot_cell = _Cell(self.frame, 206, RIGHT - 206, right=True)
         self.row_a_label = self._label(Role.STATUS, QRect(X, 86, ROOM, 20))
         self.row_b_label = self._label(Role.STATUS, QRect(X, 106, ROOM, 20))
+
+        self.go_button = QPushButton(self.frame)  # in the numbers' place: there are none
+        self.go_button.setProperty("compact", True)
+        apply_font(self.go_button, Role.BUTTON)
+        self.go_button.hide()
+        self.go_button.clicked.connect(self._on_go)
 
         self.save_buttons: list[QPushButton] = []
         self._save_words: QLabel | None = None
@@ -801,6 +875,11 @@ class AnswerPanel(QWidget):
             self.show_fix(FIX_LOOKING)
             self.fix_requested.emit()
 
+    def _on_go(self) -> None:
+        fix = fix_of(self.view) if self.view else None
+        if fix and self._clock() - self._changed_at >= CLICK_GUARD_MS:
+            self.go_requested.emit(fix[1])
+
     def show_fix(self, text: str) -> None:
         """What the search says, in place of its button."""
         self._fix = text
@@ -858,6 +937,8 @@ class AnswerPanel(QWidget):
             if a.then and a.outcome is Outcome.NOT_YET:
                 tip = f"Then {_word(a.then)}"
         self.bar.setToolTip(tip)
+        why = [_assumed(a.findings, f)[0] for f in a.findings if f.code == "assumed"] if a else []
+        self.certainty_label.setToolTip("\n".join(dict.fromkeys(filter(None, why))))
         fill, ink, border = style
         if style != self._bar_style:
             self._bar_style = style
@@ -922,6 +1003,14 @@ class AnswerPanel(QWidget):
         self.slot_cell.set(((f"vs {short}", BONE_2, Role.SMALL),) if slot else (), tip)
         if slot and not tip and short != slot:
             self.slot_cell.setToolTip(f"vs {slot}")
+        fix = fix_of(view)
+        for cell in (self.dps_cell, self.ehp_cell):
+            cell.setVisible(fix is None)
+        self.go_button.setVisible(fix is not None)
+        if fix:
+            self.go_button.setText(fix[0])
+            self.go_button.ensurePolished()
+            self.go_button.setGeometry(X, 62, self.go_button.sizeHint().width() + 2, 24)
 
     def _show_rows(self, view: AnswerView) -> None:
         a = view.answer
@@ -936,6 +1025,8 @@ class AnswerPanel(QWidget):
             first = second = ("", BONE)
         else:
             first = row_a(a)[:2] if a else ("", BONE)
+            if fix_of(view):  # the button says what to do, so this says why
+                first = (_refusal_text(a, 1), BONE_2)
             if a and not first[0] and worth_saying(view.worth):
                 first = (worth_text(view.worth)[0], BONE_2)
             second = row_b(view)
@@ -997,7 +1088,7 @@ class AnswerPanel(QWidget):
                 self.equip_requested,
                 slot,
             )
-        chain = [self, *self.save_buttons, self.pin_button, self.close_button]
+        chain = [self, self.go_button, *self.save_buttons, self.pin_button, self.close_button]
         for before, after in zip(chain, chain[1:], strict=False):
             QWidget.setTabOrder(before, after)
 

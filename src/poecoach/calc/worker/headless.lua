@@ -671,6 +671,27 @@ local function untickedConditions(mod, out, skills, own)
 	end
 end
 
+-- What item lines wait for that nothing in PoB ever makes true, whatever the build or the Configuration
+-- says. Found by checking every item line of v0.26.0 against PoB's code: look again with a new PoB.
+local NEVER_TRUE = { player = { HaveBestialMinion = true }, enemy = { Curse = true, Shock = true, Attack = true } }
+
+-- Does PoB read this mod and then never count it? `own` as in untickedConditions.
+local function neverCounts(mod, own)
+	own = own or "player"
+	for _, tag in ipairs(mod) do
+		if (tag.type == "Condition" or tag.type == "ActorCondition") and not tag.neg then
+			local side = own
+			if tag.actor then side = tag.actor == "enemy" and own == "player" and "enemy" or "player" end
+			local vars = tag.varList or { tag.var }
+			local never = vars[1] ~= nil -- a tag can name an actor and no condition
+			for _, var in ipairs(vars) do never = never and NEVER_TRUE[side][var] end
+			if never then return true end
+		end
+	end
+	return type(mod.value) == "table" and mod.value.mod
+		and neverCounts(mod.value.mod, mod.name == "EnemyModifier" and "enemy" or own) or false
+end
+
 local MOD_LINE_LISTS = { "enchantModLines", "runeModLines", "implicitModLines", "explicitModLines" }
 
 -- Lines PoB reads without a mod of their own because nothing is missing from the numbers: they
@@ -685,7 +706,7 @@ local function itemOnly(line)
 	return false
 end
 
--- What the numbers do not say about an item: lines PoB cannot read or reads but does not count,
+-- What the numbers do not say about an item: lines PoB cannot read or reads but never counts,
 -- conditions (also per line, as one line can wait for many), granted skills.
 local function addItemFacts(item, facts, skills)
 	for _, name in ipairs(MOD_LINE_LISTS) do
@@ -695,7 +716,13 @@ local function addItemFacts(item, facts, skills)
 					addOnce(facts.unread, modLine.line)
 				end
 				local waits = {}
-				for _, mod in ipairs(modLine.modList) do untickedConditions(mod, waits, skills) end
+				for _, mod in ipairs(modLine.modList) do
+					if neverCounts(mod) then
+						if not skills or anySkillUses(mod, skills) then addOnce(facts.unread, modLine.line) end
+					else
+						untickedConditions(mod, waits, skills)
+					end
+				end
 				if waits[1] then facts.condition_lines[#facts.condition_lines + 1] = waits end
 				for _, var in ipairs(waits) do addOnce(facts.conditions, var) end
 			end
@@ -1116,7 +1143,10 @@ function ops.mod_groups(a)
 			for part in lines[i]:gmatch("[^\n]+") do
 				local mods, extra = modLib.parseMod(part)
 				local waits = {}
-				for _, mod in ipairs(mods or {}) do untickedConditions(mod, waits) end
+				for _, mod in ipairs(mods or {}) do
+					untickedConditions(mod, waits)
+					counts = counts and not neverCounts(mod)
+				end
 				counts = counts and mods and mods[1] and not extra and not waits[1]
 			end
 		end

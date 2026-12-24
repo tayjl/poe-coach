@@ -78,8 +78,8 @@ class Check:
     engine_version: str | None = None
     refusal: str | None = None  # a key of explain.REFUSALS
     rechecks: tuple[Recheck, ...] | None = None  # certainty.second_pass; None = not run yet
-    assumed: tuple[str, ...] = ()  # keys of explain.ASSUMED: what nobody saw in the game
-    attribute_guesses: int = 0  # Attribute passives whose choice nobody knows
+    # what nobody saw in the game: a key of explain.ASSUMED -> how many
+    assumed: Mapping[str, int] = field(default_factory=dict)
     unseen: tuple[str, ...] = ()  # worn slots that must be copied first (refusal "not_copied")
     logged: Check | None = None  # the same swap without the passives only the guide knows of
 
@@ -179,7 +179,6 @@ def facts_of(
         grants=first.grants if first else None,
         unvalued_grant=unvalued,
         assumed=check.assumed,
-        attribute_guesses=check.attribute_guesses,
         unseen=check.unseen,
     )
 
@@ -226,7 +225,7 @@ def decide(
             (r, facts_of(item, who, guide, unique, dataclasses.replace(check, deltas=(r.delta,))))
             for r in check.rechecks
         ]
-        a = settle(a, facts, again)
+        a = settle(a, facts, d, again)
     a = dataclasses.replace(a, checks_done=not due or check.rechecks is not None)
     ref = guide.ref
     wanted = f"Your guide uses {ref.unique_name} at {ref.stage_label}." if ref else ""

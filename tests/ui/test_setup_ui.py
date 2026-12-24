@@ -15,6 +15,8 @@ from PySide6.QtWidgets import QApplication, QPushButton
 
 from poecoach.core.models import CaptureSlot
 from poecoach.core.services import OwnGems, PairError, PobGem, Services, Setup
+from poecoach.ingest.pobcode import encode_pob_code
+from poecoach.ingest.pobxml import read_skill_marks
 from poecoach.ui.app import NOT_IN_FULLSCREEN, PoeCoachApp
 from poecoach.ui.character import FULLSCREEN
 from poecoach.ui.overlaywindow import OVERLAY_HOTKEY_ID, Front
@@ -23,6 +25,7 @@ from poecoach.ui.theme import QSS
 
 FIX = Path(__file__).parents[1] / "fixtures"
 GEM = (FIX / "items" / "gem_essence_drain.txt").read_text(encoding="utf-8")
+JANE = (FIX / "pob" / "jane_lich.xml").read_text(encoding="utf-8")
 STAMP = "2026/01/01 09:00:00 1000 3ef23181 [INFO Client 111] "
 GUIDE = {
     "name": "ACT 1 - Test",
@@ -328,7 +331,6 @@ def test_exclusive_fullscreen_is_said(play):
 
 def test_a_pob_code_on_the_clipboard_ends_most_of_it(play):
     """Not the calculator: "Ready" without it would be untrue."""
-    from poecoach.ingest.pobcode import encode_pob_code
 
     ready_for_gear(play)
     xml = (FIX / "pob" / "jane_lich.xml").read_text(encoding="utf-8")
@@ -521,11 +523,54 @@ def test_when_the_numbers_fail_it_says_so_and_can_try_again(play, monkeypatch):
     play.bar.gems_button.click()
     assert play.look() == "attributes"
     assert play.bar.line.full_text() == "Path of Building stopped."
-    assert play.bar.retry.isVisible() and not play.bar.done.isVisible()
+    retry = play.bar._retry["attributes"]
+    assert retry.isVisible() and not play.bar.done.isVisible()
     before = len(tries)
-    play.bar.retry.click()
+    retry.click()
     play.settle()
     assert len(tries) == before + 1
+
+
+class Calculator:
+    """Path of Building with one answer for every build."""
+
+    def skills(self):
+        marks = read_skill_marks(JANE)
+        group = marks.main_group
+        row = {"group": group, "saved": group, "index": marks.active[group - 1]}
+        return {"skills": [row | {"id": "M", "name": "M", "value": 1.0}], "enemy": None}
+
+    def load(self, _xml):
+        side = {"Life": 1240, "EnergyShield": 310, "FireResist": 75, "ChaosResist": -20}
+        return side | {"TotalEHP": 1.0, "dps": 1.0, "legacy_tree": 0, "showAverage": 0}
+
+    def close(self):
+        pass
+
+
+def test_setup_ends_with_the_numbers_the_game_should_show(play):
+    s = play.services
+    play.engine_is_here()
+    s._client = Calculator()
+    ready_for_gear(play)
+    s.paste_pob_code(encode_pob_code(JANE))
+    play.page.pairs_changed_here.emit()
+    assert play.look() == "check"
+    shown = {key: label.text() for key, label in play.bar.figures.items()}
+    assert shown["life"] == "1,240" and shown["fire"] == "75%" and shown["chaos"] == "\u221220%"
+    play.bar.differ.click()
+    dialog = play.page._calibrate
+    assert dialog.isVisible() and dialog.edits["life"].text() == "1240"
+    assert play.look() == "check"  # nothing was said yet
+    dialog.close()
+    s.set_quest("questAct 1ClearfellBeira", "done")  # the build moved, and the page wasn't told
+    play.bar.same.click()
+    assert "changed" in play.bar.line.full_text() and s.last_calibration() is None
+    play.settle()  # it worked them out anew
+    play.bar.same.click()
+    assert play.look() == "ready" and s.last_calibration().ok
+    play.bar.pages["ready"].findChild(QPushButton).click()
+    assert play.look() == "" and not play.page.finish_button.isVisible()
 
 
 def test_a_late_result_while_quitting_asks_nothing(play):

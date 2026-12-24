@@ -180,6 +180,22 @@ their own full log, not with a PoB save, so they show that a late log is safe, n
   the three stats that do most here would add most. One line of advice. Uniques are left out: PoB doesn't count all they do. About 1 second of PoB on a quiet PC, so it is
   worked out only in a town or hideout, once per change of gear or build.
 
+## S7: as built (2026-12-24)
+
+- **Every "Can't tell" that has a fix has a button for it** (`FIXES` in `ui/answerview.py`): finish setup, copy your gear, import
+  the build, install PoB, pick a skill, check the game log, or try again. The line beside it says why. Where the item itself is the
+  reason (it needs a bow, say) there is no button. A missing hand of another weapon set is asked for by itself, as setup only knows
+  set 1. On the Loot page such an item says why and has "Check again".
+- **Setup ends with "Does the game show these?"**: the app's life, energy shield and four resistances. "Yes" keeps them as checked
+  against the game, "No" opens "Compare with game" with the app's numbers filled in, so only the different ones need typing. It is
+  asked once the attributes are settled, as guessed ones make life differ, and only when there are numbers to show. A setup finished in an older version isn't reopened for it.
+- **What was assumed is one line:** "Guessed: gems, 14 passives, 22 attribute picks", and "Left out: 3 passives, jewels" once pinned.
+- **Resistances below zero** can be compared now; before, "Compare with game" refused them.
+- **The 3% limit is the same step both ways,** so a loss of about 2.9% counts as much as a gain of 3%.
+- **Lines PoB never counts are named** ("PoB doesn't count: ..."), from a short list made by hand for v0.26.0.
+- **"Only counts on ..." is dropped when it changes no number** for this character. It may show for a moment, until the second
+  check ends.
+
 ## What stays weak
 
 - Guides and trading open in the browser: the sites' terms rule out fetching, and trade search was dropped (2026-12-23).

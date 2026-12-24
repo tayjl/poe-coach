@@ -452,12 +452,7 @@ def test_slow_path_equals_fast_path_and_swapping_back_mirrors(client, tally, cha
             exact = weighed(backward[1]) == flip.get(f, f)
             ok = restored and not same_way and exact
             count(tally, "logic", ok)
-            straddles = any(  # its own expected failure below
-                (abs(getattr(forward[1], k) or 0) >= TUNING["dead_band_pct"])
-                != (abs(getattr(backward[1], k) or 0) >= TUNING["dead_band_pct"])
-                for k in ("dps_pct", "ehp_pct")
-            )
-            if not ok and not (restored and not same_way and straddles):
+            if not ok:
                 unmirrored.append((name, slot, restored, forward[0], backward[0]))
     print(f"\n{character} (character level {level}): {dict(done)}")
     assert done["loaded"] >= 20
@@ -482,12 +477,8 @@ def test_granted_skill_is_in_the_swap_numbers(client):
     assert fast["LightningResist"] == slow["LightningResist"]
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="the dead band is on the percentage, which is not symmetric: the minion build's "
-    "mirrored belt reads EHP +3.09% (better) one way and -3.00% (same) the other",
-)
 def test_swapping_back_mirrors_at_the_dead_band(client):
+    """EHP +3.09% one way and -3.00% the other: better and worse, not better and same."""
     client.load(build_xml("minion_skeletons"))
     new = text_of("19_belt_unique_advanced_mirrored")
     forward = compare(client, new, ["Belt"])

@@ -125,7 +125,9 @@ def test_a_newer_answer_offers_the_search_again(asked, controller, card, service
 def test_a_check_without_an_answer_ends_as_cant_tell(qtbot, controller, card, services):
     services.default = fast()  # check_item hands it back as it was
     controller.on_clipboard_changed("Rarity: Rare\nRing")
-    qtbot.waitUntil(lambda: words(card) == ("? Can't tell", "No PoB numbers"), timeout=5000)
+    qtbot.waitUntil(
+        lambda: words(card) == ("? Can't tell", "Path of Building gave no numbers"), timeout=5000
+    )
 
 
 def test_check_that_raises_ends_as_cant_tell(qtbot, controller, card, services):
@@ -135,7 +137,9 @@ def test_check_that_raises_ends_as_cant_tell(qtbot, controller, card, services):
     services.check_item = boom
     services.default = fast()
     controller.on_clipboard_changed("A")
-    qtbot.waitUntil(lambda: words(card) == ("? Can't tell", "No PoB numbers"), timeout=5000)
+    qtbot.waitUntil(
+        lambda: words(card) == ("? Can't tell", "Path of Building gave no numbers"), timeout=5000
+    )
     assert not controller._cache
 
 

@@ -149,6 +149,9 @@ class CharServices(FakeServices):
     def calibration_fields(self) -> tuple[str, ...]:
         return ("life", "es", "fire")
 
+    def panel_numbers(self) -> dict[str, float]:
+        return {"life": 1212, "es": 40, "fire": -10} if self.stats else {}
+
     def calibrate(self, readings: dict[str, float]) -> CalibrationResult:
         assert self.calibration is not None
         return self.calibration
@@ -516,6 +519,25 @@ def test_calibration_needs_a_reading_and_ignores_blanks(qtbot, svc):
     dlg.edits["es"].setText("-5")
     dlg.edits["fire"].setText("-")
     assert dlg.readings() == {"es": -5.0}
+
+
+def test_only_the_numbers_that_differ_need_typing(view, svc, qtbot):
+    svc.calibration = make_result()
+    svc.stats = stats()
+    ready(view)
+    view.open_calibration()
+    dlg = view._calibrate
+    assert dlg.readings() == {"life": 1212.0, "es": 40.0, "fire": -10.0}
+    dlg.edits["life"].setText("1200")
+    with qtbot.waitSignal(dlg.compared):
+        dlg.compare.click()
+    assert dlg.table.isVisible() and dlg.causes.count()
+    view.open_calibration()  # still open: what was typed stays
+    assert dlg.edits["life"].text() == "1200" and dlg.table.isVisible()
+    dlg.close()
+    view.open_calibration()
+    assert dlg.edits["life"].text() == "1212"
+    assert dlg.table.isHidden() and not dlg.causes.count() and not dlg.status.text()
 
 
 def test_calibration_causes_cap_at_three_and_emit_actions(qtbot, svc):

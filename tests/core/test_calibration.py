@@ -8,7 +8,8 @@ from stand_in import jane_skills
 
 from poecoach.calc.engine import EngineError
 from poecoach.core.models import CalibrationResult
-from poecoach.core.services import Services
+from poecoach.core.services import PairError, Services
+from poecoach.core.setup import STEPS
 from poecoach.ingest.pobcode import encode_pob_code
 
 FIX = Path(__file__).parents[1] / "fixtures"
@@ -98,6 +99,45 @@ def test_a_beira_gap_names_the_quest_and_last_calibration_returns_it(svc):
     assert isinstance(svc.last_calibration(), CalibrationResult)
     assert svc.last_calibration() == r
     assert svc.calibrate(READ).ok and svc.last_calibration().ok  # the newest one wins
+
+
+def test_the_numbers_a_player_agrees_with_are_a_calibration(svc):
+    assert svc.panel_numbers() == {} and svc.setup_state().step == "guide"
+    svc.setup_later("guide")
+    assert svc.setup_state().step == "check"
+    svc.refresh_build_stats()
+    shown = {k: v for k, v in svc.panel_numbers().items() if k in ("life", "fire")}
+    assert shown == {"life": 1000, "fire": 60}
+    with pytest.raises(PairError):  # it was about another character
+        svc.numbers_match(shown, pair_gen=svc.page_data().pair_gen - 1)
+    with pytest.raises(PairError):  # they moved while the player looked
+        svc.numbers_match(shown | {"life": 900})
+    assert svc.last_calibration() is None
+    svc.numbers_match(shown, pair_gen=svc.page_data().pair_gen)
+    assert svc.last_calibration().ok and svc.setup_state().step == "ready"
+
+
+def test_numbers_of_an_older_build_can_not_be_agreed_with(svc):
+    svc.refresh_build_stats()
+    shown = svc.panel_numbers()
+    svc.set_quest(BEIRA, "done")  # the build is another one, and not worked out yet
+    with pytest.raises(PairError):
+        svc.numbers_match(shown)
+    assert svc.last_calibration() is None
+
+
+def test_the_check_put_off_in_setup_is_not_offered_again_at_once(svc):
+    svc.refresh_build_stats()
+    assert svc.calibration_due()
+    svc.setup_later("guide")
+    svc.setup_later("check")
+    assert svc.setup_state().step == "ready" and not svc.calibration_due()
+
+
+def test_a_setup_finished_before_there_was_a_check_stays_finished(svc):
+    svc._put_off_steps(lambda had: set(STEPS) - {"check"})
+    asks = svc.setup_state()
+    assert asks.step == "ready" and asks.done and asks.later >= {"check"}
 
 
 def test_a_bad_reading_raises_and_stores_nothing(svc):

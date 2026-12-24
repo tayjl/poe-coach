@@ -2,7 +2,7 @@
 
 Last updated: 2026-12-24. Plan: [docs/design/architecture.md](design/architecture.md) §6.
 
-**Git:** `main` is pushed to `origin` up to S1 to S6 of [the easier plan](design/easier-plan.md) (2026-12-24). Commit, push and deletion each need the owner's yes.
+**Git:** `main` is pushed to `origin` with S1 to S7 of [the easier plan](design/easier-plan.md) (2026-12-24). Commit, push and deletion each need the owner's yes.
 
 **Goal:** a public Mobalytics replacement for PoE2: a Windows app plus an in-game overlay, for players with one monitor. The decision engine ("better or worse?") is the core.
 
@@ -39,9 +39,10 @@ Decided by the agent, open to a no:
 | S1: add a downloaded guide zip to the game on a click; updates ask first and keep the old files | `guide/download.py`, `ui/guidepicker.py` |
 | S2: the engine is a 5.3 MiB download, each file checked against a pinned hash; the full zip is the way back | `engine/manager.py`, `engine/engine_files.json` |
 | S3: item answers without a PoB build, from the log, the guide and copied gear | `core/ownbuild.py`, `core/ownstore.py`, `Services.check_item` |
-| S4: setup on the Character page, one question at a time: who, guide, gear, gems, calculator, attributes. The overlay shows which gear to copy ([as built](design/easier-plan.md)) | `core/setup.py`, `ui/setup.py`, `CharacterView._sync_setup` |
+| S4: setup on the Character page, one question at a time: who, guide, gear, gems, calculator, attributes, a check against the game. The overlay shows which gear to copy ([as built](design/easier-plan.md)) | `core/setup.py`, `ui/setup.py`, `CharacterView._sync_setup` |
 | S5: "Wrong?" on the Loot page saves a report without names, ready to paste in a chat ([as built](design/easier-plan.md)); [a page for testers](testers.md) | `core/report.py`, `ui/report.py`, `Services.save_report` |
 | S6: short questions in town, Done and Undo on gem steps, rewards by zone, how to get a unique, a passive order, the weakest slot ([as built](design/easier-plan.md)) | `core/questions.py`, `core/gemstore.py`, `ui/told.py`, `tree/advise.py`, `Services.weakest_slot` |
+| S7: a button for each "Can't tell" with a fix, "Does the game show these?" at the end of setup, one line for what was guessed, the 3% limit the same both ways, lines PoB never counts are named ([as built](design/easier-plan.md)) | `FIXES` in `ui/answerview.py`, `Services.numbers_match`, `verdict/certainty.py` |
 | Prices from poe2scout, "Search on trade" opens the browser | `pricing/`, `ui/prices.py` |
 | Ask tab: the player's own AI program or API key ([docs/ai.md](ai.md)) | `ai/`, `ui/ask.py`, `ui/ai_settings.py` |
 | CLI, MCP server and OpenCode skill ([docs/opencode.md](opencode.md)) | `cli/`, `tools.py`, `integrations/` |
@@ -56,13 +57,13 @@ Not built on purpose: the labelled rare estimate (2.11), the `oauth_ggg` stub (G
 
 | Command | Result |
 |---|---|
-| `uv run pytest -q` (all of it, `pob` and the benchmark included; 15 to 20 min) | 5385 passed, 34 skipped, 1 expected failure |
+| `uv run pytest -q` (all of it, `pob` and the benchmark included; 15 to 20 min) | 5430 passed, 34 skipped |
 | `uv run ruff check .` and `uv run ruff format --check .` | pass |
 | `packaging\build.ps1 -Engine ...` (packaged app as a made-up player, with a check on PoB) | pass; no installer, Inno Setup isn't on this PC |
 
 - Skipped: 32 take screenshots only when `POECOACH_SHOTS` or `POECOACH_OVERLAY_SHOTS` is set, 2 need the owner's own game files.
-- Expected failure: `test_swapping_back_mirrors_at_the_dead_band`. A change of about 3% can read Better one way and Same the other.
-- Benchmark digest `456547312e3bb524`. It holds no `Sure` answers, so only unit tests cover those.
+- Benchmark digest `06d6f8d061278a8f` (`456547312e3bb524` before S7 made the 3% limit the same both ways). It holds no `Sure` answers, so only unit tests cover those.
+- One review of S7 (2026-12-24): five findings, all fixed, each with a test. The fixes had no second review.
 - One review of S6 (2026-12-24): seven findings, all fixed, each with a test. The fixes had no second review.
 - Before S6, two independent reviews (app and services; engine and verdicts). All confirmed findings are fixed. One suspicion is left, under "Known limits" (starting again while quitting).
 
@@ -82,8 +83,8 @@ The last row can't be called met or missed: the two runs differ by more than the
 
 ## Waiting on the owner
 
-1. **Try the overlay in the real game** (lists in the [build plan](design/overlay/build-plan.md), O0 and §9). The first question is whether the game ignores clicks on the panel. Trial copy: `C:\poe-trial\try-poe-coach-9.ps1`; with `-Fresh` it starts without data, which shows the setup.
-2. **The testers:** send them the link to the [test version 0.1.0](https://github.com/tayjl/poe-coach/releases/tag/v0.1.0) (public, 2026-12-23, from `2c5382a`) and [testers.md](testers.md). 0.1.1 (with S6) goes out once the owner has tried S6 in the game.
+1. **Try the overlay in the real game** (lists in the [build plan](design/overlay/build-plan.md), O0 and §9). The first question is whether the game ignores clicks on the panel. Trial copy: `C:\poe-trial\try-poe-coach-10.ps1` (with S7); with `-Fresh` it starts without data, which shows the setup.
+2. **The testers:** send them the link to the [test version 0.1.1](https://github.com/tayjl/poe-coach/releases/tag/v0.1.1) (public, 2026-12-24, from `7218e00`, with S6) and [testers.md](testers.md). S6 was not tried in the game first.
 3. Trial answers still open: Skills marks, tree smoothness, main skill pick, card speed, level 11 stage, "Real database unchanged".
 
 ## Not verified
@@ -91,6 +92,8 @@ The last row can't be called met or missed: the two runs differ by more than the
 In the real game:
 
 - Setup with the game running: the overlay opening by itself, copies while it shows, and what an item in another language looks like.
+- The buttons on a "Can't tell" card (S7) over the game, and whether the numbers in "Does the game show these?" match what the
+  game's character panel really shows.
 - The questions, rewards and buttons of S6 on the overlay; the town and hideout names come from the owner's own log.
 - Clicks on the panel and through the strip, the card above the strip, the message in exclusive fullscreen, focus staying in the game, Esc.
 - Cruel zone data (from web notes, not real logs; the towns of acts 5 and 6 are in the owner's log); whether the tree directions match what the game draws.
@@ -115,8 +118,10 @@ With outside services:
 - A report leaves out party buffs, and says so: PoB then gives other numbers for the build in it.
 - A gem called done has no level of its own: a skill gem gets the highest level the character can use, a support its first. The app doesn't check that there is a free socket.
 - The passive order adds up what each route gives alone and on top of the ones before it. Jewel sockets count as nothing, and passives PoB can't weigh come last.
-- PoB conditions that can never be switched on ("while you have a Bestial Minion") still count as 0% without a word.
-- A conditional line for one weapon or skill type can be named although the main skill can't use it.
+- Lines PoB reads but never counts ("Enemies you Curse have -8% to Chaos Resistance", "while you have a Bestial Minion") are named
+  from a short list (`NEVER_TRUE` in `calc/worker/headless.lua`), made by hand for v0.26.0. Look again with a new PoB.
+- "Only counts on ..." can still be said of a line the main skill can't use when PoB has no plain switch for it (charges, rage), when
+  the line waits for two things, or beyond the four checks per item.
 - Files whose names say nothing of their order ("Bossing", "Farming") get no "next stage" unless one starts at a later level.
 - Mobalytics' endgame files all start at the same level, so the player has to move from Early Endgame to Endgame by hand; the app says so.
 - `.build` files don't say where to find an item, which runes to use or why. Mobalytics' give no level or order for passives; the order the app shows is its own.

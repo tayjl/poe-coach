@@ -146,6 +146,35 @@ def test_what_pob_works_out_itself_is_no_condition(jane, line):
     assert evaluate(jane, RING, ring(line)).new_conditions == ()
 
 
+@pytest.mark.parametrize(
+    "line",
+    [
+        "Enemies you Curse have -8% to Chaos Resistance",  # and she does curse them
+        "40% increased Damage while you have a Bestial Minion",
+    ],
+)
+def test_a_line_pob_never_counts_is_named_as_such(jane, line):
+    """PoB reads it, but nothing in PoB makes it true: a 0 % that no switch can lift."""
+    from poecoach.calc.compose import apply_overrides
+
+    d, without = (evaluate(jane, RING, ring(x)) for x in (line, "+1 to Strength"))
+    assert (d.dps_pct, d.new_unread, d.new_conditions) == (without.dps_pct, (line,), ())
+    jane.load(apply_overrides(JANE, {RING: ring(line)}))
+    assert evaluate(jane, RING, ring("+1 to Strength")).worn_unread == (line,)
+
+
+def test_a_line_pob_never_counts_is_not_named_where_no_skill_could_use_it(jane):
+    line = "Adds 11 to 21 Physical Damage to Attacks while you have a Bestial Minion"
+    assert evaluate(jane, RING, ring(line)).new_unread == ()  # she has no attacks
+
+
+def test_a_line_about_an_actor_and_no_condition_is_counted(jane):
+    """PoB ties it to the player and nothing else, and does use it."""
+    line = "Charms applied to you have 20% increased Effect"
+    d = evaluate(jane, RING, ring(line))
+    assert (d.new_unread, d.new_conditions) == ((), ())
+
+
 def test_naming_them_costs_no_call(jane):
     counting = Counting(jane)
     compare(counting, ring("40% increased Damage against Chilled Enemies"), ["Ring 1", "Ring 2"])

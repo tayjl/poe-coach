@@ -55,7 +55,7 @@ a guide unique, §7 case 3). Each shortfall is compared with the shortfall *befo
 in PoB (Jane's save starts at -20 Spirit [E1]).
 ### 1.2 The weighing rule
 ```
-score(x)  = weight * ln(1 + pct/100)        only when |pct| reaches its dead band
+score(x)  = weight * ln(1 + pct/100)        only when the step reaches its dead band
 gain      = sum of positive scores          loss = -(sum of negative scores)
 SAME      gain = 0 and loss = 0
 BETTER    gain >= 3 * loss                  WORSE  loss >= 3 * gain
@@ -63,7 +63,8 @@ TRADE-OFF otherwise
 ```
 
 - `ln` makes the rule symmetric: if A beats B, B loses to A. Checked on 11,163 grid points, 0 failures [E5].
-- Dead band: 3% for DPS and EHP (today's threshold), 5% for movement [J]. Below that, rolls and rounding decide.
+- Dead band: 3% for DPS and EHP (today's threshold), 5% for movement [J]. Below that, rolls and rounding decide. It is measured
+  as `ln` too, so a gain of 3% and the loss of 2.9% that undoes it both count (since 2026-12-24).
 - Ratio 3 [J]: "clearly outweighs". At 2 there are fewer trade-offs and more wrong calls; at 4 the reverse.
 
 | Stage | DPS | EHP | Need, fire/cold/lightning | Why |

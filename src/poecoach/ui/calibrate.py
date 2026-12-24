@@ -37,8 +37,7 @@ FIELD_LABELS = {
     "int": "Intelligence",
 }
 INTRO = (
-    "Open your character panel in the game and type what it shows. Every box is optional. "
-    "Nothing is sent to the game."
+    "Press C in the game to open your character panel. Change the numbers that are different there."
 )
 NO_READINGS = "Type at least one number from your character panel."
 WORKING = "Comparing…"
@@ -55,6 +54,7 @@ def diff_text(ok: bool, diff: float) -> str:
 
 class CalibrateDialog(QDialog):
     action = Signal(str)  # a cause's action: open_quests | open_tree | capture:<slot>
+    compared = Signal()  # there is a new result
 
     def __init__(
         self,
@@ -113,6 +113,16 @@ class CalibrateDialog(QDialog):
         self.close_button.clicked.connect(self.close)
         self.compare.setDefault(True)
 
+    def fill(self) -> None:
+        """The app's own numbers in every box, so that only the different ones need typing. The
+        last result goes: it was about other numbers."""
+        self._say("")
+        self.table.hide()
+        self._clear_causes()
+        numbers = self._services.panel_numbers()
+        for key, edit in self.edits.items():
+            edit.setText(f"{numbers[key]:.0f}" if key in numbers else "")
+
     def readings(self) -> dict[str, float]:
         return {
             k: float(e.text()) for k, e in self.edits.items() if e.text().strip() not in ("", "-")
@@ -139,6 +149,7 @@ class CalibrateDialog(QDialog):
             self._say(str(error) or "The comparison failed.", error=True)
             return
         self.show_result(result)
+        self.compared.emit()
 
     def show_result(self, result: Any) -> None:
         text = MATCH if result.ok else DIFFER
@@ -157,11 +168,7 @@ class CalibrateDialog(QDialog):
         self.table.setFixedHeight(
             self.table.horizontalHeader().height() + 30 * len(result.rows) + 4
         )
-        while self.causes.count():
-            item = self.causes.takeAt(0)
-            old = item.widget() if item is not None else None
-            if old is not None:
-                old.deleteLater()
+        self._clear_causes()
         for cause in result.causes[:3]:
             row_widget = QWidget()
             h = QHBoxLayout(row_widget)
@@ -172,6 +179,13 @@ class CalibrateDialog(QDialog):
                 button.clicked.connect(lambda _=False, a=cause.action: self.action.emit(a))
                 h.addWidget(button)
             self.causes.addWidget(row_widget)
+
+    def _clear_causes(self) -> None:
+        while self.causes.count():
+            item = self.causes.takeAt(0)
+            old = item.widget() if item is not None else None
+            if old is not None:
+                old.deleteLater()
 
 
 def _action_label(action: str) -> str:

@@ -158,6 +158,27 @@ def test_a_low_life_ring_reads_better_on_low_life(pob_client):
     assert [f.subject for f in final.findings if f.code == "condition_better"] == ["LowLife"]
 
 
+@pytest.mark.parametrize(
+    ("line", "named"),
+    [
+        ("40% increased Chaos Damage while on Low Life", True),
+        # no list of weapons and skills would tell: her damage is chaos over time
+        ("40% increased Fire Damage while on Low Life", False),
+        ("40% increased Damage with Bow Skills while on Low Life", False),
+        ("Herald Skills deal 40% increased Damage while on Low Life", False),
+    ],
+)
+def test_a_condition_the_main_skill_has_no_use_for_is_not_named(pob_client, line, named):
+    pob_client.load(JANE)
+    worn = _worn("jane_lich.xml")["Ring 1"].splitlines()[-4:]
+    first, final, _calls = run(pob_client, ring(*worn, line), "Ring 1")
+
+    def said(a):
+        return any("condition" in f.code and f.subject == "LowLife" for f in a.findings)
+
+    assert first.outcome is final.outcome and said(first) and said(final) is named
+
+
 def test_the_worn_runes_and_quality_on_the_new_item(pob_client):
     pob_client.load(JANE)
     before = pob_client.stats(recalc=True)

@@ -198,6 +198,28 @@ def test_cant_tell_can_still_be_worn_and_claims_no_check(qtbot):
     assert page.wear.isVisible() and page.method.text() == ""
 
 
+@pytest.mark.parametrize("compact", [False, True])
+def test_cant_tell_says_why_and_can_be_checked_again(qtbot, compact):
+    def stuck(code, **kw):
+        made = verdict("cant_tell", Finding(code, "refuse"), compared_to=None, **kw)
+        return card(verdict=made, dps_pct=None, ehp_pct=None)
+
+    page = make(qtbot, LootServices(stuck("timeout")), compact)
+    assert page.tags[0].text() == "PoB too slow, copy it again"
+    assert page.again.isVisible()
+    assert page.word.geometry().right() < page.again.x()
+    assert page.again.geometry().right() < page.wrong.x()
+    fm = page.word.fontMetrics()
+    assert fm.horizontalAdvance("Can't tell") <= page.word.width()
+    asked = []
+    page.check_requested.connect(asked.append)
+    page.again.click()
+    assert asked == [NEW]
+    for row in (stuck("unknown_base"), card(), card(verdict=old_verdict())):  # nothing to redo
+        assert not make(qtbot, LootServices(row), compact).again.isVisible()
+    assert make(qtbot, LootServices(card(verdict=None)), compact).again.isVisible()
+
+
 def test_worn_chips_only_while_the_worn_item_is_unchanged(qtbot):
     services = LootServices(card())
     page = make(qtbot, services)

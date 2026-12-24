@@ -33,8 +33,19 @@ from PySide6.QtWidgets import (
 
 from poecoach.core.services import CaptureSlot, OwnGems, PobGem, Setup
 from poecoach.ui.stones import BlockHead, Stone
-from poecoach.ui.theme import BLOCK_HI, EMBER, Role, apply_font, font
-from poecoach.ui.widgets import set_props, stage_name, v4_label
+from poecoach.ui.theme import (
+    BLOCK_HI,
+    BONE,
+    CHAOS,
+    COLD,
+    EMBER,
+    FIRE,
+    LIGHTNING,
+    Role,
+    apply_font,
+    font,
+)
+from poecoach.ui.widgets import DASH, set_props, stage_name, v4_label
 
 MIB = 1024 * 1024
 MAX_GEM_LEVEL = 20
@@ -44,6 +55,15 @@ PICK_FIRST = "They show up here with your guide."
 COPY_HOW = "In the game, point at it and press Ctrl+C. Any order is fine."
 NOT_ENGLISH_HINT = "Play until you gain a level or type your name. The game has to be in English."
 ATTRIBUTES = (("str", "Strength"), ("dex", "Dexterity"), ("int", "Intelligence"))
+# what the "check" step shows of the app's numbers: key, its short name, colour
+CHECKED = (
+    ("life", "Life", BONE),
+    ("es", "Energy shield", BONE),
+    ("fire", "Fire", FIRE),
+    ("cold", "Cold", COLD),
+    ("lightning", "Lightning", LIGHTNING),
+    ("chaos", "Chaos", CHAOS),
+)
 _SLOT_NAMES = {
     "Weapon 1": "Main hand weapon",
     "Weapon 2": "Off hand",
@@ -61,6 +81,7 @@ ASKS = {
     "gems": ("Are these your gems?", "Untick what you don't have. Ctrl+C on a gem sets its level."),
     "engine": ("Get the calculator", "Path of Building works out the numbers. No need to open it."),
     "attributes": ("Your three attributes", "Press C in the game to see them."),
+    "check": ("Does the game show these?", "Press C in the game to compare."),
     "ready": ("Ready", "Copy any item in the game to check it."),
 }
 EDIT_GEMS = "Your gems"
@@ -405,7 +426,8 @@ class AskBar(QFrame):
     calculator's download and the next step of the guide."""
 
     # (step, answer): who + name, guide, gear + "empty" | "twin", gems, engine, attributes + their
-    # numbers, ready; ("later", step) puts a step off; "town": (the question, yes or no)
+    # numbers, check + the numbers that match, or None to say what differs, ready; ("later", step)
+    # puts a step off; "again" works the numbers out anew; "town": (the question, yes or no)
     answered = Signal(str, object)
 
     def __init__(self) -> None:
@@ -432,6 +454,7 @@ class AskBar(QFrame):
             "gems": self._gems(),
             "engine": self._engine(),
             "attributes": self._attributes(),
+            "check": self._check(),
             "ready": self._ready(),
             "town": self._town(),
         }
@@ -544,10 +567,41 @@ class AskBar(QFrame):
         self.done = AnswerButton("Done")
         set_props(self.done, ctl=True, primary=True)
         self.done.clicked.connect(self._numbers)
-        self._reading = (*widgets, self.done)
-        self.retry = self._button("Try again", "attributes")  # there are no numbers to compare with
-        self.retry.hide()
-        return self._page(*self._reading, self.retry)
+        page = self._page(*widgets, self.done)
+        self._asking = {"attributes": (*widgets, self.done)}
+        self._retry = {"attributes": self._again(page)}
+        return page
+
+    def _again(self, page: QWidget) -> QPushButton:
+        """In the page's place while there are no numbers to compare with."""
+        button = self._button("Try again", "again")
+        page.layout().addWidget(button)
+        button.hide()
+        return button
+
+    def _check(self) -> QWidget:
+        self._numbers_shown: Mapping[str, float] = {}
+        self.figures: dict[str, Any] = {}
+        widgets: list[QWidget] = []
+        for key, word, colour in CHECKED:
+            cell = QWidget()
+            lay = QVBoxLayout(cell)
+            lay.setContentsMargins(0, 0, 6, 0)
+            lay.setSpacing(0)
+            figure = self.figures[key] = v4_label("", Role.VALUE, height=22)
+            figure.setStyleSheet(f"color: {colour}")
+            for label in (v4_label(word, Role.SMALL, "text2", height=18), figure):
+                label.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+                lay.addWidget(label)
+            widgets.append(cell)
+        self.same = AnswerButton("Yes")
+        set_props(self.same, ctl=True, primary=True)
+        self.same.clicked.connect(lambda: self.answered.emit("check", dict(self._numbers_shown)))
+        self.differ = self._button("No", "check", primary=False)
+        page = self._page(*widgets, self.same, self.differ)
+        self._asking["check"] = (*widgets, self.same, self.differ)
+        self._retry["check"] = self._again(page)
+        return page
 
     def _ready(self) -> QWidget:
         return self._page(self._button("OK", "ready"))
@@ -589,10 +643,12 @@ class AskBar(QFrame):
         busy: bool = False,
         paused: str = "",
         failed: str = "",
+        numbers: Mapping[str, float] | None = None,
     ) -> None:
         """`editing`: the player opened their gems themselves. `busy`: the answer can't be taken
         yet: the calculator is being fetched, or the numbers aren't in. `paused`: the player
-        closed the list on the overlay, and how to go on. `failed`: why there are no numbers."""
+        closed the list on the overlay, and how to go on. `failed`: why there are no numbers.
+        `numbers`: the app's, for the "check" step."""
         moved = step != self.step
         self.foot.show()
         held = self.window().focusWidget()
@@ -616,12 +672,13 @@ class AskBar(QFrame):
         elif step == "engine":
             self.engine_button.setVisible(not busy)
             title = "Getting the calculator" if busy else title
-        elif step == "attributes":
+        elif step in self._asking:
             line = failed or ("Working out your numbers first." if busy else line)
-            for w in self._reading:
+            for w in self._asking[step]:
                 w.setVisible(not failed)
-            self.retry.setVisible(bool(failed))
+            self._retry[step].setVisible(bool(failed))
             self._sync_done()
+            self._show_figures(numbers or {})
         elif step == "ready":
             line = next((said for key, said in OPEN.items() if key in setup.later), line)
         if moved:
@@ -689,6 +746,16 @@ class AskBar(QFrame):
 
     def set_next(self, text: str) -> None:
         self.next.setText(f"Next in your guide: {text}" if text else "")
+
+    def _show_figures(self, numbers: Mapping[str, float]) -> None:
+        self._numbers_shown = {key: numbers[key] for key in self.figures if key in numbers}
+        for key, label in self.figures.items():
+            value = numbers.get(key)
+            unit = "" if key in ("life", "es") else "%"
+            text = DASH if value is None else f"{value:,.0f}{unit}".replace("-", "\u2212")
+            label.setText(text)
+        for button in (self.same, self.differ):
+            button.setEnabled(not self._busy and bool(self._numbers_shown))
 
     # -- the three numbers ------------------------------------------------------------------------
 

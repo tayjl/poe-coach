@@ -89,7 +89,7 @@ class SlotDelta:
     mana_cost: tuple[float | None, float | None] | None = None  # per second; higher is worse
     minion_limit: tuple[float | None, float | None] | None = None
     required_level: int | None = None  # of the new item; 0 = none
-    new_unread: tuple[str, ...] | None = None  # lines PoB cannot read
+    new_unread: tuple[str, ...] | None = None  # lines PoB cannot read, or never counts
     new_conditions: tuple[str, ...] | None = None  # PoB names, not true in this build
     grants: tuple[str, ...] | None = None
     worn_unread: tuple[str, ...] | None = None

@@ -189,6 +189,59 @@ def test_what_keeps_it_likely(first, again):
     assert "condition" in codes(a)
 
 
+def waiting(*lines, worn=(), **kw):
+    """A swap with these lines waiting for conditions; it changes 12% DPS unless `kw` says."""
+    kw = {"dps": 12, "ehp": 8} | kw
+    return delta(
+        new_conditions=tuple(dict.fromkeys(n for line in lines for n in line)),
+        new_condition_lines=lines,
+        worn_conditions=tuple(dict.fromkeys(n for line in worn for n in line)),
+        worn_condition_lines=worn,
+        **kw,
+    )
+
+
+def named(a):
+    return [(f.code, f.subject) for f in a.findings if "condition" in f.code]
+
+
+def test_a_condition_that_changes_nothing_is_not_named():
+    """A line for bows on a mace build: 0% on low life as well."""
+    d = waiting(("LowLife",), ("Moving",), worn=(("Leeching",),))
+    a = judged(d, ("LowLife", d), ("Moving", dataclasses.replace(d, dps_pct=15)), ("Leeching", d))
+    assert named(a) == [("condition", "Moving")]
+    assert (a.outcome, a.certainty) == (Outcome.BETTER, Certainty.LIKELY)
+    only = waiting(("LowLife",))
+    assert judged(only, ("LowLife", only)).certainty is Certainty.SURE
+
+
+@pytest.mark.parametrize(
+    "changed",
+    [
+        {"ehp": 8.1},
+        {"movement_pct": 1.0},
+        {"mana_cost": (10.0, 12.0)},
+        {"minion_limit": (None, 2.0)},
+        {"resists": {"Fire": 74}},
+        {"measured": {"leech": (100.0, 101.0)}},
+    ],
+)
+def test_any_number_that_changes_keeps_the_condition_named(changed):
+    then = waiting(("LowLife",), **changed)
+    assert ("condition", "LowLife") in named(judged(waiting(("LowLife",)), ("LowLife", then)))
+
+
+def test_two_conditions_on_one_line_stay_named():
+    """ "if you've Killed a Bleeding Enemy Recently": one alone changes nothing, both may."""
+    d = waiting(("KilledRecently", "Enemy:Bleeding"), ("KilledRecently",))
+    a = judged(d, ("KilledRecently", d), ("Enemy:Bleeding", d))
+    assert named(a) == [("condition", "KilledRecently"), ("condition", "Enemy:Bleeding")]
+
+
+def test_a_condition_pob_has_no_switch_for_stays_named():
+    assert named(judged(waiting(("Rage",)))) == [("condition", "Rage")]
+
+
 def test_a_blocked_item_says_nothing_about_conditions():
     """ "Better on low life" would read as "wear it then"."""
     blocked = low_life(10, -9, spirit=(0, 30))

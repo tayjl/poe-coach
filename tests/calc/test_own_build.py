@@ -385,6 +385,11 @@ def test_setup_ends_with_the_three_numbers(dressed):
     dressed.refresh_build_stats()
     stats = dressed.build_stats()
     assert dressed.set_attributes({"str": stats.str_, "dex": stats.dex, "int": stats.int_})
+    assert dressed.setup_state().step == "check"
+    with pytest.raises(PairError):  # life follows strength: not worked out yet
+        dressed.numbers_match(dressed.panel_numbers() | {"life": 1})
+    dressed.refresh_build_stats()
+    dressed.numbers_match(dressed.panel_numbers())
     assert dressed.setup_state().step == "ready"
 
 
