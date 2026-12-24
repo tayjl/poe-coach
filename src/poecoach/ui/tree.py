@@ -806,6 +806,8 @@ class TreePage(QWidget):
             to_go = len(tree.guide_nodes - tree.nodes)
             if compared and to_go and tree.unreached is not None:
                 aside = f"{to_go} to go"
+                if tree.ranked:
+                    aside = f"Best first \u00b7 {aside}"
             if not runs:
                 reason = getattr(tree, "next_reason", None)
                 if reason == "level":

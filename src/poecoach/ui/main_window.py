@@ -241,7 +241,7 @@ class SettingsPanel(QWidget):
             (self.legacy_cancel, self.native_check),
             (self.start_check, self.overlay.key_edit),
             (self.overlay.reset_button, self.game.log_auto),
-            (self.game.prices, self.ai.backend),
+            (self.game.questions, self.ai.backend),
         ):
             QWidget.setTabOrder(first, second)
         return self.area
@@ -808,6 +808,7 @@ class MainWindow(QMainWindow):
         self.character.pairs_changed_here.connect(self.settings.pairs.reload)
         self.setAcceptDrops(True)  # a guide zip
         self._picker: GuidePicker | None = None
+        self.settings.game.changed.connect(self.request_page_refresh)
         self.settings.engine_changed.connect(self.character.set_engine)
         self.settings.engine_download.connect(self.character.set_download)
         self.settings.engine_failed.connect(self.character.download_failed)
@@ -826,6 +827,8 @@ class MainWindow(QMainWindow):
                     choose.connect(self.choose_guide)
                 if stage := getattr(page, "stage_set", None):
                     stage.connect(self.stage_set)
+                if quest := getattr(page, "quest_set", None):
+                    quest.connect(lambda: self.character.recompute(force=True))
                 if engine := getattr(page, "open_engine_settings", None):
                     engine.connect(lambda: self.show_settings("engine"))
             if isinstance(page, ask.AskPage):
@@ -835,6 +838,10 @@ class MainWindow(QMainWindow):
         for keys, step in (("Ctrl+Tab", 1), ("Ctrl+Shift+Tab", -1)):
             QShortcut(QKeySequence(keys), self, lambda step=step: self._step_page(step))
         self._fit_pages()
+
+    def tellers(self) -> list[QWidget]:
+        """The pages the player can tell something on (ui/told.py)."""
+        return self._pages
 
     def _on_pairs_changed(self) -> None:
         """A pair was written here: re-read now instead of waiting for the tick."""

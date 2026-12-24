@@ -157,6 +157,29 @@ their own full log, not with a PoB save, so they show that a late log is safe, n
   the app in the release build.
 - What testers get to read: [testers.md](../testers.md).
 
+## S6: as built (2026-12-24)
+
+- **One question at a time, only in a town or hideout** (`core/questions.py`): on top of the overlay and in the bar on the
+  Character page. Never while setup asks, on another character, or while looking at another stage. "Town questions" in
+  Settings, Game turns them off.
+- **"Did you put on X?"** is about the newest item of the last 24 hours that was Better, or that the guide wants now, and that isn't
+  worn as far as the app knows. It names the item it goes in place of. Yes puts it on; No is final for that check.
+- **"Switch to Endgame?"** comes once half of the uniques the next stage adds are worn or were copied ("You have found 4 of its 6
+  uniques"), only for a stage the player can only choose by hand. After "Not yet" it waits for one more unique.
+- **Done on a gem step** (overlay and Skills page) puts the gem in the build, so numbers and answers count it. With a PoB build it is
+  kept beside that one save, for that one character (`gem_edits`); PoB's file is never written, and a newer save replaces it. Undo
+  takes them back one by one. Without a PoB build it changes the player's own gems, and Undo is there until they change again. The game's log has no line for gems, so nothing here happens by itself.
+- **Rewards:** entering a zone with a permanent reward shows it with "Got it". Which of several was picked is still set on the Progress
+  page. Points are often granted in town, so the log can't tell.
+- **Uniques:** the step, the slot's pop-up and the Uniques list say the level, the price and the boss, as far as known, and
+  "Trade" opens the trade site in the browser. PoB names a boss for 41 uniques and calls 10 no longer obtainable.
+- **Passives:** where a guide gives no order, the next three picks are those that add most DPS and EHP per point, on routes through the
+  guide's own passives ("Best first" on the Tree page). A guide with levels keeps its order. Not while passives are assumed. One PoB
+  can't weigh (it stops the main skill, say) comes after the others.
+- **The weakest slot** is the worn rare, magic or plain item where a rare on the same base (its implicits, runes and quality kept) with
+  the three stats that do most here would add most. One line of advice. Uniques are left out: PoB doesn't count all they do. About 1 second of PoB on a quiet PC, so it is
+  worked out only in a town or hideout, once per change of gear or build.
+
 ## What stays weak
 
 - Guides and trading open in the browser: the sites' terms rule out fetching, and trade search was dropped (2026-12-23).

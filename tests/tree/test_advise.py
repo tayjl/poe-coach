@@ -95,3 +95,60 @@ def test_an_unconnected_node_is_reached_from_the_tree_and_never_listed():
 
 def test_a_route_runs_through_a_held_unconnected_node():
     assert _next([2, 4], have=[3]) == Advice((Run((2, 4)),), 0)
+
+
+# -- where the guide gives no order: the most per point -------------------------------------------
+
+
+def _ranked(want, worth, have=(), level=None, asc="Lich"):
+    """`worth`: node -> what it adds. Returns the advice and what was asked."""
+    asked = []
+
+    def gain(nodes):
+        asked.append(nodes)
+        return None if worth is None else float(sum(worth.get(n, 0) for n in nodes))
+
+    want = want if isinstance(want, dict) else dict.fromkeys(want)
+    return next_runs(_graph(), have, want, level, "Witch", asc, gain), asked
+
+
+def test_the_most_per_point_comes_first():
+    got, asked = _ranked([8, 7, 6, 5, 4, 3, 2, 9], {4: 6, 9: 1})
+    assert got.ranked and [r.nodes for r in got.runs] == [(2, 3, 4), (9,), (5, 6), (7, 8)]
+    assert (2, 3, 4, 9) in asked  # the second is weighed on top of the first
+
+
+def test_what_lies_behind_a_weak_notable_counts():
+    got, _ = _ranked([2, 3, 4, 5, 6, 9], {6: 50, 9: 1})
+    assert [r.nodes for r in got.runs] == [(2, 3, 4), (5, 6), (9,)]  # two runs, one route
+
+
+def test_without_a_gain_the_nearest_comes_first():
+    want = [8, 7, 6, 5, 4, 3, 2, 9]
+    for worth in ({}, None):
+        got, asked = _ranked(want, worth)
+        assert got == _next(want) and asked
+
+
+def test_the_guides_own_levels_are_its_order():
+    want = {2: 1, 3: 1, 4: 1, 9: 5}
+    got, asked = _ranked(want, {4: 60}, level=10)
+    assert not asked and got == _next(want, level=10)
+    assert _ranked(dict.fromkeys(want, 5), {4: 60}, level=10)[0].ranked  # one level for all
+
+
+def test_ascendancy_runs_are_not_weighed():
+    got, asked = _ranked([2, 3, 4, 21, 22], {4: 5, 22: 99})
+    assert {r.nodes for r in got.runs} == {(2, 3, 4), (21, 22)}
+    assert not any(n in (21, 22) for nodes in asked for n in nodes)
+
+
+def test_a_route_that_cannot_be_weighed_comes_after_the_others():
+    """PoB has no number for a passive that stops the main skill: no reason to drop the order."""
+    want = dict.fromkeys([2, 3, 4, 9])
+
+    def gain(nodes):
+        return None if 9 in nodes else float(len(nodes))
+
+    got = next_runs(_graph(), (), want, None, "Witch", "Lich", gain)
+    assert got.ranked and [r.nodes for r in got.runs] == [(2, 3, 4), (9,)]

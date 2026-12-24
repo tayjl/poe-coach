@@ -31,6 +31,17 @@ class Playing:
         self._zones: list[dict[str, Any]] = []  # since the current one's last signal, else held
         # act, zone, hideout, endgame at that signal
         self._mark: tuple[int | None, str | None, bool, bool] = (None, None, False, False)
+        # the last zone entered since the game started, whoever is playing: a character is only
+        # known after its first signal, a place at once
+        self.place: dict[str, Any] | None = None
+
+    @property
+    def in_town(self) -> bool:
+        """Is the player in a town or hideout, where a question can't get in the way?"""
+        if self.place is None:
+            return False
+        area = self.place.get("area_id") or ""
+        return self.place["kind"] == "hideout" or area.lower().endswith("_town")
 
     def track(self, name: str) -> Track:
         """A copy; empty for a character never seen."""
@@ -38,6 +49,7 @@ class Playing:
 
     def feed(self, kind: str, payload: dict[str, Any]) -> None:
         if kind == "zone":
+            self.place = payload
             self._zones.append(payload)
             if self.current is not None:
                 _enter(self._tracks[self.current], payload)
@@ -45,6 +57,7 @@ class Playing:
             self._restore()
             self.current = None
             self._zones = []
+            self.place = None
         elif kind in ("level", "death", "own_chat"):
             t = self._switch(payload["character"])
             if kind == "level":

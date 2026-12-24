@@ -642,3 +642,18 @@ def test_ascendancy_run_shows_the_name_only():
 )
 def test_direction_sectors(x, y, expected):
     assert _direction({"x": 0, "y": 0}, {"x": x, "y": y}) == expected
+
+
+def test_passives_only_the_log_has_are_weighed_on_both_sides():
+    """PoB has the tree of the save: a route from a newer passive isn't joined to that."""
+    asked = []
+
+    def gain(nodes):
+        asked.append(nodes)
+        return float(len(nodes))
+
+    layout = _placed(reg4=("Notable", 10.0, 0.0), reg6=("Notable", 10.0, 10.0))
+    log = _log("reg1", "reg2")
+    page = _page(_spec(reg(1)), log, _guide_to(6), layout=layout, gain=gain)
+    assert page.log_only == (reg(2),) and page.ranked
+    assert asked and all(nodes[0] == reg(2) for nodes in asked)

@@ -103,7 +103,18 @@ def build_query(item: ParsedItem) -> dict[str, Any]:
 
 def search_url(item: ParsedItem, league: str | None) -> str:
     """Prefilled search, or the plain trade page when the league isn't known yet."""
+    return _url(build_query(item), league)
+
+
+def unique_url(name: str, base: str, league: str | None) -> str:
+    """The search for a unique the player doesn't have yet."""
+    query = {"status": {"option": "available"}, "name": name, "type": base}
+    query["stats"] = [{"type": "and", "filters": []}]
+    return _url({"query": query, "sort": {"price": "asc"}}, league)
+
+
+def _url(search: dict[str, Any], league: str | None) -> str:
     if not league:
         return SITE
-    body = json.dumps(build_query(item), separators=(",", ":"))
+    body = json.dumps(search, separators=(",", ":"))
     return f"{SITE}/{quote(league, safe='')}?q={quote(body, safe='')}"

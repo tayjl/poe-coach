@@ -12,7 +12,7 @@ from dataclasses import dataclass
 
 from poecoach.guide.stages import Stage
 from poecoach.ingest.pobxml import SpecData, active_spec, parse_root
-from poecoach.tree.advise import Advice, Run, next_runs
+from poecoach.tree.advise import Advice, Gain, Run, next_runs
 from poecoach.tree.budget import ASC_MAX, shared_weapon_set_points
 from poecoach.tree.edit import orphans
 from poecoach.tree.graph import TreeGraph, costs_point, is_start
@@ -51,6 +51,7 @@ class TreePage:
     off_guide: tuple[int, ...] = ()  # taken, not in this stage
     next: tuple[TreeRun, ...] = ()
     unreached: int | None = 0  # guide nodes with no route from my tree; None: tree not known
+    ranked: bool = False  # `next` begins with what adds most per point: the guide has no order
     used: int | None = None
     left: int | None = None  # None = see left_reason
     left_reason: str | None = None  # "no_level" | "log_incomplete" | "unknown_node" | "over"
@@ -95,6 +96,7 @@ def tree_page(
     question: str | None = None,
     graph: TreeGraph | None = None,
     xml: str = "",
+    gain: Gain | None = None,
 ) -> TreePage:
     """`tree` is the chosen build tree (PoB's or the edited one; None: no build) and `source`
     says which, "pob" or "edited" (ignored without a tree). `log_seen` is the log's nodes an
@@ -221,19 +223,26 @@ def tree_page(
         return TreePage(**page, next_reason="no_class")
     full = asc_used is not None and asc_used >= ASC_MAX
 
-    def picks(lv: int | None) -> tuple[Advice, list[Run]]:
+    def picks(lv: int | None, gain: Gain | None = None) -> tuple[Advice, list[Run]]:
         """The advice at `lv` and its runs in the page's order: only the first few are shown,
         so ascendancy picks must not push every passive one out. A route never leaves its
         area, so neither kind can need a run of the other."""
-        advice = next_runs(graph, nodes, want, lv, class_, ascendancy)
+        advice = next_runs(graph, nodes, want, lv, class_, ascendancy, gain)
         passive = [r for r in advice.runs if not graph.asc(r.nodes[0])]
         asc = [] if full else [r for r in advice.runs if graph.asc(r.nodes[0])]
         if not passive:
             return advice, asc
         return advice, passive[:2] + asc[:1] + passive[2:] + asc[1:]
 
-    advice, runs = picks(level)
+    if gain is not None and log_only:  # the build PoB has lacks them: on both sides, then
+        saved = gain
+
+        def gain(new: tuple[int, ...]) -> float | None:
+            return saved((*log_only, *new))
+
+    advice, runs = picks(level, gain)
     page["next"] = _tree_runs(graph, runs, nodes, left, label)
+    page["ranked"] = advice.ranked
     page["unreached"] = advice.unreached + unknown
     if runs:
         return TreePage(**page)

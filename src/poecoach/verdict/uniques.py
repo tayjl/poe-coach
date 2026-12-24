@@ -27,6 +27,8 @@ class UniqueRecord:
     mechanics: tuple[str, ...]
     league: str | None
     enabler: bool
+    drops: tuple[str, ...] = ()  # "Arbiter of Ash in The Burning Monolith"; empty = not known
+    gone: bool = False  # it can't be found any more
 
 
 @lru_cache(maxsize=1)
@@ -53,6 +55,8 @@ def _load() -> tuple[str, dict[str, UniqueRecord]]:
             mechanics=tuple(u["mechanics"]),
             league=u["league"],
             enabler=enabler,
+            drops=tuple(u["drops"]),
+            gone=u["gone"],
         )
     return raw["pob"], facts
 

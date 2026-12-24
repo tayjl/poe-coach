@@ -243,6 +243,14 @@ def evaluate(client: EngineClient, slot: str, item_text: str, **how: Any) -> Slo
     )
 
 
+def nodes_gain(client: EngineClient, nodes: Sequence[int]) -> tuple[float, float]:
+    """(DPS, EHP) in % with the passives `nodes` taken as well: one PoB call."""
+    res = client.eval_nodes(nodes)
+    before, after = res["before"], res["after"]
+    ehp = _ehp_pct(before["TotalEHP"], after["TotalEHP"])
+    return _pct(after["dps"] - before["dps"], before["dps"]), ehp or 0.0
+
+
 def compare(
     client: EngineClient,
     item_text: str,

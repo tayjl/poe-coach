@@ -23,7 +23,7 @@ def conn(tmp_path):
 
 def test_empty_db_migrates_to_latest(conn):
     assert db.current_version(conn) == 0
-    assert db.migrate(conn) == 14
+    assert db.migrate(conn) == 15
     assert [r[0] for r in conn.execute("SELECT version FROM schema_version ORDER BY 1")] == [
         1,
         2,
@@ -39,13 +39,14 @@ def test_empty_db_migrates_to_latest(conn):
         12,
         13,
         14,
+        15,
     ]
 
 
 def test_migrate_is_idempotent(conn):
     db.migrate(conn)
-    assert db.migrate(conn) == 14
-    assert conn.execute("SELECT COUNT(*) FROM schema_version").fetchone()[0] == 14
+    assert db.migrate(conn) == 15
+    assert conn.execute("SELECT COUNT(*) FROM schema_version").fetchone()[0] == 15
 
 
 def test_pragmas(conn):

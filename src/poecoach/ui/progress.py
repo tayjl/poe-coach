@@ -401,6 +401,8 @@ class _SlotRow(QWidget):
 
 class ProgressPage(QWidget):
     data_stale = Signal()  # the page wrote something (set_quest): re-read the page data
+    trade_requested = Signal(str)  # a unique to look for on the trade site
+    quest_set = Signal()  # PoB's numbers count it
     stage_set = Signal()  # another guide stage: a card worked out before this is now wrong
     open_pairs = Signal(object)  # the pair to edit in Settings; None: just open Pairs
     choose_guide = Signal()  # for the chosen pair
@@ -774,6 +776,7 @@ class ProgressPage(QWidget):
 
     def _show_uniques(self) -> None:
         popup = StageUniques(self.data.panel.uniques, self.uniques_button)
+        popup.trade_requested.connect(self.trade_requested)
         x = self.foot.mapToGlobal(QPoint(0, 0)).x()
         place_under(popup, self.uniques_button, x, self.foot.width(), popup.area)
         popup.show()
@@ -783,7 +786,8 @@ class ProgressPage(QWidget):
             self.stage_set.emit()
 
     def _write(self, key: str, value: str, gen: int | None) -> None:
-        self._save(lambda: self._services.set_quest(key, value, pair_gen=gen))
+        if self._save(lambda: self._services.set_quest(key, value, pair_gen=gen)):
+            self.quest_set.emit()
 
     def _save(self, write: Any) -> bool:
         saved = False

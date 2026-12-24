@@ -36,6 +36,11 @@ _REQ_LEVEL = re.compile(r"^Requires Level (\d+)\s*$")
 _GRANTS = re.compile(r"^Grants Skill: (?:Level \(\d+-\d+\) |Level \d+ )?(.+?)\s*$")
 _BASE_LEVEL = re.compile(r"level = (\d+)")
 _KEYSTONE = re.compile(r'isKeystone=true,\s*name="((?:[^"\\]|\\.)*)"')
+_SOURCE = re.compile(r"^Source: (.+?)\s*$")
+_DROPS = re.compile(
+    r"^Drops from (?:unique|normal)\{([^}]+)\}(?: in (?:normal|unique)\{([^}]+)\})?"
+)
+_GONE = "No longer obtainable"
 # Lines that change how a stat works; kept as text for the hand-written enablers list.
 _MECHANIC = re.compile(r"\b(instead|replaces?|converted|converts?|cannot|can't|no longer)\b", re.I)
 
@@ -71,10 +76,16 @@ def parse_uniques(
         grants: list[str] = []
         found_keystones: list[str] = []
         mechanics: list[str] = []
+        drops: list[str] = []
+        gone = False
         for text in live:
             if text == base:
                 continue
-            if m := _REQ_LEVEL.match(text):
+            if m := _SOURCE.match(text):
+                gone |= m.group(1) == _GONE
+                if d := _DROPS.match(m.group(1)):
+                    drops.append(" in ".join(filter(None, d.groups())))
+            elif m := _REQ_LEVEL.match(text):
                 req_level = int(m.group(1))
             elif text.startswith("League:"):
                 league = text.split(":", 1)[1].strip()
@@ -97,6 +108,8 @@ def parse_uniques(
                 "keystones": found_keystones,
                 "mechanics": mechanics,
                 "league": league,
+                "drops": drops,
+                "gone": gone,
             },
         )
     return out
@@ -146,7 +159,17 @@ def build(pob_dir: Path, version: str) -> dict:
     ordered = {
         n: {
             k: uniques[n][k]
-            for k in ("base", "slot", "req_level", "grants", "keystones", "mechanics", "league")
+            for k in (
+                "base",
+                "slot",
+                "req_level",
+                "grants",
+                "keystones",
+                "mechanics",
+                "league",
+                "drops",
+                "gone",
+            )
         }
         for n in sorted(uniques)
     }
@@ -175,7 +198,9 @@ def main(argv: list[str] | None = None) -> int:
         f"{sum(bool(x['grants']) for x in u)} grant a skill, "
         f"{sum(bool(x['keystones']) for x in u)} with keystones, "
         f"{sum(x['req_level'] is None for x in u)} without level, "
-        f"{sum(x['slot'] is None for x in u)} without slot"
+        f"{sum(x['slot'] is None for x in u)} without slot, "
+        f"{sum(bool(x['drops']) for x in u)} with a known boss, "
+        f"{sum(x['gone'] for x in u)} no longer obtainable"
     )
     return 0
 

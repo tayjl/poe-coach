@@ -665,6 +665,7 @@ class CharacterView(QWidget):
     choose_guide = Signal()
     engine_wanted = Signal()  # setup has begun: get the calculator meanwhile
     walk_changed = Signal(object)  # Walk | None: what the overlay shows during setup
+    answered = Signal(object, bool)  # a short question in town, yes or no
 
     def __init__(self, services: Any) -> None:
         super().__init__()
@@ -1792,11 +1793,17 @@ class CharacterView(QWidget):
             self._show_question(asks)
         elif self._ready:
             self.ask.ask("ready", asks)
+        elif asks is not None and self._cap is None and (q := self._question()) is not None:
+            self.ask.put(q)
         else:
             self.ask.hide()
         self._show_walk(before)
         if before is not None and asks is not None and before.step != asks.step:
             self.recompute()  # it waited for the gear
+
+    def _question(self) -> Any:
+        """The short question for a town, once setup has nothing more to ask."""
+        return self._services.page_data().panel.ask
 
     def _show_question(self, asks: Setup) -> None:
         step = "gems" if self._editing else asks.step
@@ -1850,6 +1857,9 @@ class CharacterView(QWidget):
 
     def _answered(self, step: str, answer: Any) -> None:
         """The player pressed something on the bar."""
+        if step == "town":
+            self.answered.emit(*answer)
+            return
         if step != "engine":
             self._fetch_engine(step != "later")
         if step == "who":

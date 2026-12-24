@@ -118,7 +118,11 @@ def test_extra_supports_alone_are_not_a_change():
 def test_upgrade_needs_the_same_name_not_only_the_family():
     p = page((group(SPARK, MULTI1),), stage(skill(SPARK, MULTI2)))
     assert p.rows[0].supports == (GemRow("Multishot II", "upgrade", replaces="Multishot I"),)
-    assert p.changes == (SkillChange("upgrade_support", "Spark", "Multishot II", "Multishot I"),)
+    assert p.changes == (
+        SkillChange(
+            "upgrade_support", "Spark", "Multishot II", "Multishot I", gem_id=_id(MULTI2), group=0
+        ),
+    )
 
     other = page((group(SPARK, WILD2),), stage(skill(SPARK, MULTI2)))
     assert gems(other.rows[0]) == [("Multishot II", "missing"), ("Wildshards II", "extra")]

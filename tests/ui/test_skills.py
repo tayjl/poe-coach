@@ -348,11 +348,12 @@ def test_keyboard_only(make, qtbot):
     win = page.window()
     page.plate.setFocus()
     order = []
-    for _ in range(5):
+    for _ in range(8):
         win.focusNextPrevChild(True)
         order.append(QApplication.focusWidget())
     head = page.list.rows[0].head
-    assert order == [*page.changes[:3], page.guide_button, head]  # not the next stage's
+    steps = [w for b in page.changes[:3] for w in (b, b.done_button)]  # not the next stage's
+    assert order == [*steps, page.guide_button, head]
     key = Qt.Key
     qtbot.keyClick(head, key.Key_Down)
     second = page.list.rows[1].head

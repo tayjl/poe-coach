@@ -7,6 +7,7 @@ The one timer runs while a pop-up is open.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from typing import TYPE_CHECKING
 
 from PySide6.QtCore import QRect, QRectF, Qt, QTimer, Signal
@@ -21,7 +22,7 @@ from PySide6.QtGui import (
 from PySide6.QtWidgets import QAbstractButton, QWidget
 
 from poecoach.core.models import Outcome
-from poecoach.ui.answerview import whole
+from poecoach.ui.answerview import pct_text, whole
 from poecoach.ui.overlay_views import (
     Body,
     Button,
@@ -42,12 +43,15 @@ from poecoach.ui.overlay_views import (
     draw_text,
     face,
     gear_view,
+    hint_words,
     item_pop_key,
     looking_view,
     metrics_for,
     paint_mark,
     plural,
+    question_view,
     resistance,
+    rewards_view,
     skills_view,
     slot_name,
     text_width,
@@ -72,7 +76,7 @@ from poecoach.ui.theme import (
 from poecoach.ui.widgets import SET_BY_YOU, by_hand_text
 
 if TYPE_CHECKING:  # model types only: at run time the UI reads core through services
-    from poecoach.core.guidepanel import GuidePanel, PanelAdvice, PanelStep
+    from poecoach.core.guidepanel import GuidePanel, PanelAdvice, PanelStep, WeakSlot
     from poecoach.ui.answerview import AnswerView
     from poecoach.ui.character import Walk
 
@@ -373,15 +377,15 @@ class _Foot(_Part):
 # ------------------------------------------------------------------------------------------ Next
 
 
-def _step_texts(s: PanelStep, verbs: bool, mods: str) -> tuple[str, str]:
-    """`mods` is the step's gear row as "1 of 3 guide mods"."""
+def _step_texts(s: PanelStep, verbs: bool, mods: str, hints: Sequence[str] = ()) -> tuple[str, str]:
+    """`mods` is the step's gear row as "1 of 3 guide mods", `hints` what a unique needs."""
     if s.view == "gear":
         rare = "unique" if s.kind == "get_unique" else "rare"
         where = slot_name(s.target, s.where) or s.name
         if s.kind == "improve":
             return (f"Improve {where}" if verbs else where), mods
         name = s.name if s.name != where or s.kind == "get_unique" else f"rare {where.lower()}"
-        return (f"Get {name}" if verbs else name), f"{where} · {rare}"
+        return (f"Get {name}" if verbs else name), " · ".join((where, *(hints or (rare,))))
     if s.view == "tree":
         return f"{plural(s.points or 0, 'point')} to spend", f"next: {s.name}"
     if s.kind == "add_skill":
@@ -402,6 +406,17 @@ def _next_guide(panel: GuidePanel) -> list:
     verbs = panel.compared
     of = "finished" if panel.finished else "do now" if verbs else "for this stage"
     rows: list = [Head("guide", "Guide", of)]
+    if panel.undo:
+        rows.append(
+            Row(
+                f"{panel.undo} added",
+                mark="ok",
+                mark_colour=GOOD,
+                weight=400,
+                button="Undo",
+                press=("undo_gem",),
+            )
+        )
     if panel.finished:
         rows.append(
             State("Guide complete", "Nothing left in this guide. Advice still updates.", "ok", GOOD)
@@ -412,7 +427,13 @@ def _next_guide(panel: GuidePanel) -> list:
     for number, step in enumerate(panel.steps[:3], 1):
         row = next((g for g in panel.gear if g.slot == step.target), None)
         mods = f"{row.hit} of {row.total} guide mods" if row else ""
-        title, sub = _step_texts(step, verbs, mods)
+        unique = row.hint if row and step.kind == "get_unique" else None
+        title, sub = _step_texts(step, verbs, mods, hint_words(unique, panel.level))
+        button, press = "", None
+        if step.change is not None:
+            button, press = "Done", ("gem_done", step.change)
+        elif unique is not None and not unique.gone:
+            button, press = "Trade", ("trade", row.unique)
         rows.append(
             Row(
                 title,
@@ -422,6 +443,8 @@ def _next_guide(panel: GuidePanel) -> list:
                 colour=R_UNIQUE if step.kind == "get_unique" and not verbs else BONE,
                 action=("view", step.view),
                 spoken=f"{number}. {title}, {sub}",
+                button=button,
+                press=press,
             )
         )
     counts = panel.counts
@@ -495,7 +518,24 @@ def _next_advice(panel: GuidePanel) -> list:
                 spoken=f"{a.label}: add {resistance(a.element)}, {a.value} of {a.cap}%",
             )
         )
+    if panel.weakest is not None and len(rows) < 3:
+        rows.append(_weakest_row(panel.weakest))
     return rows if len(rows) > 1 else []
+
+
+def _weakest_row(weak: WeakSlot) -> Row:
+    pct, unit = max((weak.dps_pct, "DPS"), (weak.ehp_pct, "EHP"))
+    where, line = slot_name(weak.slot, weak.label), "for a rare with 3 good stats"
+    return Row(
+        f"Weakest slot: {where}",
+        line,
+        "tall",
+        figure=f"{pct_text(pct)} {unit}",
+        figure_colour=GOOD,
+        action=("view", "gear"),
+        full="\n".join(weak.stats),
+        spoken=f"Weakest slot: {weak.label}, {pct_text(pct)} {unit} {line}",
+    )
 
 
 def _item_row(a: PanelAdvice, view: AnswerView) -> Row:
@@ -516,7 +556,8 @@ def _item_row(a: PanelAdvice, view: AnswerView) -> Row:
 
 
 def next_view(panel: GuidePanel) -> View:
-    sections = [Section(tuple(_next_guide(panel)))]
+    sections = [rewards_view(panel.rewards)] if panel.rewards else []
+    sections.append(Section(tuple(_next_guide(panel))))
     if advice := _next_advice(panel):
         sections.append(Section(tuple(advice), dashed=True))
     return View(tuple(sections))
@@ -603,6 +644,12 @@ class OverlayPanel(QWidget):
     retry_requested = Signal()
     find_log_requested = Signal()
     switch_requested = Signal(int)  # the pair to follow instead
+    # these write something: the buttons wait for what comes of it
+    answered = Signal(object, bool)  # the question, yes or no
+    gem_done = Signal(object)  # the SkillChange
+    gem_undone = Signal()
+    reward_got = Signal(str)  # its key
+    trade_requested = Signal(str)  # a unique's name
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -611,6 +658,7 @@ class OverlayPanel(QWidget):
         self._walk: Walk | None = None  # gear being copied: shown in place of the guide
         self._look: int | None = None  # ordinal of the stage being looked at
         self._running = True
+        self._sent = False  # a button that writes was pressed: no second one before its result
         self._hotkey = "Ctrl+G"
         self._screen, self._text = (1920, 1080), "auto"
         self._drawn: tuple = ()
@@ -685,6 +733,7 @@ class OverlayPanel(QWidget):
         return self._panel
 
     def set_panel(self, panel: GuidePanel) -> None:
+        self.settled()
         if panel == self._panel:
             return
         old = self._panel
@@ -696,6 +745,12 @@ class OverlayPanel(QWidget):
             self._look = None
         if self.isVisible():
             self._render()
+
+    def settled(self) -> None:
+        """What a button wrote is done, or refused: the buttons work again."""
+        if self._sent:
+            self._sent = False
+            self.body.set_buttons(True)
 
     def set_walk(self, walk: Walk | None) -> None:
         """The gear being copied during setup, or None: the guide."""
@@ -838,6 +893,8 @@ class OverlayPanel(QWidget):
             view = blocked_view(panel)
         else:
             view = _VIEW_OF[self.view](panel)
+        if panel.ask is not None and not looking:
+            view.sections = (question_view(panel.ask), *view.sections)
         view.pops["key"] = _KEY
         self.body.set_view(view)
 
@@ -877,6 +934,20 @@ class OverlayPanel(QWidget):
         elif kind == "look_first":
             self.body.close_pop()
             self.step_stage(1)
+        elif kind == "trade":
+            self.trade_requested.emit(rest[0])
+        elif kind in ("answer", "gem_done", "undo_gem", "reward"):
+            if self._sent:
+                return
+            self._sent = True
+            self.body.close_pop()
+            self.body.set_buttons(False)
+            {
+                "answer": self.answered,
+                "gem_done": self.gem_done,
+                "undo_gem": self.gem_undone,
+                "reward": self.reward_got,
+            }[kind].emit(*rest)
         else:
             self.body.close_pop()
             {

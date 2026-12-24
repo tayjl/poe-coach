@@ -41,6 +41,7 @@ from poecoach.ui.main_window import MainWindow
 from poecoach.ui.overlaywindow import OverlayWindow
 from poecoach.ui.strip import status_for
 from poecoach.ui.theme import QSS, Role, font, load_fonts
+from poecoach.ui.told import Told
 from poecoach.ui.tray import STILL_RUNNING, Tray
 from poecoach.ui.widgets import Job, JobSignals
 
@@ -612,6 +613,9 @@ class PoeCoachApp(QObject):
         self._win32, self._looking = win32, False  # looking for the log beside the game
         self._looked = JobSignals()
         self._looked.finished.connect(lambda *_: setattr(self, "_looking", False))
+        self._weighing = False  # which slot is weakest
+        self._weighed = JobSignals()
+        self._weighed.finished.connect(self._on_weighed)
         self.hotkeys = hotkeys if hotkeys is not None else HotkeyHub(win32)
         self.card = VerdictCard(
             hotkeys=self.hotkeys,
@@ -653,6 +657,7 @@ class PoeCoachApp(QObject):
         self.tray.pause_toggled.connect(lambda _paused: self._sync_strip())
         strip.quit_requested.connect(self.quit)
         self._wire_overlay()
+        self._wire_told()
         self.clipboard = QApplication.clipboard()
         self.clipboard.dataChanged.connect(
             lambda: self.controller.on_clipboard_data_changed(self.clipboard.text)
@@ -705,6 +710,31 @@ class PoeCoachApp(QObject):
         panel.finish_setup_requested.connect(self.window.finish_setup)
         panel.retry_requested.connect(self._retry_numbers)
         panel.find_log_requested.connect(self._show_log_help)
+
+    def _wire_told(self) -> None:
+        """An answer, a gem or a reward, from the overlay or a page: one writer for all."""
+        self.told, panel = Told(self.services), self.overlay.panel
+        self.told.written.connect(self._on_told)
+        self.told.refused.connect(self.tray.tell)
+        self.told.settled.connect(self.window.request_page_refresh)  # shows what was read
+        self.told.settled.connect(panel.settled)
+        for source in (panel, *self.window.tellers()):
+            for name, does in (
+                ("answered", self.told.answer),
+                ("gem_done", self.told.gem_done),
+                ("gem_undone", self.told.undo_gem),
+                ("reward_got", self.told.got_reward),
+                ("trade_requested", self.told.open_trade),
+            ):
+                if (signal := getattr(source, name, None)) is not None:
+                    signal.connect(does)
+
+    def _on_told(self, what: str) -> None:
+        if what != "no":
+            self.controller.drop_cards()  # what they compare against changed
+        self.window.refresh_gear()
+        if what in ("gem", "reward"):
+            self.window.character.recompute(force=True)  # that page sees neither
 
     def _feed_overlay(self) -> None:
         self.overlay.panel.set_panel(self.services.page_data().panel)
@@ -772,9 +802,21 @@ class PoeCoachApp(QObject):
         changed = self.services.tick()
         self.controller.sync_pair()
         self.overlay.tick()
+        if not self._weighing and self.services.weakest_due():
+            self._weighing = True
+            QThreadPool.globalInstance().start(
+                Job("weakest", self.services.weakest_slot, self._weighed)
+            )
         if changed:
             self._refresh()
             self.window.request_page_refresh()
+
+    def _on_weighed(self, _tag: str, _slot: Any, error: Exception | None) -> None:
+        if error is not None:  # not again on every tick: until the app starts anew
+            log.error("weakest slot not worked out", exc_info=error)
+            return
+        self._weighing = False
+        self.window.request_page_refresh()
 
     def _capture(self, text: str) -> bool:
         """The clipboard in capture mode; a handled copy may have stored a worn item."""

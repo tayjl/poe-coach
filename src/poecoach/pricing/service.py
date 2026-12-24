@@ -128,13 +128,19 @@ class PriceService:
             return rate(item)
         if item.rarity not in ("Unique", "Currency", "Gem"):
             return None
-        price = self._prices.get((item.rarity == "Unique", scout.item_key(item.name)))
+        # The source prices uncorrupted copies, so a changed one can be worth something else.
+        return self._band(item.rarity == "Unique", item.name, item.corrupted or item.mirrored)
+
+    def unique_worth(self, name: str) -> PriceBand | None:
+        """The band of a unique the player doesn't have."""
+        return self._band(True, name)
+
+    def _band(self, unique: bool, name: str, changed: bool = False) -> PriceBand | None:
+        price = self._prices.get((unique, scout.item_key(name)))
         if price is None:
             return None
         count = int(price.volume or 0)
         confidence = confidence_for(count)
-        # The source prices uncorrupted copies, so a changed one can be worth something else.
-        changed = item.corrupted or item.mirrored
         if confidence is Confidence.HIGH and (changed or self.now() - price.as_of > _OLD):
             confidence = Confidence.LOW
         return PriceBand(

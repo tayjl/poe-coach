@@ -358,7 +358,7 @@ def test_counts_and_steps_come_from_the_same_lists():
     assert panel.counts == PanelCounts(2, 2, 2)
     assert panel.steps == (
         PanelStep("gear", "improve", "Ruby Ring", "Ring 1", None, "Ring 1"),
-        PanelStep("skills", "swap_support", "Pierce II", "Spark", None, "Spark"),
+        PanelStep("skills", "swap_support", "Pierce II", "Spark", None, "Spark", skills.changes[0]),
         PanelStep("tree", "spend", "Deadly Draw", None, 2, "7"),
     )
     assert not panel.finished

@@ -19,12 +19,14 @@ from poecoach.core.models import (
     Lead,
     Method,
     Outcome,
+    PriceBand,
     SlotView,
     StageView,
     Verdict,
 )
+from poecoach.core.questions import Question, Reward
 from poecoach.core.setup import SLOTS as SETUP_SLOTS
-from poecoach.core.skillspage import SkillsPage
+from poecoach.core.skillspage import SkillChange, SkillsPage
 from poecoach.core.treepage import TreePage
 from poecoach.guide.lines import check_priorities, priorities, top_priorities
 from poecoach.guide.lookup import slot_kind
@@ -91,6 +93,17 @@ class PanelStep:
     where: str | None
     points: int | None
     target: str  # slot, skill name or node id
+    change: SkillChange | None = None  # a gem step the player can call done
+
+
+@dataclass(frozen=True)
+class UniqueHint:
+    """How to get a unique, as far as the app knows. Empty = not known."""
+
+    level: int | None = None  # to wear it
+    price: PriceBand | None = None
+    drops: tuple[str, ...] = ()  # bosses
+    gone: bool = False  # it can't be found any more
 
 
 @dataclass(frozen=True)
@@ -128,6 +141,7 @@ class GearRow:
     worn_at: str | None
     compare: tuple[ModCompare, ...] = ()  # only on the slot the current answer is about
     more: tuple[ModMark, ...] = ()  # what the guide lists after `mods`; never counted
+    hint: UniqueHint | None = None  # a unique that is still to get
 
 
 @dataclass(frozen=True)
@@ -139,6 +153,7 @@ class PanelUnique:
     stage: str
     from_level: int
     worn: bool | None  # None: nothing is known about the gear
+    hint: UniqueHint | None = None
 
 
 @dataclass(frozen=True)
@@ -158,6 +173,17 @@ class PanelAdvice:
     element: str | None
     value: int | None
     cap: int | None
+
+
+@dataclass(frozen=True)
+class WeakSlot:
+    """The worn slot where a rare with a few good stats would add most."""
+
+    slot: str
+    label: str
+    dps_pct: float
+    ehp_pct: float
+    stats: tuple[str, ...]  # those stats, one mod each
 
 
 @dataclass(frozen=True)
@@ -195,6 +221,10 @@ class GuidePanel:
     playing: str | None = None  # other_character: who the game log shows
     switch_to: int | None = None  # other_character: the one saved pair of `playing`
     uniques: tuple[PanelUnique, ...] = ()  # of the whole guide
+    ask: Question | None = None  # only in a town or hideout
+    rewards: tuple[Reward, ...] = ()  # in the zone the player is in
+    undo: str = ""  # the gem the player just called done, while it can be taken back
+    weakest: WeakSlot | None = None  # None: not worked out for the gear worn now
 
     @property
     def answers(self) -> bool:
@@ -235,11 +265,15 @@ def build_guide_panel(
     switch_to: int | None = None,
     last_verdict: Verdict | None = None,
     last_item: ParsedItem | None = None,
+    hints: Mapping[str, UniqueHint] | None = None,
+    undo: str = "",
 ) -> GuidePanel:
     """`family`, `stage` and `next_stage` are the services' own (current family and stage, next
     base stage); `stages` are all of the family's stages as views; `who` is the ascendancy, else
     the class; `items` is PoB slot -> the parsed item of each view in `slots` that can be read;
-    `last_verdict` and `last_item` belong to `last_card_name`, the card that is still valid."""
+    `last_verdict` and `last_item` belong to `last_card_name`, the card that is still valid;
+    `hints`: a unique's name -> how to get it."""
+    hints = hints or {}
     works = engine_state in ("ready", "update_available") and not stats_error
     own_numbers = None
     if not has_build and (stats_error or (works and stats is not None)):
@@ -304,7 +338,8 @@ def build_guide_panel(
         own_gear=own_gear and not has_build,
         last=last,
         character=pair.character if pair and family else None,  # only stages need it
-        uniques=_uniques(shown, items),
+        uniques=_uniques(shown, items, hints),
+        undo=undo,
     )
     if status == "no_stage":
         return GuidePanel(**head, first_level=min((v.lvl_min for v in shown), default=None))
@@ -319,7 +354,10 @@ def build_guide_panel(
             auto = found.label
     by_hand_next = next_stage and told_apart_by_hand(stage, next_stage)
     known = has_build or own_gear
-    gear = _gear(stage, view, slots, items, level, has_build, known)
+    gear = tuple(
+        replace(row, hint=hints.get(row.unique)) if row.unique and row.state != "worn" else row
+        for row in _gear(stage, view, slots, items, level, has_build, known)
+    )
     judged = last_verdict if last_card_name and numbers == "ready" else None
     answer = judged.answer if judged else None
     advice = []
@@ -378,7 +416,7 @@ def build_guide_panel(
     if changes:
         c = changes[0]
         where = None if c.kind == "add_skill" else c.skill
-        steps.append(PanelStep("skills", _CHANGE_KINDS[c.kind], c.gem, where, None, c.skill))
+        steps.append(PanelStep("skills", _CHANGE_KINDS[c.kind], c.gem, where, None, c.skill, c))
     elif not known and skills is not None:
         if first := next((r for r in skills.rows if not _later(r.from_level, level)), None):
             steps.append(PanelStep("skills", "add_skill", first.name, None, None, first.name))
@@ -582,7 +620,11 @@ def _wearing(gs: Slot, worn: Mapping[str, SlotView], items: Mapping[str, ParsedI
     )
 
 
-def _uniques(stages: Sequence[StageView], items: Mapping[str, ParsedItem]) -> tuple:
+def _uniques(
+    stages: Sequence[StageView],
+    items: Mapping[str, ParsedItem],
+    hints: Mapping[str, UniqueHint],
+) -> tuple[PanelUnique, ...]:
     """Every unique of the guide once, in stage order."""
     worn = {(i.name or i.base or "").casefold() for i in items.values()}
     found: dict[str, PanelUnique] = {}
@@ -595,6 +637,7 @@ def _uniques(stages: Sequence[StageView], items: Mapping[str, ParsedItem]) -> tu
                     stage.label,
                     max(t.from_level or 0, stage.lvl_min),
                     name in worn if items else None,
+                    hints.get(t.unique_name),
                 )
     return tuple(found.values())
 

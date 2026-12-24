@@ -8,7 +8,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 from typing import TYPE_CHECKING
 
-from PySide6.QtCore import QEvent, QPointF, QRectF, Qt
+from PySide6.QtCore import QEvent, QPointF, QRectF, Qt, Signal
 from PySide6.QtGui import (
     QColor,
     QEnterEvent,
@@ -34,6 +34,7 @@ from PySide6.QtWidgets import (
 
 from poecoach.ui.art import symbol_image
 from poecoach.ui.ornament import FocusVisible, paint_focus_ring
+from poecoach.ui.setup import AnswerButton
 from poecoach.ui.theme import (
     BLOCK_HI,
     BLOCK_TOP,
@@ -47,7 +48,7 @@ from poecoach.ui.theme import (
     Role,
     font,
 )
-from poecoach.ui.widgets import DASH, v4_label
+from poecoach.ui.widgets import DASH, set_props, v4_label
 
 if TYPE_CHECKING:  # row types only: at run time the UI imports core.services
     from poecoach.core.skillspage import GemRow, SkillChange, SkillRow
@@ -555,7 +556,9 @@ class SkillList(QScrollArea):
 
 
 class ChangeButton(FocusVisible, QAbstractButton):
-    """One change in "Next": pip well, the gem over the skill it goes to, a go mark."""
+    """One change in "Next": pip well, the gem over the skill it goes to, "Done", a go mark."""
+
+    done = Signal(object)  # the change: the player has it in the game now
 
     def __init__(self) -> None:
         super().__init__()
@@ -578,7 +581,17 @@ class ChangeButton(FocusVisible, QAbstractButton):
         self.gem = v4_label("", Role.VALUE, elide=True, height=20)
         self.where = v4_label("", Role.SMALL, "text2", elide=True, height=16)
         text.addWidget(self.gem)
-        text.addWidget(self.where)
+        self.done_button = AnswerButton("Done")  # a double-click must not reach the next gem
+        set_props(self.done_button, link=True)
+        self.done_button.setStyleSheet("QPushButton { min-height: 0; max-height: 18px; }")
+        self.done_button.setFixedHeight(20)
+        self.done_button.setToolTip("I socketed it in the game")
+        self.done_button.clicked.connect(lambda: self.done.emit(self.change))
+        under = QHBoxLayout()  # not beside the gem: its name needs the width
+        under.setSpacing(6)
+        under.addWidget(self.where, 1)
+        under.addWidget(self.done_button)
+        text.addLayout(under)
         text.addStretch(1)
         lay.addLayout(text, 1)
         self.set_compact(False)
@@ -604,6 +617,8 @@ class ChangeButton(FocusVisible, QAbstractButton):
         self.static = change.stage is not None
         self.setFocusPolicy(Qt.FocusPolicy.NoFocus if self.static else Qt.FocusPolicy.StrongFocus)
         self.setAccessibleDescription("Next stage" if self.static else "")
+        self.done_button.setVisible(not self.static)
+        self.done_button.setAccessibleName(f"{change.gem} is in")
         self.gem.setText(change.gem)
         self.where.setText(where)
         self.setToolTip("\n".join(t for t in (change.gem, where, tip) if t))

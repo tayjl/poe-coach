@@ -40,6 +40,16 @@ class PobSkill:
 
 
 @dataclass(frozen=True)
+class GemEdit:
+    """A gem the player socketed since the save. Positions count from 0 in file order; a save never
+    changes and edits only add, so they stay right for the edits after this one."""
+
+    gem: PobGem
+    group: int | None = None  # the socket group it went in; None = a skill with its own
+    at: int | None = None  # the gem it took the place of; None = beside the others
+
+
+@dataclass(frozen=True)
 class PobBuild:
     class_name: str
     ascendancy: str
@@ -490,14 +500,59 @@ def write_skills(xml: str, groups: Sequence[Sequence[PobGem]]) -> str:
         scope.remove(child)
     for group in groups:
         skill = ET.SubElement(scope, "Skill", enabled="true", mainActiveSkill="1")
-        for g in group:
-            gem = ET.SubElement(skill, "Gem", nameSpec=g.name, level=str(g.level or 1))
-            gem.set("quality", str(g.quality or 0))
-            gem.set("enabled", "true" if g.enabled else "false")
-            gem.set("enableGlobal1", "true")
-            gem.set("enableGlobal2", "true")
-            if g.gem_id:
-                gem.set("gemId", g.gem_id)
+        skill.extend(map(_gem_element, group))
+    return _dump(root)
+
+
+def _gem_element(g: PobGem) -> ET.Element:
+    gem = ET.Element("Gem", nameSpec=g.name, level=str(g.level or 1))
+    gem.set("quality", str(g.quality or 0))
+    gem.set("enabled", "true" if g.enabled else "false")
+    gem.set("enableGlobal1", "true")
+    gem.set("enableGlobal2", "true")
+    if g.gem_id:
+        gem.set("gemId", g.gem_id)
+    return gem
+
+
+def edit_groups(
+    groups: Sequence[Sequence[PobGem]], edits: Sequence[GemEdit]
+) -> tuple[tuple[PobGem, ...], ...]:
+    """`groups` after `edits`, by the same rules as `write_gem_edits`."""
+    out = [list(g) for g in groups]
+    for e in edits:
+        if e.group is None:
+            out.append([e.gem])
+        elif e.at is None:
+            out[e.group].append(e.gem)
+        else:
+            out[e.group][e.at] = e.gem
+    return tuple(map(tuple, out))
+
+
+def write_gem_edits(xml: str, edits: Sequence[GemEdit]) -> str:
+    """`xml` with `edits` in its active skill set; all else about its skills stays as saved. An edit
+    that doesn't fit the save is left out."""
+    if not edits:
+        return xml
+    root = parse_root(xml)
+    scope = _skill_scope(root)
+    if scope is None:
+        return xml
+    for e in edits:
+        groups = scope.findall("Skill")
+        if e.group is None:
+            group = ET.SubElement(scope, "Skill", enabled="true", mainActiveSkill="1")
+            group.append(_gem_element(e.gem))
+        elif e.group < len(groups):
+            group = groups[e.group]
+            held = group.findall("Gem")
+            if e.at is None:
+                group.append(_gem_element(e.gem))
+            elif e.at < len(held):
+                place = list(group).index(held[e.at])
+                group.remove(held[e.at])
+                group.insert(place, _gem_element(e.gem))
     return _dump(root)
 
 

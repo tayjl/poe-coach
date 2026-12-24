@@ -1,7 +1,7 @@
 # Area id prefix -> act, from `Generating level N area "<id>"` in Client.txt.
 # The longest matching prefix wins. `act` is only set for campaign areas.
 # kind: campaign | cruel | hideout | endgame | league
-# Entries marked "verified" were seen in a real 1.0 Client.txt (Acts 1-4 areas, 2026-12).
+# Entries marked "verified" were seen in a real 1.0 Client.txt (2026-12).
 # Entries marked "unverified" come from web notes (poe2way / poe2-mapstat) and need a real log.
 
 [[area]] # verified: G1_1 .. G1_15, G1_town (Clearfell Encampment)
@@ -28,13 +28,13 @@ act = 4
 kind = "campaign"
 name = "Act 4"
 
-[[area]] # unverified: Act 5 (Oriath, town The Hideaway); id scheme inferred from G1-G4 and poe2-mapstat "G5\G5_1"
+[[area]] # verified: G5_town (The Hideaway)
 prefix = "G5_"
 act = 5
 kind = "campaign"
 name = "Act 5"
 
-[[area]] # unverified: Act 6 (town All That Remains); same inference as G5
+[[area]] # verified: G6_town (All That Remains)
 prefix = "G6_"
 act = 6
 kind = "campaign"

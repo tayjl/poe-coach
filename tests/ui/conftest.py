@@ -231,6 +231,9 @@ class FakeServices:
     def prices_due(self) -> bool:
         return False
 
+    def weakest_due(self) -> bool:
+        return False
+
     def trade_url(self, item_text: str) -> str | None:
         return "https://example.invalid/trade" if item_text else None
 

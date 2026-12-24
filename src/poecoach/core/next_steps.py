@@ -5,13 +5,14 @@ from __future__ import annotations
 from collections.abc import Sequence
 from dataclasses import dataclass
 
+from poecoach.core.guidepanel import WeakSlot
 from poecoach.core.models import BuildStats, QuestRow, SlotView
 from poecoach.guide.quests import NO_CHOICE, NOT_DONE
 
 
 @dataclass(frozen=True)
 class NextStep:
-    kind: str  # attribute | resist | quests | guide_stats | unread
+    kind: str  # attribute | resist | quests | guide_stats | unread | weakest
     count: str  # "2", "−12%", "3", "0/2"
     label: str  # 3 words or fewer
     target: str  # "stat:dex" | "stat:fire" | "slot:Gloves" | "tab:progress"
@@ -19,10 +20,20 @@ class NextStep:
 
 
 def next_steps(
-    stats: BuildStats | None, slots: Sequence[SlotView], quests: Sequence[QuestRow]
+    stats: BuildStats | None,
+    slots: Sequence[SlotView],
+    quests: Sequence[QuestRow],
+    weakest: WeakSlot | None = None,
 ) -> tuple[NextStep, ...]:
     """0 to 3 steps. The order of the rules is the priority; each gives at most one."""
-    found = (_attribute(stats), _resist(stats), _quests(quests), _guide(slots), _unread(slots))
+    found = (
+        _attribute(stats),
+        _resist(stats),
+        _quests(quests),
+        _guide(slots),
+        _unread(slots),
+        _weakest(weakest),
+    )
     return tuple(step for step in found if step is not None)[:3]
 
 
@@ -111,4 +122,16 @@ def _unread(slots: Sequence[SlotView]) -> NextStep | None:
         "slots not read",
         f"slot:{unread[0].slot}",
         "\n".join(["Not read yet:", *(s.label for s in unread)]),
+    )
+
+
+def _weakest(weak: WeakSlot | None) -> NextStep | None:
+    if weak is None:
+        return None
+    return NextStep(
+        "weakest",
+        weak.label,
+        "weakest slot",
+        f"slot:{weak.slot}",
+        "\n".join(["A rare with these would add most:", *weak.stats]),
     )

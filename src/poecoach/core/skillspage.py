@@ -10,7 +10,7 @@ from poecoach.guide.lines import gem_info, gem_name
 from poecoach.guide.pobguide import keys_by_name
 from poecoach.guide.stages import Stage
 from poecoach.ingest.buildfile import Skill
-from poecoach.ingest.pobxml import PobGem, PobSkill
+from poecoach.ingest.pobxml import GemEdit, PobGem, PobSkill
 
 _RANKS = {"I": 1, "II": 2, "III": 3, "IV": 4}
 _RANK = re.compile(rf" ({'|'.join(_RANKS)})$")
@@ -45,6 +45,8 @@ class SkillChange:
     replaces: str | None = None
     from_level: int | None = None
     stage: str | None = None  # label, set only when it belongs to the next stage
+    gem_id: str = ""  # the guide's id of `gem`
+    group: int | None = None  # which of my socket groups `skill` is in, from 0; None = a new one
 
 
 @dataclass(frozen=True)
@@ -55,6 +57,7 @@ class SkillsPage:
     next_stage: str | None = None
     build_at: str | None = None  # snapshots.taken_at: how old "now" is
     missing: str | None = None  # "no_build" | "no_guide" | "neither"
+    added: tuple[str, ...] = ()  # gems the player said they socketed since, that can be undone
 
 
 @dataclass(frozen=True)
@@ -75,6 +78,7 @@ class _Have:
     supports: tuple[_Gem, ...]
     main: bool
     enabled: bool
+    group: int = 0
 
 
 def _tail(gem_id: str) -> str:
@@ -94,11 +98,11 @@ def _mine(gem: PobGem) -> _Gem:
 
 def _haves(mine: tuple[PobSkill, ...]) -> list[_Have]:
     out = []
-    for group in mine:
+    for n, group in enumerate(mine):
         found = [_mine(g) for g in group.gems if g.gem_id or g.name]
         supports = tuple(g for g in found if g.support and g.pob.enabled)
         out.extend(
-            _Have(g, supports, group.main, group.enabled and g.pob.enabled)
+            _Have(g, supports, group.main, group.enabled and g.pob.enabled, n)
             for g in found
             if not g.support
         )
@@ -298,16 +302,54 @@ def _changes(
         if not skill:
             continue
         name, start = haves[i].active.name, _from_level(skill)
+        ids = {gem_name(_tail(s)): s for s in skill.supports}
         for gem in _supports(skill, haves[i].supports):
             if gem.state in ("missing", "upgrade"):
                 kind = "add_support" if gem.state == "missing" else "upgrade_support"
-                change = SkillChange(kind, name, gem.name, gem.replaces, start, stage)
+                change = SkillChange(
+                    kind,
+                    name,
+                    gem.name,
+                    gem.replaces,
+                    start,
+                    stage,
+                    ids.get(gem.name, ""),
+                    haves[i].group,
+                )
                 out.append((haves[i].main, change))
     for skill in gaps:
         name = gem_name(skill.id)
-        change = SkillChange("add_skill", name, name, from_level=_from_level(skill), stage=stage)
+        change = SkillChange(
+            "add_skill", name, name, None, _from_level(skill), stage, gem_id=skill.id
+        )
         out.append((False, change))
     return sorted(out, key=lambda c: c[1].from_level or 0)
+
+
+def gem_edit(
+    groups: Sequence[Sequence[PobGem]], change: SkillChange, level: int | None
+) -> GemEdit | None:
+    """`change` done by the player, on the socket groups `change.group` counts in; None when they
+    are no longer the ones it was made for. `level`: of a new skill gem; the save, the guide and the
+    log all lack it. None also when the gem is there already."""
+    gem_id = change.gem_id if "/" in change.gem_id else ""  # a bare name is no id
+    if change.kind == "add_skill":
+        if any(g.enabled and _mine(g).name == change.gem for group in groups for g in group):
+            return None
+        return GemEdit(PobGem(change.gem, gem_id, level, True, 0))
+    if change.group is None or change.group >= len(groups):
+        return None
+    group = groups[change.group]
+    names = [_mine(g).name for g in group]
+    if change.skill not in names:
+        return None
+    old = change.replaces if change.kind == "upgrade_support" else change.gem
+    at = names.index(old) if old in names else None  # listed but switched off: it is in now
+    if at is None and change.kind == "upgrade_support":
+        return None
+    if at is not None and change.kind == "add_support" and group[at].enabled:
+        return None
+    return GemEdit(PobGem(change.gem, gem_id, 1, True, 0), change.group, at)
 
 
 def skills_page(

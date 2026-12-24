@@ -121,7 +121,10 @@ def test_committed_json_shape_and_enabler_rule():
     raw = json.loads((ROOT / "src" / "poecoach" / "data" / "uniques.json").read_text("utf-8"))
     assert len(raw["uniques"]) > 400
     for u in raw["uniques"].values():
-        assert set(u) == {"base", "slot", "req_level", "grants", "keystones", "mechanics", "league"}
+        assert set(u) == {
+            *("base", "slot", "req_level", "grants", "keystones", "mechanics", "league"),
+            *("drops", "gone"),
+        }
         assert u["slot"] and u["req_level"]
     assert sum(bool(u["grants"]) for u in raw["uniques"].values()) > 90
 

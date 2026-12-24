@@ -34,7 +34,7 @@ from PySide6.QtWidgets import (
 from poecoach.core.services import CaptureSlot, OwnGems, PobGem, Setup
 from poecoach.ui.stones import BlockHead, Stone
 from poecoach.ui.theme import BLOCK_HI, EMBER, Role, apply_font, font
-from poecoach.ui.widgets import set_props, v4_label
+from poecoach.ui.widgets import set_props, stage_name, v4_label
 
 MIB = 1024 * 1024
 MAX_GEM_LEVEL = 20
@@ -49,6 +49,8 @@ _SLOT_NAMES = {
     "Weapon 2": "Off hand",
     "Ring 1": "Left ring",
     "Ring 2": "Right ring",
+    "Weapon 1 Swap": "Main hand, set 2",
+    "Weapon 2 Swap": "Off hand, set 2",
 }
 
 # step -> (title, the line under it)
@@ -72,6 +74,16 @@ OPEN = {
 def slot_words(slot: CaptureSlot) -> str:
     """How setup names a slot: "Left ring", "Main hand weapon"."""
     return _SLOT_NAMES.get(slot.slot, slot.label)
+
+
+def question_words(q: Any) -> tuple[str, str, str, str]:
+    """(title, the line under it, yes, no) of a short question in town."""
+    if q.kind == "stage":
+        found = f"You have found {q.mark} of its {q.total} uniques."
+        return f"Switch to {stage_name(q.name)}?", found, "Switch", "Not yet"
+    where = _SLOT_NAMES.get(q.key, q.key)
+    line = f"{where}, in place of {q.old}." if q.old else f"{where}."
+    return f"Did you put on {q.name}?", line, "Yes", "No"
 
 
 class Flow(QWidget):
@@ -393,7 +405,7 @@ class AskBar(QFrame):
     calculator's download and the next step of the guide."""
 
     # (step, answer): who + name, guide, gear + "empty" | "twin", gems, engine, attributes + their
-    # numbers, ready; ("later", step) puts a step off
+    # numbers, ready; ("later", step) puts a step off; "town": (the question, yes or no)
     answered = Signal(str, object)
 
     def __init__(self) -> None:
@@ -421,6 +433,7 @@ class AskBar(QFrame):
             "engine": self._engine(),
             "attributes": self._attributes(),
             "ready": self._ready(),
+            "town": self._town(),
         }
         for page in self.pages.values():
             page.hide()
@@ -539,7 +552,33 @@ class AskBar(QFrame):
     def _ready(self) -> QWidget:
         return self._page(self._button("OK", "ready"))
 
+    def _town(self) -> QWidget:
+        self.question: Any = None
+        self.yes, self.no = AnswerButton(), AnswerButton()
+        for button, yes in ((self.yes, True), (self.no, False)):
+            set_props(button, ctl=True, primary=yes)
+            button.clicked.connect(partial(self._told, yes))
+        return self._page(self.yes, self.no)
+
+    def _told(self, yes: bool, _checked: bool = False) -> None:
+        self.answered.emit("town", (self.question, yes))
+
     # -- what it shows ----------------------------------------------------------------------------
+
+    def put(self, question: Any) -> None:
+        """A short question in town: the bar without the setup around it."""
+        if question != self.question or self.step != "town":
+            self.question, self.step, self._busy = question, "town", False
+            for name, page in self.pages.items():
+                page.setVisible(name == "town")
+            self.later.hide()
+            title, line, yes, no = question_words(question)
+            self.title.setText(title)
+            self._set_line(line)
+            self.yes.setText(yes)
+            self.no.setText(no)
+        self.foot.hide()
+        self.show()
 
     def ask(
         self,
@@ -555,6 +594,7 @@ class AskBar(QFrame):
         yet: the calculator is being fetched, or the numbers aren't in. `paused`: the player
         closed the list on the overlay, and how to go on. `failed`: why there are no numbers."""
         moved = step != self.step
+        self.foot.show()
         held = self.window().focusWidget()
         focused = moved and held is not None and self.isAncestorOf(held)
         self.step, self._busy = step, busy

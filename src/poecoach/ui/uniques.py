@@ -6,17 +6,27 @@ from collections.abc import Sequence
 from itertools import groupby
 from typing import Any
 
-from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QFrame, QGridLayout, QScrollArea, QVBoxLayout, QWidget
+from PySide6.QtCore import Qt, Signal
+from PySide6.QtWidgets import (
+    QFrame,
+    QGridLayout,
+    QPushButton,
+    QScrollArea,
+    QVBoxLayout,
+    QWidget,
+)
 
 from poecoach.ui.itemtip import Popup
+from poecoach.ui.prices import hint_parts
 from poecoach.ui.theme import GOOD, PIT, R_UNIQUE, Role
-from poecoach.ui.widgets import stage_name, v4_label
+from poecoach.ui.widgets import set_props, stage_name, v4_label
 
 MAX_HEIGHT = 420
 
 
 class StageUniques(Popup):
+    trade_requested = Signal(str)  # a unique's name
+
     def __init__(self, uniques: Sequence[Any], parent: QWidget) -> None:
         super().__init__(parent, Qt.WindowType.Popup)
         self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
@@ -50,9 +60,28 @@ class StageUniques(Popup):
                     where.setStyleSheet(f"QLabel {{ color: {GOOD}; }}")
                 grid.addWidget(name, line, 0)
                 grid.addWidget(where, line, 1, right)
-                name.setAccessibleName(
-                    f"{u.name}, {u.label}, from level {u.from_level}{', worn' if u.worn else ''}"
-                )
+                how = () if u.worn else hint_parts(u.hint)
+                said = (u.name, u.label, f"from level {u.from_level}")
+                name.setAccessibleName(", ".join((*said, *how, *(("worn",) if u.worn else ()))))
+                if u.worn or u.hint is None:
+                    continue
+                line += 1
+                drops = how[-1] if u.hint.drops and not u.hint.gone else ""
+                short = " \u00b7 ".join(how[:-1] if drops else how)
+                known = v4_label(short, Role.SMALL, "text2", elide=True)
+                grid.addWidget(known, line, 0, 1, 2 if u.hint.gone else 1)
+                if not u.hint.gone:
+                    trade = QPushButton("Trade")
+                    set_props(trade, link=True)
+                    trade.setAccessibleName(f"Look for {u.name} on the trade site")
+                    trade.clicked.connect(
+                        lambda _=False, name=u.name: self.trade_requested.emit(name)
+                    )
+                    grid.addWidget(trade, line, 1, right)
+                if drops:
+                    line += 1
+                    boss = v4_label(drops, Role.SMALL, "text2", elide=True)
+                    grid.addWidget(boss, line, 0, 1, 2)
             line += 1
         self.area = QScrollArea()
         self.area.setFrameShape(QFrame.Shape.NoFrame)

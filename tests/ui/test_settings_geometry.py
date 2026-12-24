@@ -526,6 +526,7 @@ def test_tab_order(qtbot, services, size):
         s.overlay.reset_button,
         s.game.log_choose,
         s.game.prices,
+        s.game.questions,
         s.ai.backend,
     ]
     stops = tab_stops(w)

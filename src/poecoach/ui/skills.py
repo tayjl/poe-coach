@@ -139,6 +139,8 @@ class SkillsPage(QWidget):
     data_stale = Signal()  # the page wrote something: re-read the page data
     open_pairs = Signal(object)  # the pair to edit in Settings; None: just open Pairs
     choose_guide = Signal()  # for the chosen pair
+    gem_done = Signal(object)  # a SkillChange the player did in the game
+    gem_undone = Signal()  # the last one of them, after all not
 
     def __init__(self, services: Any) -> None:
         super().__init__()
@@ -217,7 +219,9 @@ class SkillsPage(QWidget):
         lay.addWidget(self.message, 1)
         page.addWidget(self.main, 1)
 
-        chain = [self.plate, *self.changes, self.guide_button, self.ask_button, self.add_button]
+        steps = [w for b in self.changes for w in (b, b.done_button)]
+        chain = [self.plate, *steps, self.undo_button]
+        chain += [self.guide_button, self.ask_button, self.add_button]
         for a, b in zip(chain, chain[1:], strict=False):
             QWidget.setTabOrder(a, b)
 
@@ -239,7 +243,19 @@ class SkillsPage(QWidget):
         self.changes = [ChangeButton() for _ in range(MAX_CHANGES)]
         for button in self.changes:
             button.clicked.connect(self._open_change)
+            button.done.connect(self.gem_done)
             stone.body.addWidget(button)
+        self.added = QWidget()
+        row = QHBoxLayout(self.added)
+        row.setContentsMargins(0, 2, 0, 0)
+        row.setSpacing(6)
+        self.added_name = v4_label("", Role.SMALL, "good", elide=True)
+        self.undo_button = QPushButton("Undo")
+        set_props(self.undo_button, link=True)
+        self.undo_button.clicked.connect(self.gem_undone)
+        row.addWidget(self.added_name, 1)
+        row.addWidget(self.undo_button)
+        stone.body.addWidget(self.added)
         stone.body.addStretch(1)
         self._next_lay = stone.body
         return stone
@@ -380,6 +396,14 @@ class SkillsPage(QWidget):
         self.next_note.setText(note)
         self.next_note.setToolTip(tip)
         self.next_note.setVisible(bool(note))
+
+        added = skills.added if skills is not None else ()
+        self.added.setVisible(bool(added))
+        if added:
+            more = f" and {len(added) - 1} more" if len(added) > 1 else ""
+            self.added_name.setText(f"\u2713 {added[-1]}{more} added")
+            self.added_name.setToolTip("Since your PoB save: " + ", ".join(added))
+            self.undo_button.setAccessibleName(f"Undo {added[-1]}")
 
         first = sum(c.stage is None for c in shown)  # where the next stage's begin
         self.group.setVisible(first < len(shown))

@@ -6,9 +6,9 @@ import logging
 from pathlib import Path
 from typing import Any
 
-from PySide6.QtCore import Qt, QThreadPool
+from PySide6.QtCore import Qt, QThreadPool, Signal
 from PySide6.QtGui import QShowEvent
-from PySide6.QtWidgets import QFileDialog, QFrame, QHBoxLayout, QVBoxLayout
+from PySide6.QtWidgets import QCheckBox, QFileDialog, QFrame, QHBoxLayout, QVBoxLayout
 
 from poecoach.ui.pairs_page import Combo, ctl_button
 from poecoach.ui.theme import Role
@@ -21,11 +21,14 @@ LOG_FILTER = "Client.txt (Client*.txt);;Text files (*.txt)"
 NOT_FOUND = "Client.txt not found"
 LOG_FAILED = "Can't read that file"
 READING = "Reading"
+QUESTIONS_TIP = "Did you put that on? One at a time, only in a town or your hideout."
 PRICES_TIP = "From poe2scout.com, about once an hour. Nothing about you or your items is sent."
 
 
 class GameSettings(QFrame):
     """One stone for the Settings page."""
+
+    changed = Signal()  # something the pages show
 
     def __init__(self, services: Any) -> None:
         super().__init__()
@@ -64,14 +67,19 @@ class GameSettings(QFrame):
         self.prices = Combo("Prices")
         row.addWidget(self._caption("Prices"))
         row.addWidget(self.prices, 1)
+        self.questions = QCheckBox("Town questions")
+        self.questions.setToolTip(QUESTIONS_TIP)
+        row.addWidget(self.questions)
         lay.addLayout(row)
         lay.addStretch(1)
 
         self.log_auto.clicked.connect(lambda: self._set_log(None))
         self.log_choose.clicked.connect(self._on_choose)
         self.prices.activated.connect(self._on_league)
+        self.questions.clicked.connect(self._on_questions)
         self.setTabOrder(self.log_auto, self.log_choose)
         self.setTabOrder(self.log_choose, self.prices)
+        self.setTabOrder(self.prices, self.questions)
         self.refresh()
 
     @staticmethod
@@ -115,6 +123,11 @@ class GameSettings(QFrame):
         at = chosen if s.get_setting("prices.enabled", True) else OFF
         self.prices.setCurrentIndex(next(i for i, (_, d) in enumerate(rows) if d == at))
         self.prices.setToolTip(PRICES_TIP)
+        self.questions.setChecked(bool(s.get_setting("questions.enabled", True)))
+
+    def _on_questions(self, on: bool) -> None:
+        self._services.set_setting("questions.enabled", on)
+        self.changed.emit()
 
     def _on_league(self, index: int) -> None:
         league = self.prices.itemData(index)

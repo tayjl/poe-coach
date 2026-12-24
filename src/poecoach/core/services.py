@@ -27,15 +27,15 @@ from pathlib import Path
 from typing import Any, TypeVar
 
 from poecoach import __version__
-from poecoach.calc.compare import candidate_slots, compare
+from poecoach.calc.compare import candidate_slots, compare, evaluate, nodes_gain
 from poecoach.calc.compose import ComposeError, compose_xml, quest_inputs_by_key
 from poecoach.calc.engine import ILLEGAL_SLOT, EngineClient, EngineError
 from poecoach.calc.heuristic import is_gear
 from poecoach.calc.pairs_search import ItemPair, Partner, find_pair, offered
 from poecoach.calc.slots import ITEM_SLOT_BUILD_IDS, POB_GEAR_SLOTS, POB_TO_BUILD, pob_slot
 from poecoach.calc.statrank import Ranking, rank_stats
-from poecoach.core import mainskill, mainstore, ownstore, pairs, report, treestore
-from poecoach.core.guidepanel import GuidePanel, build_guide_panel
+from poecoach.core import gemstore, mainskill, mainstore, ownstore, pairs, report, treestore
+from poecoach.core.guidepanel import GuidePanel, UniqueHint, WeakSlot, build_guide_panel
 from poecoach.core.history import LevelHistory, LevelPoint, level_history
 from poecoach.core.mainskill import MainSkill, SkillDps
 from poecoach.core.models import (
@@ -85,8 +85,16 @@ from poecoach.core.pairs import (
     SourceInfo,
 )
 from poecoach.core.playing import Playing
+from poecoach.core.questions import (
+    Question,
+    Reward,
+    rewards_here,
+    stage_question,
+    worn_question,
+)
 from poecoach.core.setup import BODY_SLOTS, STEPS, Setup, likeliest, next_step
-from poecoach.core.skillspage import SkillsPage, skills_page
+from poecoach.core.setup import SLOTS as SETUP_SLOTS
+from poecoach.core.skillspage import SkillChange, SkillsPage, gem_edit, skills_page
 from poecoach.core.treepage import (
     TreeEditResult,
     TreePage,
@@ -129,6 +137,7 @@ from poecoach.ingest.pobxml import (
     PobSkill,
     SpecData,
     active_spec,
+    edit_groups,
     parse_root,
     penalty_for_act,
     quest_inputs,
@@ -137,6 +146,7 @@ from poecoach.ingest.pobxml import (
     read_spec,
     resistance_penalty,
     write_build,
+    write_gem_edits,
 )
 from poecoach.platform import paths as folders
 from poecoach.platform.paths import (
@@ -147,7 +157,7 @@ from poecoach.platform.paths import (
     pob2_builds_dir,
 )
 from poecoach.pricing.service import PriceService
-from poecoach.pricing.tradelink import search_url
+from poecoach.pricing.tradelink import search_url, unique_url
 from poecoach.storage import db
 from poecoach.storage.db import BackupError
 from poecoach.tree.edit import check_edit
@@ -155,6 +165,7 @@ from poecoach.tree.graph import TreeGraph, is_start
 from poecoach.tree.layout import TreeLayout, ensure_layout, layout_path, load_layout
 from poecoach.tree.replay import Replay, ReplayedTree, sid_index
 from poecoach.verdict import calibrate as calibrate_mod
+from poecoach.verdict.answer import net_score
 from poecoach.verdict.certainty import second_pass
 from poecoach.verdict.decide import Character, Check, Guide, decide, play_stage
 from poecoach.verdict.explain import worn_line
@@ -190,6 +201,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "ui.native_title_bar": True,  # until S7b (frameless) lands; it flips this default to False
     "calibration.nudged_session": None,  # the session that was last asked to calibrate
     "setup.engine_asked": False,  # setup started the engine's download by itself, once
+    "questions.enabled": True,  # short questions, in towns and hideouts only
 }
 
 # defaults of an earlier design: a database that stored one gets today's default
@@ -761,11 +773,61 @@ REPORTABLE = 50  # answers kept with what they were worked out from, as many as 
 
 
 @dataclass(frozen=True)
+class _GemDone:
+    """The last gem step the player called done, to take back while they are still there."""
+
+    name: str
+    gen: int  # pair_gen
+    place: Any  # Playing.place then
+    build: int | None  # the snapshot it counts on, or None:
+    groups: tuple[tuple[PobGem, ...], ...] = ()  # without a PoB build, the gems before it
+
+
+@dataclass(frozen=True)
 class _Answered:
     verdict: Verdict
     inputs: _Inputs | None  # None = not known any more
     builds: tuple[str, ...]  # the XML, and the one without the guide's passives if there was one
     main: SkillDps | None  # the skill the builds must be marked with to give the same numbers
+
+
+def _own_gems_after(
+    held: Sequence[Sequence[PobGem]], change: SkillChange
+) -> tuple[tuple[PobGem, ...], ...]:
+    """The player's own gems once `change` is done. A skill they had switched off is in now, but
+    not its supports. PairError when the gems aren't those the change was made for."""
+    on = [i for i, g in enumerate(held) if g and g[0].enabled]  # what the Skills page counts in
+    if change.kind == "add_skill":
+        name = change.gem.casefold()
+        off = next((i for i, g in enumerate(held) if g and g[0].name.casefold() == name), None)
+        if off is not None:
+            group = (
+                dataclasses.replace(held[off][0], enabled=True),
+                *(dataclasses.replace(g, enabled=False) for g in held[off][1:]),
+            )
+            return (*held[:off], group, *held[off + 1 :])
+    elif change.group is not None and change.group < len(on):
+        change = dataclasses.replace(change, group=on[change.group])
+    edit = gem_edit(held, change, None)  # no level: as high as the character can use
+    if edit is None:
+        raise PairError("stale_card", "Your gems changed. Look again.")
+    return edit_groups(held, (edit,))
+
+
+def _one(call: Callable[..., Any], *args: Any, **how: Any) -> Generator[None, None, Any]:
+    """One PoB call as the work of _pob_steps."""
+    result = call(*args, **how)
+    yield
+    return result
+
+
+def _plain_rare(item: ParsedItem, lines: Sequence[str]) -> str:
+    """A rare on `item`'s base: its implicits and `lines`."""
+    text = ["Rarity: Rare", "New Item", item.base, "--------"]
+    text += [f"Item Level: {item.item_level or 1}", "--------"]
+    if item.implicits:
+        text += [*(f"{m.text} (implicit)" for m in item.implicits), "--------"]
+    return "\n".join([*text, *lines])
 
 
 def _gist(verdict: Verdict) -> tuple[Any, ...]:
@@ -803,6 +865,7 @@ class Services:
         self._answers: dict[tuple[int | None, str], _Answered] = {}  # by character and item text
         self._deaths: Counter[str] = Counter()  # this session, per character
         self._playing = Playing()  # who the log shows, fed own characters' events only
+        self._gem_done: _GemDone | None = None
         self._pair: dict[str, Any] | None = None  # the active pair's row (the user's choice)
         self._pair_gen = 0  # bumped on every change of pair or source
         self._cleared_gen = 0  # bumped by a tree edit or hidden old gear: running results drop
@@ -828,6 +891,9 @@ class Services:
         self._engine_lock = threading.Lock()
         self._client: EngineClient | None = None
         self._rankings: dict[tuple[Any, ...], Ranking] = {}  # best_stats, of one build only
+        self._weakest: tuple[Any, WeakSlot | None] = (None, None)  # and what it was worked out for
+        # what passives add: the build it is for, then nodes -> score
+        self._node_gains: tuple[Any, dict[tuple[int, ...], float]] = (None, {})
         self._loaded: tuple[str, bool] | None = None  # (sha of the loaded xml, legacy_tree)
         self._loaded_stats: dict[str, Any] = {}  # what client.load() returned for `_loaded`
         # sha of the newest composed build and of the one `_stats` is about
@@ -890,9 +956,12 @@ class Services:
         with self._lock:
             self._refresh_config()
             self._apply_guides(scan, gen)
+            place = self._playing.place
             self._poll(session=True)
             new = self._compute_live()
-            changed = new != self._live or self._stats_landed
+            # the questions and rewards go by the place, also before the log names anyone
+            moved = place is not self._playing.place
+            changed = new != self._live or self._stats_landed or moved
             self._stats_landed = False
             self._live = new
             self._autofill_due()
@@ -1829,13 +1898,7 @@ class Services:
             xml, _why, _code = self._build_for_engine()
             text, level = self._worn_items().get(slot), self._live.level
             stage = play_stage(self._live.act, level)
-            own = self._own_build()
-            # a stat's worth depends on all of the character
-            unsure = own is not None and (
-                own.assumed.passives > 0
-                or own.too_little
-                or not self._not_copied(own).isdisjoint(BODY_SLOTS)
-            )
+            unsure = self._half_known()
         if xml is None or not text or level is None or unsure:
             return None
         build = (_sha(xml), json.dumps(stored), self._engine.status().active_version)
@@ -1856,6 +1919,119 @@ class Services:
             kept = {k: v for k, v in self._rankings.items() if k[0] == build}
             self._rankings = {**kept, key: ranking}
         return ranking if basis == self.verdict_basis else None
+
+    def _half_known(self) -> bool:
+        """Too much of the character is a guess to say what a stat or a passive is worth to it.
+        Call with the lock held."""
+        own = self._own_build()
+        return own is not None and (
+            own.assumed.passives > 0
+            or own.too_little
+            or not self._not_copied(own).isdisjoint(BODY_SLOTS)
+        )
+
+    def _weakest_key(self) -> tuple[Any, ...] | None:
+        """What the weakest slot rests on; None while there are no numbers to work it out from."""
+        if self._stats is None or self._stats_error or self._mismatch():
+            return None
+        return self.verdict_basis
+
+    def weakest_due(self) -> bool:
+        """Would weakest_slot() work something out now? Only in a town or hideout: it is the most
+        PoB does at once, and the game has the PC to itself in a fight. Cheap."""
+        with self._lock:
+            key = self._weakest_key()
+            return key is not None and self._playing.in_town and key != self._weakest[0]
+
+    def weakest_slot(self) -> WeakSlot | None:
+        """The worn slot a rare would help most: its base with the three stats that do most for
+        this character. No uniques: what they do isn't all in the numbers. Shown on the pages from
+        the next refresh_page_data(). Blocking, about 2 s of PoB; ends early out of town."""
+        with self._lock:
+            key = self._weakest_key()
+            xml, _why, _code = self._build_for_engine()
+            stage = play_stage(self._live.act, self._live.level)
+            worn, unsure = self._worn_items(), self._half_known()
+            if key is None or xml is None or stage is None:
+                self._weakest = (key, None)
+                return None
+
+        def keep_going() -> bool:
+            return not self._closed and self._playing.in_town and key == self._weakest_key()
+
+        best, most = None, 0.0
+        for slot in () if unsure else SETUP_SLOTS:
+            item = _shown(worn[slot]) if worn.get(slot) else None
+            if item is None or not item.base or item.rarity.upper() == "UNIQUE":
+                continue
+            ranking = self.best_stats(slot, keep_going)
+            if not keep_going():
+                return None
+            if ranking is None or not ranking.gains:
+                continue
+            mods = [g.lines for g in ranking.gains[:3]]  # three fit whatever kind they are
+            text = _plain_rare(item, [line for lines in mods for line in lines])
+            try:
+                d = self._pob_steps(
+                    xml,
+                    # with the worn item's runes and quality, as the player could
+                    lambda client, slot=slot, text=text: _one(
+                        evaluate, client, slot, text, match_worn=True
+                    ),
+                    keep_going,
+                )
+            except (EngineError, KeyError, TypeError, ValueError) as e:
+                log.info("no upgrade tried for %s: %s", slot, e)
+                continue
+            if not keep_going():
+                return None
+            if d is None or None in (d.dps_pct, d.ehp_pct) or d.falls_back is not None:
+                continue
+            score = net_score(stage, d.dps_pct, d.ehp_pct, d.movement_pct)
+            if score > most:
+                stats = tuple(" / ".join(lines) for lines in mods)
+                best = WeakSlot(slot, _label(slot), d.dps_pct, d.ehp_pct, stats)
+                most = score
+        with self._lock:
+            self._weakest = (key, best)
+        return best
+
+    def _node_gain(self) -> Callable[[tuple[int, ...]], float | None] | None:
+        """What taking passives on top would add to the build whose numbers are on screen, as a
+        score; None without such numbers. It asks PoB once per build and set of nodes."""
+        with self._lock:
+            xml, _why, _code = self._build_for_engine()
+            stage = play_stage(self._live.act, self._live.level)
+            if xml is None or stage is None or self._stats is None or self._stats_sha != _sha(xml):
+                return None
+            if self._mismatch() or self._half_known():
+                return None
+            key = (_sha(xml), json.dumps(self._stored_main()), stage)
+            key = (*key, self._engine.status().active_version)
+            basis = self.verdict_basis
+            if self._node_gains[0] != key:
+                self._node_gains = (key, {})
+            known = self._node_gains[1]
+
+        def gain(nodes: tuple[int, ...]) -> float | None:
+            if not nodes:
+                return 0.0
+            if nodes not in known:
+                try:
+                    got = self._pob_steps(
+                        xml,
+                        lambda client: _one(nodes_gain, client, nodes),
+                        lambda: not self._closed and basis == self.verdict_basis,
+                    )
+                except (EngineError, KeyError, TypeError, ValueError) as e:
+                    log.info("passives not weighed: %s", e)
+                    return None
+                if got is None:
+                    return None
+                known[nodes] = net_score(stage, *got, None)
+            return known[nodes]
+
+        return gain
 
     def _pob_steps(
         self,
@@ -2617,6 +2793,12 @@ class Services:
                 main = self._main_now()
             skills, tree = self._build_pages(gen)
             panel = self._guide_panel(stats, slots, cards, skills, tree)
+            panel = dataclasses.replace(
+                panel, ask=self._question(panel, slots, cards), rewards=self._rewards_here()
+            )
+            with self._lock:
+                if self._weakest[1] is not None and self._weakest[0] == self._weakest_key():
+                    panel = dataclasses.replace(panel, weakest=self._weakest[1])
         except sqlite3.ProgrammingError:
             if self._closed:  # close() ran during the refresh
                 return False
@@ -2624,7 +2806,7 @@ class Services:
         hit = sum(len(v.mods_hit) for v in slots)
         no_stage = self.no_stage()
         page = PageData(
-            next_steps=next_steps(stats, slots, quests),
+            next_steps=next_steps(stats, slots, quests, panel.weakest),
             levels=level_history((r["ts"], r["kind"], json.loads(r["payload"])) for r in events),
             quests=quests,
             guide_hit=hit,
@@ -2669,6 +2851,7 @@ class Services:
             fam = self._current_family()
             found = self._current_family_stage(live)
             mismatch, playing = self._mismatch(), self._playing.current
+            undo = self._gem_undo()
             saved = (
                 [r["id"] for r in pairs.pair_rows(self._db) if r["character"] == playing]
                 if mismatch
@@ -2704,7 +2887,182 @@ class Services:
             last_verdict=card.verdict if card else None,
             last_item=_shown(card.item_text) if card else None,
             cards=cards,
+            undo=undo,
+            hints=self._unique_hints(fam) if fam else None,
         )
+
+    def _unique_hints(self, fam: Family) -> dict[str, UniqueHint]:
+        priced = self.get_setting("prices.enabled")
+        out = {}
+        for name in {s.unique_name for st in fam.stages for s in st.build.slots if s.unique_name}:
+            facts = unique_facts(name)
+            price = self._prices.unique_worth(name) if priced else None
+            if facts is not None:
+                out[name] = UniqueHint(facts.req_level, price, facts.drops, facts.gone)
+            elif price is not None:
+                out[name] = UniqueHint(price=price)
+        return out
+
+    # -- questions in town, and what a zone has ------------------------------------------
+
+    def _question(
+        self, panel: GuidePanel, slots: Sequence[SlotView], cards: Sequence[CardHistoryRow]
+    ) -> Question | None:
+        """The one short question for now, or None: only in a town or hideout."""
+        with self._lock:
+            if (
+                self._pair is None
+                or self._mismatch()
+                or self._remade()  # what is known is the old character's
+                or not self._playing.in_town
+                or not self.get_setting("questions.enabled")
+            ):
+                return None
+            asked, gen = self._asked(), self._pair_gen
+        found = worn_question(cards, slots, asked["worn"], datetime.now(UTC))
+        if found is None and panel.stage is not None and panel.stage.next_by_hand:
+            views = {v.label: v for v in panel.stages}
+            now, after = views.get(panel.stage.label), views.get(panel.stage.next_by_hand)
+            found = stage_question(now, after, slots, cards, asked["stage"])
+        return dataclasses.replace(found, gen=gen) if found else None
+
+    def _asked(self) -> dict[str, dict[str, int]]:
+        """The active character's answered questions: kind -> what it was about -> its mark. Call
+        with the lock held."""
+        held = (self.get_setting("questions.asked") or {}).get(str(self._pair["character_id"]), {})
+        return {kind: held.get(kind, {}) for kind in ("worn", "stage")}
+
+    def answer_question(self, question: Question, yes: bool) -> None:
+        """The player's answer to PageData.panel.ask. It isn't asked again; a yes puts the item on
+        or moves on to the stage. PairError("stale_card") and nothing written if the pair or a
+        source changed since."""
+        if yes and question.kind == "stage":
+            self.set_stage_pin(question.name, pair_gen=question.gen)
+        with self._lock:
+            if self._pair is None or question.gen != self._pair_gen:
+                raise PairError("stale_card", "Question was for another pair")
+            if yes and question.kind == "worn":
+                self.mark_equipped(question.key, question.text, pair_gen=question.gen)
+            asked = self._asked()
+            asked[question.kind] = asked[question.kind] | {question.key: question.mark}
+            every = self.get_setting("questions.asked") or {}
+            every[str(self._pair["character_id"])] = asked
+            self.set_setting("questions.asked", every)
+            self._stats_landed = True  # the next tick() reports the change
+
+    def _rewards_here(self) -> tuple[Reward, ...]:
+        """The quest rewards of the zone the player is in that nobody has called done yet."""
+        with self._lock:
+            place = self._playing.place
+            if self._pair is None or self._mismatch() or place is None:
+                return ()
+            cid = self._pair["character_id"]
+            had = {
+                r["quest_key"]
+                for r in self._db.execute(
+                    "SELECT quest_key FROM quest_choices WHERE character_id = ? "
+                    "AND value NOT IN (?, ?)",
+                    (cid, quests_mod.NOT_DONE, quests_mod.NO_CHOICE),
+                )
+            }
+            had |= set((self.get_setting("rewards.had") or {}).get(str(cid), ()))
+            base = self._mine_xml()
+            known = quest_inputs(base) if base else {}
+            had |= {k for k, v in known.items() if v and v != quests_mod.NO_CHOICE}
+            act = self._playing.track(self._pair["character"]).confirmed_act
+            had |= {q.key for q in quests_mod.quests() if act is not None and q.act < act}
+        return rewards_here(place, quests_mod.quests(), had)
+
+    def got_reward(self, key: str, pair_gen: int | None = None) -> None:
+        """The player has the reward `key`: it counts and isn't shown again. PoB has no input for
+        weapon set points, and which of several was picked is asked on the Progress page: both are
+        only kept as had. `pair_gen` as for clear_captured."""
+        quest = next((q for q in quests_mod.quests() if q.key == key), None)
+        if quest is None:
+            raise ValueError(f"Unknown quest: {key}")
+        with self._lock:
+            if self._pair is None or (pair_gen is not None and pair_gen != self._pair_gen):
+                raise PairError("stale_card", "Page was for another pair")
+            if quest.kind == "stat":
+                self.set_quest(key, quests_mod.DONE, pair_gen)
+            else:
+                every, cid = self.get_setting("rewards.had") or {}, str(self._pair["character_id"])
+                every[cid] = sorted({*every.get(cid, ()), key})
+                self.set_setting("rewards.had", every)
+            self._stats_landed = True  # the next tick() reports the change
+
+    # -- gems the player socketed --------------------------------------------------------
+
+    def gem_done(self, change: SkillChange, pair_gen: int | None = None) -> None:
+        """The player did `change`, a gem step of the page: the build has it from now on, for a
+        PoB build until a newer save. PairError("stale_card") and nothing written if the pair
+        changed since, or the gems did."""
+        with self._lock:
+            if self._pair is None or (pair_gen is not None and pair_gen != self._pair_gen):
+                raise PairError("stale_card", "Page was for another pair")
+            if refusal := self._record_refusal():
+                raise refusal
+            cid, place = self._pair["character_id"], self._playing.place
+            level = self._live.level
+            if self._mine is not None:
+                xml = self._build_xml()
+                groups = [s.gems for s in read_skills(xml)] if xml else []
+                edit = gem_edit(groups, change, gem_level(level or self._mine["level"] or 1))
+                if edit is None:
+                    raise PairError("stale_card", "Your gems changed. Look again.")
+                gemstore.add(self._db, self._pair["id"], self._mine["id"], edit)
+                done = _GemDone(change.gem, self._pair_gen, place, self._mine["id"])
+            else:
+                held, confirmed = ownstore.gems(self._db, cid)
+                if not confirmed:
+                    raise PairError("not_ready", "Say which gems you have first.")
+                ownstore.save_gems(self._db, cid, _own_gems_after(held, change), confirmed=True)
+                done = _GemDone(change.gem, self._pair_gen, place, None, held)
+            self._gem_done = done
+            self._gems_changed()
+
+    def undo_gem(self, pair_gen: int | None = None) -> bool:
+        """Take the last gem_done() back. For a PoB build also after a restart, one by one. False
+        when there is none."""
+        with self._lock:
+            if self._pair is None or (pair_gen is not None and pair_gen != self._pair_gen):
+                raise PairError("stale_card", "Page was for another pair")
+            done = self._gem_done
+            if self._mine is not None:
+                undone = gemstore.undo(self._db, self._pair["id"], self._mine["id"])
+            elif done is not None and done.gen == self._pair_gen and done.build is None:
+                cid = self._pair["character_id"]
+                ownstore.save_gems(self._db, cid, done.groups, confirmed=True)
+                undone = True
+            else:
+                undone = False
+            self._gem_done = None
+            if undone:
+                self._gems_changed()
+            return undone
+
+    def _gems_changed(self) -> None:
+        """The numbers and answers so far were for other gems. Call with the lock held."""
+        self._gear_gen += 1
+        self._cleared_gen += 1  # as for a tree edit: open pages and a gear walk stay valid
+        self._stats = self._stats_error = None
+        self._last_card = None
+        self._stats_landed = True  # the next tick() reports the change
+
+    def _gem_undo(self) -> str:
+        """The gem that was just called done, until the player goes somewhere else. Call with the
+        lock held."""
+        done = self._gem_done
+        here = done is not None and done.gen == self._pair_gen and done.place is self._playing.place
+        return done.name if here else ""
+
+    def _gems_added(self) -> tuple[str, ...]:
+        """The gems that undo_gem() takes back, the last one last. Call with the lock held."""
+        if self._mine is not None:
+            edits = gemstore.read(self._db, self._pair["id"], self._mine["id"])
+            return tuple(e.gem.name for e in edits)
+        done = self._gem_done
+        return (done.name,) if done and done.gen == self._pair_gen and done.build is None else ()
 
     def _build_pages(self, gen: int) -> tuple[SkillsPage | None, TreePage | None]:
         """The Skills and Tree pages of pair `gen`: inputs read under the lock, the work done
@@ -2714,7 +3072,8 @@ class Services:
             main = self._main_now()
             if self._pair is None or gen != self._pair_gen:
                 return None, None
-            xml = self._mine_xml()
+            xml = self._build_xml()
+            added = self._gems_added()
             build_at = self._mine["taken_at"] if self._mine else None
             own = self._own_skills()
             found = self._current_family_stage(self._live)
@@ -2749,6 +3108,7 @@ class Services:
                 dataclasses.replace(c, from_level=_ahead(c.from_level, level)) if c.stage else c
                 for c in skills.changes
             ),
+            added=added,
         )
         graph = self._tree_graph(layout)
         question = choice.question if choice else None
@@ -2770,6 +3130,7 @@ class Services:
             question=question,
             graph=graph,
             xml=xml or "",
+            gain=self._node_gain(),
         )
         runs = tuple(
             dataclasses.replace(r, from_level=_ahead(r.from_level, level)) if r.stage else r
@@ -3299,16 +3660,22 @@ class Services:
     def _drop_old_character(self, char_id: int, level: int) -> None:
         """The name was reused. What is stored now is the old character's: the user is asked
         about its gear and checks (answer_remade); what comes later is the new one's."""
+        # a choice of the user's stays: it may be a plan; nothing is taken yet
         self._db.execute(
-            "DELETE FROM quest_choices WHERE character_id = ? AND source = 'auto'", (char_id,)
+            "DELETE FROM quest_choices WHERE character_id = ? AND (source = 'auto' OR value = ?)",
+            (char_id, quests_mod.DONE),
         )
-        self._autofilled = None
+        self._autofilled = self._gem_done = None
         self._db.execute("UPDATE characters SET level = ? WHERE id = ?", (level, char_id))
         for table in ("captured_gear", "evaluations"):
             self._db.execute(
                 f"UPDATE {table} SET stale = 1 WHERE character_id = ? AND stale = 0", (char_id,)
             )
         ownstore.set_stale(self._db, char_id)
+        for key in ("rewards.had", "questions.asked"):
+            told = self.get_setting(key) or {}
+            if told.pop(str(char_id), None):
+                self.set_setting(key, told)
 
     def _claim_placeholder(self, char_id: int) -> None:
         """Gear, quest answers and calibrations the old app kept under 'My character' go to the
@@ -3832,6 +4199,7 @@ class Services:
             ownstore.save_gems(
                 self._db, self._pair["character_id"], groups or (), confirmed=groups is not None
             )
+            self._gem_done = None  # taking it back would undo this too
             self._gear_gen += 1
 
     def set_attributes(self, readings: Mapping[str, float], pair_gen: int | None = None) -> bool:
@@ -3888,6 +4256,7 @@ class Services:
         # one copied gem says nothing about the others
         groups = (*held[:at], (gem, *old[1:]), *held[at + 1 :])
         ownstore.save_gems(self._db, cid, groups, confirmed)
+        self._gem_done = None  # taking it back would undo this too
         self._gear_gen += 1
         said = f"{item.name}, level {level}." if level else f"{item.name}."
         return CaptureResult(True, None, "gem", said, self._next_needed())
@@ -4153,13 +4522,14 @@ class Services:
             act = self._live.act
             level = self._live.level
             own = self._own_spec(row["xml"]) if row else None
+            base = self._build_xml() if row else None
         # without edits the tree is not rewritten: the XML stays as it was
         edited = own[2].spec if own and own[2].edited else None
         layout = self.tree_layout() if edited else None
         if layout is not None and layout.tree_version != edited.tree_version:
             layout = None  # another tree's ids can't vouch for these
         return compose_xml(
-            base_xml=row["xml"] if row else None,
+            base_xml=base,
             level=None if row else level,
             spec=mine.spec if mine else edited,
             skills=mine.skills if mine else None,
@@ -4431,6 +4801,12 @@ class Services:
         ).fetchone()
         return row["xml"] if row else None
 
+    def _build_xml(self) -> str | None:
+        """`_mine_xml` with the gems the player socketed since. Call with the lock held."""
+        xml = self._mine_xml()
+        edits = gemstore.read(self._db, self._pair["id"], self._mine["id"]) if xml else ()
+        return write_gem_edits(xml, edits) if edits else xml
+
     def _pob_folder(self) -> Path | None:
         folder = self.get_setting("mybuild.folder")
         return pob2_builds_dir(Path(folder) if folder else self._pob_builds)
@@ -4509,6 +4885,11 @@ class Services:
         """The trade site's search for items like this one, for the player's own browser."""
         item = parse_item(item_text)
         return search_url(item, self._prices.league) if isinstance(item, ParsedItem) else None
+
+    def unique_trade_url(self, name: str) -> str | None:
+        """The same for a unique by its name; None for one the app doesn't know."""
+        facts = unique_facts(name)
+        return unique_url(name, facts.base, self._prices.league) if facts else None
 
     # -- items --------------------------------------------------------------------------
 
@@ -4625,11 +5006,9 @@ class Services:
         """Gem names/ids of My build plus the guide's skill ids: what 'used by your build' means."""
         texts = [s.id for s in stage.build.skills] if stage else []
         if self._mine is not None:
-            row = self._db.execute(
-                "SELECT xml FROM snapshots WHERE id = ?", (self._mine["id"],)
-            ).fetchone()
+            xml = self._build_xml()
             try:
-                gems = read_pob_xml(row["xml"]).gems if row and row["xml"] else ()
+                gems = read_pob_xml(xml).gems if xml else ()
             except PobCodeError:
                 gems = ()
             texts += [t for g in gems if g.enabled for t in (g.name, g.gem_id)]

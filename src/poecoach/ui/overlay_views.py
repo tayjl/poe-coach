@@ -7,7 +7,7 @@ flags, no timer.
 
 from __future__ import annotations
 
-from collections.abc import Hashable
+from collections.abc import Hashable, Sequence
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING
 
@@ -42,6 +42,8 @@ from poecoach.ui.card import item_view
 from poecoach.ui.character import Stone, Walk, _ago
 from poecoach.ui.ornament import dashed_path, frame_path, paint_gouge
 from poecoach.ui.paperdoll import FOOTPRINT, PAPERDOLL, slot_rect
+from poecoach.ui.prices import GONE, hint_parts, worth_text
+from poecoach.ui.setup import question_words
 from poecoach.ui.skilllist import MAX_PIPS, PIP_FULL, PIP_OPEN, not_due
 from poecoach.ui.theme import (
     BAD,
@@ -65,8 +67,9 @@ from poecoach.ui.tree import _why
 from poecoach.ui.widgets import DASH, mod_words
 
 if TYPE_CHECKING:  # row types only: at run time the UI reads core through services
-    from poecoach.core.guidepanel import GearRow, GuidePanel, LastItem, OpenSlot
+    from poecoach.core.guidepanel import GearRow, GuidePanel, LastItem, OpenSlot, UniqueHint
     from poecoach.core.models import GuideTarget, StageView
+    from poecoach.core.questions import Question, Reward
     from poecoach.core.skillspage import GemRow, SkillRow
 
 
@@ -277,6 +280,8 @@ class Row:
     short: str = ""  # used when the title does not fit
     short_sub: str = ""
     full: str = ""  # always in the tooltip: a slot's full name where the column shortens it
+    button: str = ""  # a small button at the right, with its own action
+    press: tuple | None = None
 
 
 @dataclass(frozen=True)
@@ -296,6 +301,8 @@ class State:
     button: str = ""
     action: tuple | None = None
     primary: bool = False
+    other: str = ""  # a second button: the other answer
+    other_action: tuple | None = None
 
 
 @dataclass(frozen=True)
@@ -434,8 +441,22 @@ class HeadItem(Item):
 
 
 class RowItem(Item):
+    activated = Signal(tuple)
+    button: Button | None = None
+
     def apply(self) -> None:
         s = self.spec
+        if self.button is not None:
+            self.button.hide()
+            self.button.deleteLater()
+            self.button = None
+        if s.button:
+            self.button = Button(self, "small", k=self.m.k)
+            self.button.setText(s.button)
+            self.button.setAccessibleName(f"{s.button}: {s.title}")
+            self.button.clicked.connect(lambda _=False: self.activated.emit(self.spec.press))
+            self.button.show()
+            self._place()
         words = (s.step, s.figure, s.slot, s.title, s.sub, s.right, s.chip)
         self.setText(" ".join(w for w in (*words, *(s.points or ())) if w))
         self.setAccessibleName(s.spoken or ", ".join(w for w in words if w))
@@ -443,6 +464,17 @@ class RowItem(Item):
     def height_for(self, width: int) -> int:
         kind = self.spec.kind
         return {"row": self.m.row, "tall": self.m.tall, "first": self.m.first}[kind]
+
+    def _place(self) -> None:
+        if self.button is not None:
+            wide, high = self.button.width_for(), min(round(26 * self.m.k), self.height() - 2)
+            edge = 12 if self.spec.kind == "first" else 6
+            self.button.setGeometry(
+                self.width() - edge - wide, (self.height() - high) // 2, wide, high
+            )
+
+    def resizeEvent(self, event) -> None:  # noqa: N802
+        self._place()
 
     def paintEvent(self, event: QPaintEvent) -> None:  # noqa: N802
         p, s, k = QPainter(self), self.spec, self.m.k
@@ -502,6 +534,8 @@ class RowItem(Item):
         s, k = self.spec, self.m.k
         small = face(Role.SMALL, k)
         right = Qt.AlignmentFlag.AlignRight
+        if self.button is not None:
+            end = self.button.x() - 8
         if s.points:
             bold = face(Role.SMALL, k, 600)
             width = max(text_width(bold, s.points[0]), text_width(small, s.points[1]))
@@ -566,7 +600,7 @@ class RowItem(Item):
 
 
 class Button(QAbstractButton):
-    """A small painted button: an icon, or a text (`link`, `plain`, `primary`)."""
+    """A small painted button: an icon, or a text (`link`, `small`, `plain`, `primary`)."""
 
     def __init__(self, parent: QWidget, style: str, mark: str = "", k: float = 1.0) -> None:
         super().__init__(parent)
@@ -574,14 +608,20 @@ class Button(QAbstractButton):
         self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.setAttribute(Qt.WidgetAttribute.WA_Hover)
 
+    def mouseDoubleClickEvent(self, event: QMouseEvent) -> None:  # noqa: N802
+        if self.style_ in ("small", "plain", "primary"):
+            event.accept()  # one press, one answer: the next row's button is here by now
+        else:
+            super().mouseDoubleClickEvent(event)
+
     def width_for(self) -> int:
-        pad = 8 if self.style_ == "link" else 28
+        pad = {"link": 8, "small": 18}.get(self.style_, 28)
         return text_width(face(Role.BODY, self.k), self.text()) + pad
 
     def paintEvent(self, event: QPaintEvent) -> None:  # noqa: N802
         p = QPainter(self)
         hover = self.isEnabled() and self.underMouse()
-        if self.style_ in ("plain", "primary"):
+        if self.style_ in ("small", "plain", "primary"):
             fill, edge = (OXBLOOD, CRIMSON) if self.style_ == "primary" else (PIT, IRON)
             p.fillRect(self.rect(), QColor(EMBER if hover else edge))
             p.fillRect(self.rect().adjusted(1, 1, -1, -1), QColor(fill))
@@ -602,7 +642,8 @@ class Button(QAbstractButton):
             return
         f = face(Role.SMALL if self.style_ == "link" else Role.BODY, self.k)
         f.setUnderline(self.style_ == "link")
-        colour = BONE_2 if self.style_ == "link" and not hover else BONE
+        quiet = self.style_ == "link" and not hover or not self.isEnabled()
+        colour = BONE_2 if quiet else BONE
         draw_text(p, QRectF(self.rect()), self.text(), f, colour, Qt.AlignmentFlag.AlignHCenter)
 
 
@@ -644,26 +685,33 @@ class MoreItem(Item):
 class StateItem(Item):
     activated = Signal(tuple)
     button: Button | None = None
+    other: Button | None = None
 
     def apply(self) -> None:
         s = self.spec
-        if self.button:
-            self.button.hide()
-            self.button.deleteLater()
-            self.button = None
-        if s.button:
-            self.button = Button(self, "primary" if s.primary else "plain", k=self.m.k)
-            self.button.setText(s.button)
-            self.button.clicked.connect(lambda _=False: self.activated.emit(s.action))
-            self.button.show()
+        for old in filter(None, (self.button, self.other)):
+            old.hide()
+            old.deleteLater()
+        self.button = self._made(s.button, "primary" if s.primary else "plain", s.action)
+        self.other = self._made(s.other, "plain", s.other_action)
         self.setText(" ".join(w for w in (s.headline, s.line, s.extra) if w))
+
+    def _made(self, text: str, style: str, action: tuple | None) -> Button | None:
+        if not text:
+            return None
+        button = Button(self, style, k=self.m.k)
+        button.setText(text)
+        button.setAccessibleName(f"{text}: {self.spec.headline}" if self.spec.other else text)
+        button.clicked.connect(lambda _=False: self.activated.emit(action))
+        button.show()
+        return button
 
     def _layout(self, width: int) -> tuple[list[tuple[int, int]], int]:
         """(top, height) of the headline, line, extra line and button, and the whole height."""
         s, k, inner = self.spec, self.m.k, width - 28
         parts = [
             wrapped_height(face(Role.FIGURE, k), s.headline, inner - 28),
-            wrapped_height(face(Role.BODY, k), s.line, inner),
+            wrapped_height(face(Role.BODY, k), s.line, inner) if s.line else 0,
             wrapped_height(face(Role.SMALL, k), s.extra, inner) if s.extra else 0,
             32 if s.button else 0,
         ]
@@ -680,6 +728,9 @@ class StateItem(Item):
         if self.button:
             top = self._layout(self.width())[0][3][0]
             self.button.setGeometry(14, top, self.button.width_for(), 32)
+            if self.other:
+                x = 14 + self.button.width() + 8
+                self.other.setGeometry(x, top, self.other.width_for(), 32)
 
     def mousePressEvent(self, event: QMouseEvent) -> None:  # noqa: N802
         event.ignore()
@@ -1054,9 +1105,9 @@ class Body(QWidget):
             items = []
             for spec in section.items:
                 item = _WIDGETS[type(spec)](slab, spec, self.m)
-                if isinstance(item, (MoreItem, StateItem)):
+                if isinstance(item, (MoreItem, StateItem, RowItem)):
                     item.activated.connect(self.activated)
-                else:
+                if not isinstance(item, (MoreItem, StateItem)):
                     item.clicked.connect(lambda _=False, i=item: self.activated.emit(i.spec.action))
                 items.append(item)
             slab.show()
@@ -1133,6 +1184,11 @@ class Body(QWidget):
             self._cover.update()
             self._cover.raise_()
         self._cover.setVisible(more)
+
+    def set_buttons(self, on: bool) -> None:
+        for item in self.items():
+            for button in item.findChildren(Button):
+                button.setEnabled(on)
 
     def scroll_top(self) -> None:
         self._scroll_to(0)
@@ -1408,6 +1464,7 @@ def _gear_pop(row: GearRow) -> Pop:
         if row.state == "later" and row.from_level:
             kind = f"from Lv {row.from_level}"
         lines.append(PopLine(row.unique, mark, colour, R_UNIQUE, kind))
+        lines += [PopLine(text, colour=BONE_2, small=True) for text in hint_parts(row.hint)]
     else:
         lines += [PopLine(mod_words(mod.text), *_MOD_MARKS[mod.state]) for mod in row.mods]
         if row.more:
@@ -1424,6 +1481,52 @@ def _gear_pop(row: GearRow) -> Pop:
     else:
         lines += _wear_line(row)
     return Pop(f"{slot_name(row.slot, row.label)} · the guide wants", tuple(lines))
+
+
+def hint_words(hint: UniqueHint | None, level: int | None) -> list[str]:
+    """What stands in the way of a unique, in a word or two each: its level, its price."""
+    if hint is None:
+        return []
+    if hint.gone:
+        return [GONE.lower()]
+    above = hint.level is not None and (level is None or hint.level > level)
+    return [*([f"Lv {hint.level}"] if above else []), *filter(None, (worth_text(hint.price)[0],))]
+
+
+def question_view(q: Question) -> Section:
+    """The one question of the moment, above everything else."""
+    *said, yes, no = question_words(q)
+    return Section(
+        (
+            State(
+                *said,
+                button=yes,
+                action=("answer", q, True),
+                primary=True,
+                other=no,
+                other_action=("answer", q, False),
+            ),
+        )
+    )
+
+
+def rewards_view(rewards: Sequence[Reward]) -> Section:
+    """What the zone the player is in gives for good."""
+    rows = [
+        Row(
+            r.who,
+            f"Pick one of {r.choices}" if r.choices else r.text,
+            "tall",
+            mark="get",
+            mark_colour=WARN,
+            full=r.text if r.choices else "",
+            button="Got it",
+            press=("reward", r.key),
+            spoken=f"{r.who}: {r.text}",
+        )
+        for r in rewards
+    ]
+    return Section((Head("guide", "In this area", "a reward you keep"), *rows))
 
 
 def open_pop_for(slot: OpenSlot) -> Pop:
