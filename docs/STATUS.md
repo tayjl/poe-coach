@@ -83,7 +83,7 @@ The last row can't be called met or missed: the two runs differ by more than the
 ## Waiting on the owner
 
 1. **Try the overlay in the real game** (lists in the [build plan](design/overlay/build-plan.md), O0 and §9). The first question is whether the game ignores clicks on the panel. Trial copy: `C:\poe-trial\try-poe-coach-9.ps1`; with `-Fresh` it starts without data, which shows the setup.
-2. **The testers:** send them the link to the [test version 0.1.0](https://github.com/tayjl/poe-coach/releases/tag/v0.1.0) (public, 2026-12-23, from `2c5382a`) and [testers.md](testers.md).
+2. **The testers:** send them the link to the [test version 0.1.0](https://github.com/tayjl/poe-coach/releases/tag/v0.1.0) (public, 2026-12-23, from `2c5382a`) and [testers.md](testers.md). 0.1.1 (with S6) goes out once the owner has tried S6 in the game.
 3. Trial answers still open: Skills marks, tree smoothness, main skill pick, card speed, level 11 stage, "Real database unchanged".
 
 ## Not verified

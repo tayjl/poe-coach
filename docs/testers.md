@@ -15,6 +15,11 @@ Please do this without asking for help. Where you get stuck is the most useful t
 
 - Hover an item in the game and press **Ctrl+C**: a card says whether it is better or worse for you.
 - **Ctrl+G** opens your guide over the game.
+- When you socket a gem your guide asks for, press **Done** on that step, on the overlay or the **Skills** tab. **Undo** takes it back.
+- In a town or hideout the app may ask one short question, such as "Did you put on X?". You can turn that off in Settings, under
+  Game.
+
+To update, run the newer installer. Your characters and settings stay.
 
 ## When an answer looks wrong
 
@@ -32,4 +37,5 @@ Nothing is sent until you send it.
 - Where did you get stuck, or not know what to do next?
 - Does the game stay in front when you click on the overlay?
 - Did the app make the game slower?
+- Were the questions in town useful, or in the way?
 - What did you still open a website for?
