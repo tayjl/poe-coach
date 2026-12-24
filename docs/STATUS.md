@@ -81,7 +81,7 @@ The last row can't be called met or missed: the two runs differ by more than the
 ## Waiting on the owner
 
 1. **Try the overlay in the real game** (lists in the [build plan](design/overlay/build-plan.md), O0 and §9). The first question is whether the game ignores clicks on the panel. Trial copy: `C:\poe-trial\try-poe-coach-8.ps1`; with `-Fresh` it starts without data, which shows the setup.
-2. **The testers:** the installer from GitHub's "Release build", how they get it, and [testers.md](testers.md) for them to read.
+2. **The testers:** send them the link to the [test version 0.1.0](https://github.com/tayjl/poe-coach/releases/tag/v0.1.0) (public, 2026-12-23, from `2c5382a`) and [testers.md](testers.md).
 3. Trial answers still open: Skills marks, tree smoothness, main skill pick, card speed, level 11 stage, "Real database unchanged".
 
 ## Not verified
@@ -97,7 +97,7 @@ In the real game:
 
 On real machines:
 
-- The installer: Inno Setup isn't on this PC, so only the folder was built and checked. The release build on GitHub makes it and runs `packaging/check_installer.ps1` on it; that has not run yet. Clean PC checklist: [docs/packaging.md](packaging.md).
+- The installer on a player's PC. On GitHub's clean PC it installs, updates and removes the app (2026-12-23, `packaging/check_installer.ps1`). By hand is left: the clean PC checklist in [docs/packaging.md](packaging.md).
 - SmartScreen with an unsigned installer (Defender on this PC finds nothing in the app folder); the engine download (5 MiB) on a clean or slow PC. A new PC's nearly empty certificate list was only imitated here. Credential Manager from the packaged app.
 - Pasting a report into a real chat. That only the file is on the clipboard is tested.
 - Mixed monitor scaling; the tray icon at 16 px.

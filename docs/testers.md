@@ -4,7 +4,7 @@ Thank you for trying it. You need Windows 10 or 11 and Path of Exile 2 in Englis
 
 ## Start
 
-1. Run the installer you got. Windows will most likely say "Windows protected your PC", because the app isn't signed yet.
+1. Get `poe-coach-…-setup.exe` from the [newest test version](https://github.com/tayjl/poe-coach/releases) and run it. Windows will most likely say "Windows protected your PC", because the app isn't signed yet.
    Click **More info**, then **Run anyway**.
 2. In the game, set the display to **Windowed Fullscreen**.
 3. Start poe-coach and answer what it asks. That takes a few minutes: your character, your guide, your gear and your gems.

@@ -4,7 +4,8 @@ poe-coach is a free Windows app for Path of Exile 2. Copy an item in the game an
 whether it is better or worse for your character. It follows your build guide with you, in an
 overlay over the game. The numbers come from Path of Building Community (PoE2), not from guesses.
 
-**Status:** in development, not released. There is no download yet; to run it, see
+**Status:** in development. There is a first [test version](https://github.com/tayjl/poe-coach/releases)
+for a few testers; read [Trying poe-coach](docs/testers.md) first. To run it from the source, see
 [Development](#development).
 
 ## What it does
